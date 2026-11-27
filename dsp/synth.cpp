@@ -1,0 +1,383 @@
+#include "synth.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace riemann
+{
+
+namespace
+{
+constexpr int TAB = 2048, MIPS = 10;
+constexpr double PI = 3.141592653589793, TWO_PI = 2 * PI;
+constexpr double GLIDE = 4;    // the fastest the window slides along the line, in windows a second; a faster move is a crossfade
+constexpr double FADE = 0.08;  // that crossfade, in seconds
+inline double sign(double x) { return x > 0 ? 1.0 : x < 0 ? -1.0 : 0.0; }
+} // namespace
+
+Synth::Synth(const zeta::Zeros &z, double sampleRate) : zeros(z), sr(sampleRate)
+{
+    // saw[m] holds 2^(9-m) overtones: the table a voice reads is the richest one that fits under half the sample rate.
+    // Summed in 32-bit floats, as the web version's typed arrays do.
+    for (int m = 0; m < MIPS; ++m)
+    {
+        std::vector<float> t(TAB + 1, 0.f);
+        const int H = 1 << (MIPS - 1 - m);
+        for (int h = 1; h <= H; ++h)
+        {
+            const double a = 2 / PI / h;
+            for (int i = 0; i <= TAB; ++i)
+                t[size_t(i)] = float(double(t[size_t(i)]) + a * std::sin((TWO_PI * h * i) / TAB));
+        }
+        saw.push_back(std::move(t));
+    }
+    sine.resize(TAB + 1);
+    for (int i = 0; i <= TAB; ++i)
+        sine[size_t(i)] = float(double(saw[MIPS - 1][size_t(i)]) * (PI / 2));
+    reset();
+}
+
+void Synth::reset()
+{
+    live.clear();
+    queue.clear();
+    seed = 20261127u;
+    logH = std::log(settings.height);
+    width = settings.width;
+    shape = settings.shape;
+    bright = settings.bright;
+    fadeOn = false;
+    blocks = 0;
+    voiceCount = 0;
+    lp[0] = lp[1] = lp[2] = lp[3] = 0;
+}
+
+double Synth::heightNow() const { return std::exp(logH); }
+
+double Synth::rand()
+{
+    seed = seed * 1664525u + 1013904223u;
+    return seed / 4294967296.0;
+}
+
+void Synth::post(const Event &e)
+{
+    if (e.at < 0 || e.at <= seconds())
+        apply(e);
+    else
+        queue.push_back(e);
+}
+
+void Synth::apply(const Event &m)
+{
+    if (m.kind == Event::on)
+    {
+        const int cap = settings.voices <= 16 ? 8 : settings.voices <= 32 ? 4 : 2; // the wider the stack, the fewer notes at once
+        std::vector<Note *> alive;
+        for (auto &n : live)
+            if (!n.gone)
+                alive.push_back(&n);
+        for (auto *old : alive)
+            if (old->hasId && old->id == m.id)
+            {
+                old->hasId = false;
+                old->held = false;
+            }
+        int sounding = 0;
+        for (auto *n : alive)
+            if (n->held || n->env > 0.05)
+                ++sounding;
+        if (sounding >= cap && !alive.empty())
+        {
+            alive[0]->gone = true;
+            alive[0]->held = false;
+        }
+        Note note;
+        note.id = m.id;
+        note.f = m.f;
+        note.v = 0.35 + 0.65 * m.v;
+        note.timed = m.at >= 0;
+        live.push_back(std::move(note));
+    }
+    else if (m.kind == Event::off)
+    {
+        for (auto &n : live)
+            if (n.hasId && n.id == m.id)
+            {
+                n.held = false;
+                n.hasId = false;
+            }
+    }
+    else if (m.kind == Event::allOff)
+    {
+        for (auto &n : live)
+        {
+            n.held = false;
+            n.hasId = false;
+        }
+    }
+    else // flush: what a groove had lined up, and what it holds
+    {
+        queue.clear();
+        for (auto &n : live)
+            if (n.timed)
+            {
+                n.held = false;
+                n.hasId = false;
+            }
+    }
+}
+
+/** One window of zeros around the height T: for every zero in it, where its voice should be (weight, pitch ratio, decay). */
+double Synth::stack(const std::vector<float> &g, Stack &map, Note &note, double T, double W, double kc, double from, double to, bool side)
+{
+    const Settings &p = settings;
+    const bool fresh = note.fresh, inStep = !side || p.late;
+    const int lo = std::max(0, int(std::ceil(std::max(from, kc - W) + 1e-9))), hi = std::min(int(g.size()) - 1, int(std::floor(std::min(to, kc + W) - 1e-9)));
+    double power = 0;
+    for (auto &kv : map)
+    {
+        kv.second.to = 0;
+        kv.second.raw = -1;
+    }
+    for (int k = lo; k <= hi; ++k)
+    {
+        const double ratio = g[size_t(k)] / T, tilt = ratio > 1 ? 1 / ratio : 1; // far above the note a voice is quieter and dies sooner: a bell at the bottom, no difference up the line
+        double w = std::cos((PI / 2) * (k - kc) / W) * tilt;
+        power += w * w;
+        // the sides lose their bottom, so bass stays in the middle. By level per voice, not by a filter: a filter would turn
+        // the sides' phase against the middle's and the primes would no longer split left and right
+        if (side)
+        {
+            const double q = std::pow(note.f * ratio / 160, 2);
+            w *= q / std::sqrt(1 + q * q);
+        }
+        const double fade = p.decay > 0 ? std::exp(-double(note.t) / sr / (p.decay * std::pow(tilt, 0.8))) : 1;
+        auto it = map.find(k);
+        if (it == map.end())
+        {
+            // a note's first voices start in step as far as Phase says; the sides only if asked (in step on both, the pluck sits left)
+            const double scatter = fresh && inStep ? 1 - p.phase : 1;
+            Voice v;
+            v.ph = rand() * scatter * TAB;
+            it = map.emplace(k, v).first;
+        }
+        it->second.raw = w < 0 ? 0 : w;
+        it->second.fade = fade;
+        it->second.ratio = ratio;
+    }
+    const double norm = power > 0 ? 1 / std::sqrt(power) : 0;
+    double loud = 0;
+    for (auto &kv : map)
+    {
+        Voice &v = kv.second;
+        if (v.raw >= 0)
+        {
+            v.to = v.raw * norm * v.fade;
+            if (fresh)
+                v.w = v.to;
+            if (v.to > loud)
+                loud = v.to;
+        }
+    }
+    return loud;
+}
+
+void Synth::voicesInto(Stack &map, double f0, float *buf)
+{
+    const int n = block;
+    const double top = 0.45 * sr;
+    const bool mix = shape > 0.001 && shape < 0.999;
+    for (auto it = map.begin(); it != map.end();)
+    {
+        Voice &v = it->second;
+        const double f = f0 * v.ratio, dw = (v.to - v.w) / n;
+        if (f >= top || (v.w < 1e-5 && v.to < 1e-5))
+        {
+            const bool gone = v.to == 0;
+            v.w = v.to;
+            v.ph = std::fmod(v.ph + (f * TAB / sr) * n, double(TAB));
+            it = gone ? map.erase(it) : std::next(it);
+            continue;
+        }
+        const int m = std::min(MIPS - 1, std::max(0, MIPS - 1 - int(std::floor(std::log2(top / f)))));
+        const float *sw = saw[size_t(m)].data(), *sn = sine.data(), *one = shape > 0.999 ? sw : sn;
+        const double inc = (f * TAB) / sr, a = 1 - shape;
+        double ph = v.ph, w = v.w;
+        for (int i = 0; i < n; ++i)
+        {
+            const int j = int(ph);
+            const double fr = ph - j;
+            const double x = mix ? a * (double(sn[j]) + (double(sn[j + 1]) - sn[j]) * fr) + shape * (double(sw[j]) + (double(sw[j + 1]) - sw[j]) * fr)
+                                 : double(one[j]) + (double(one[j + 1]) - one[j]) * fr;
+            buf[i] = float(double(buf[i]) + w * x);
+            w += dw;
+            ph += inc;
+            if (ph >= TAB)
+                ph -= TAB;
+        }
+        v.ph = ph;
+        v.w = v.to;
+        it = v.to == 0 ? map.erase(it) : std::next(it);
+    }
+}
+
+void Synth::render(float *L, float *R)
+{
+    const int n = block;
+    const Settings &p = settings;
+    const auto &Z = zeros.zeta, &Lz = zeros.l4;
+    const double now = seconds();
+    if (!queue.empty())
+    {
+        std::vector<Event> due, later;
+        for (auto &m : queue)
+            (m.at <= now ? due : later).push_back(m);
+        if (!due.empty())
+        {
+            queue = std::move(later);
+            for (auto &m : due)
+                apply(m);
+        }
+    }
+    // Height. A slow move slides the window along the line, zero by zero. A fast one would stream hundreds of zeros
+    // through it in a moment, which is noise: so a far jump is a short crossfade from the old voices to the new window.
+    const double W = 0.79 * p.voices, toLog = std::log(p.height); // a cosine window this wide spreads like p.voices equal voices
+    double x0 = 1, x1 = 1;
+    if (fadeOn)
+    {
+        x0 = double(fadeT) / fadeN;
+        fadeT += n;
+        x1 = std::min(1.0, double(fadeT) / fadeN);
+        if (fadeT >= fadeN)
+            fadeOn = false;
+    }
+    else if (toLog != logH)
+    {
+        const double kNow = zeta::place(Z, std::exp(logH)), kTo = zeta::place(Z, std::exp(toLog)), far = std::abs(kTo - kNow), dir = sign(kTo - kNow);
+        const double most = (GLIDE * 2 * W * n) / sr, want = far * (1 - std::exp(-n / (0.06 * sr)));
+        if (live.empty() || far < 1e-4)
+            logH = toLog;
+        else if (want <= most)
+            logH = std::log(zeta::heightAt(Z, kNow + dir * want));
+        else if (far <= 4 * W)
+            logH = std::log(zeta::heightAt(Z, kNow + dir * std::min(far, most)));
+        else
+        {
+            for (auto &note : live)
+            {
+                note.wasMid = std::move(note.mid);
+                note.wasSide = std::move(note.side);
+                note.mid.clear();
+                note.side.clear();
+                note.fading = true;
+            }
+            logH = toLog;
+            fadeOn = true;
+            fadeT = n;
+            fadeN = (long long)std::llround(FADE * sr);
+            x0 = 0;
+            x1 = double(n) / fadeN;
+        }
+    }
+    const double k1 = 1 - std::exp(-n / (0.03 * sr));
+    width += (p.width - width) * k1;
+    shape += (p.shape - shape) * k1;
+    bright += (p.bright - bright) * k1;
+    const double T = std::exp(logH);
+    const double kc = zeta::place(Z, T), tLo = zeta::heightAt(Z, std::max(0.0, kc - W)), tHi = zeta::heightAt(Z, kc + W);
+    const double jc = zeta::place(Lz, T), jLo = zeta::place(Lz, tLo), jHi = zeta::place(Lz, tHi), Ws = std::max({1.0, jHi - jc, jc - jLo}); // the sides: the sister's zeros in the same stretch of the line
+    std::fill(M, M + n, 0.f);
+    std::fill(S, S + n, 0.f);
+    const double n0 = std::sin((PI / 2) * x0), n1 = std::sin((PI / 2) * x1), o0 = std::cos((PI / 2) * x0), o1 = std::cos((PI / 2) * x1);
+    voiceCount = 0;
+    for (auto &note : live)
+    {
+        std::fill(nm, nm + n, 0.f);
+        std::fill(ns, ns + n, 0.f);
+        const double loudM = stack(Z, note.mid, note, T, W, kc, -1e9, 1e9, false);
+        const double loudS = stack(Lz, note.side, note, T, Ws, jc, jLo, jHi, true);
+        note.fresh = false;
+        voicesInto(note.mid, note.f, nm);
+        voicesInto(note.side, note.f, ns);
+        voiceCount += int(note.mid.size() + note.side.size());
+        const bool was = note.fading;
+        if (was)
+        {
+            std::fill(om, om + n, 0.f);
+            std::fill(os, os + n, 0.f);
+            for (auto &kv : note.wasMid)
+                kv.second.to = kv.second.w;
+            for (auto &kv : note.wasSide)
+                kv.second.to = kv.second.w;
+            voicesInto(note.wasMid, note.f, om);
+            voicesInto(note.wasSide, note.f, os);
+            if (!fadeOn)
+            {
+                note.fading = false;
+                note.wasMid.clear();
+                note.wasSide.clear();
+            }
+        }
+        // with the sides in step they come in once the pluck is over, so the pluck stays in the middle
+        const double span = note.f * (tHi - tLo) / T / 2, late = p.late ? p.phase : 0;
+        const double up = 1 / (std::max(0.002, p.attack) * sr), down = std::exp(-6.9 / (std::max(0.02, note.gone ? 0.02 : p.release) * sr));
+        double env = note.env;
+        long long t = note.t;
+        for (int i = 0; i < n; ++i)
+        {
+            if (note.held)
+                env = std::min(1.0, env + up);
+            else
+                env *= down;
+            double x = (double(t) / sr) * span / 2.5;
+            if (x > 1)
+                x = 1;
+            const double g = env * note.v, sister = 1 - late * (1 - x * x);
+            if (was)
+            {
+                const double gn = n0 + ((n1 - n0) * i) / n, go = o0 + ((o1 - o0) * i) / n;
+                M[i] = float(double(M[i]) + (double(nm[i]) * gn + double(om[i]) * go) * g);
+                S[i] = float(double(S[i]) + (double(ns[i]) * gn + double(os[i]) * go) * g * sister);
+            }
+            else
+            {
+                M[i] = float(double(M[i]) + double(nm[i]) * g);
+                S[i] = float(double(S[i]) + double(ns[i]) * g * sister);
+            }
+            ++t;
+        }
+        note.env = env;
+        note.t = t;
+        if ((!note.held && env < 1e-4) || (note.held && p.decay > 0 && std::max(loudM, loudS) < 1e-4 && double(note.t) > sr / 10))
+            note.dead = true;
+    }
+    live.erase(std::remove_if(live.begin(), live.end(), [](const Note &x) { return x.dead; }), live.end());
+    // brightness: one 12 dB low-pass on middle and sides alike
+    const double g = std::tan(PI * std::min(bright, 0.45 * sr) / sr), kq = 1.4142, a1 = 1 / (1 + g * (g + kq)), a2 = g * a1, a3 = g * a2;
+    for (int i = 0; i < n; ++i)
+    {
+        double v3 = double(M[i]) - lp[1], v1 = a1 * lp[0] + a2 * v3, v2 = lp[1] + a2 * lp[0] + a3 * v3;
+        lp[0] = 2 * v1 - lp[0];
+        lp[1] = 2 * v2 - lp[1];
+        const double m = v2;
+        v3 = double(S[i]) * width - lp[3];
+        v1 = a1 * lp[2] + a2 * v3;
+        v2 = lp[3] + a2 * lp[2] + a3 * v3;
+        lp[2] = 2 * v1 - lp[2];
+        lp[3] = 2 * v2 - lp[3];
+        const double s = v2;
+        double l = (m + s) * 0.12, r = (m - s) * 0.12;
+        // a soft ceiling for the in-phase pluck, which is many times louder than the note it settles into
+        const double al = std::abs(l), ar = std::abs(r);
+        if (al > 0.6)
+            l = sign(l) * (0.6 + 0.37 * std::tanh((al - 0.6) / 0.37));
+        if (ar > 0.6)
+            r = sign(r) * (0.6 + 0.37 * std::tanh((ar - 0.6) / 0.37));
+        L[i] = float(l);
+        R[i] = float(r);
+    }
+    ++blocks;
+}
+
+} // namespace riemann
