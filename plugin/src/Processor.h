@@ -1,0 +1,113 @@
+// The plugin: a thin shell around dsp/instrument.h. It turns the host's parameters, MIDI and tempo into what the
+// instrument understands, keeps the presets as the host's programs, and makes the room's responses off the sound's thread.
+#pragma once
+
+#include "../../dsp/instrument.h"
+#include "../../dsp/presets.h"
+
+#include <juce_audio_processors/juce_audio_processors.h>
+
+#include <bitset>
+#include <mutex>
+
+class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
+{
+  public:
+    RiemannProcessor();
+    ~RiemannProcessor() override;
+
+    void prepareToPlay(double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported(const BusesLayout &layouts) const override;
+    void processBlock(juce::AudioBuffer<float> &, juce::MidiBuffer &) override;
+    using juce::AudioProcessor::processBlock;
+
+    juce::AudioProcessorEditor *createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return JucePlugin_Name; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 8.0; }
+
+    int getNumPrograms() override { return int(riemann::presets().size()); }
+    int getCurrentProgram() override { return program.load(); }
+    void setCurrentProgram(int index) override;
+    const juce::String getProgramName(int index) override;
+    void changeProgramName(int, const juce::String &) override {}
+    void getStateInformation(juce::MemoryBlock &) override;
+    void setStateInformation(const void *, int) override;
+
+    juce::AudioProcessorValueTreeState params;
+
+    // ---------- for the face ----------
+    /** Something the face asks the sound to do; taken at the next block. */
+    struct Ask
+    {
+        enum Kind { noteOn, noteOff, allOff, play, stop, chords } kind = allOff;
+        char id[16] = {};
+        int midi = 69;
+        float v = 0.8f;
+        int steps[8] = {};
+        int count = 0;
+    };
+    void ask(const Ask &a) { asks.push(a); }
+    /** the preset whose settings these are; under zero once something was changed by hand */
+    void applyPreset(int index);
+    /** a knob, by the web version's name and value ("height", 1009): sets the host's parameter */
+    void setByName(const juce::String &name, double value);
+    /** every setting, by the web version's names and values */
+    juce::var settings() const;
+    /** where a groove, arp order, rhythm or rate sits in its list, by the web version's name for it */
+    static int choiceIndex(const juce::String &name, const juce::String &id);
+    /** the chords Play runs through, by step of the scale */
+    void setChords(const std::vector<int> &steps);
+    /** the positions of all the host's parameters, to see which one moved */
+    std::array<float, 19> positions() const
+    {
+        std::array<float, 19> out{};
+        for (size_t i = 0; i < out.size(); ++i)
+            out[i] = raw[i]->load();
+        return out;
+    }
+    static const char *parameterId(int index);
+
+    riemann::Ring<riemann::Shown, 256> hits; // notes as they start, for the picture
+    std::atomic<int> notes{0}, playing{0}, held{0};
+    std::atomic<long long> tick{0};
+    std::atomic<float> wheelHeight{-1};      // the modulation wheel's height, while it is the one that counts
+    std::atomic<int> program{0};
+    std::vector<int> progression{1, 6, 3, 7}; // the face's thread only; the sound has its own copy
+    bool hold = false;
+    std::vector<std::tuple<std::string, int, float>> faceHeld; // what the face holds, to give back when its window reopens
+
+    static juce::String text(const juce::String &id, float x);
+
+  private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout layout();
+    riemann::Patch patch() const;
+    void run() override;
+    void midi(const juce::MidiMessage &);
+
+    zeta::Zeros zeros;
+    std::unique_ptr<riemann::Instrument> inst;
+    std::mutex roomLock;                       // the room's thread against prepareToPlay; never the sound's thread
+    riemann::Ring<Ask, 512> asks;
+    std::atomic<float> tempo{124};
+    double roomHall = -1, roomTempo = -1;      // what the room's responses were made for
+    int roomTime = -1;
+    float lastHeight = -1;
+    bool pedal = false;
+    std::bitset<128> down, sustained;
+    std::array<std::atomic<float> *, 19> raw{};
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RiemannProcessor)
+};
+
+namespace ids
+{
+// continuous knobs: positions from 0 to 1
+inline const char *const knobs[] = {"height", "shape", "bright", "phase", "attack", "decay", "release", "width", "reverb", "size", "echo"};
+// choices
+inline const char *const choices[] = {"etime", "voices", "late", "groove", "order", "rhythm", "rate", "oct"};
+} // namespace ids

@@ -1,0 +1,138 @@
+// The plugin's own code, driven as a host would but without one: its programs and saved state, its knobs' texts,
+// MIDI in, and a preset played through processBlock against the same notes through the plain instrument.
+#include "../plugin/src/Processor.h"
+
+#include <juce_events/juce_events.h>
+
+#include <fstream>
+#include <iostream>
+
+using namespace riemann;
+
+static int failures = 0;
+static void check(const juce::String &what, bool ok)
+{
+    if (!ok)
+        ++failures;
+    std::cout << (ok ? "ok    " : "FAIL  ") << what << std::endl;
+}
+
+/** `seconds` of the plugin's sound in blocks of `size`, with notes on at `from` and off at `to` (in samples) */
+static std::vector<float> play(RiemannProcessor &p, double sr, int size, double seconds, const std::vector<int> &notes, int from, int to)
+{
+    p.setRateAndBufferSizeDetails(sr, size);
+    p.prepareToPlay(sr, size);
+    const int total = int(seconds * sr);
+    std::vector<float> out(size_t(total) * 2);
+    juce::AudioBuffer<float> buffer(2, size);
+    for (int at = 0; at < total; at += size)
+    {
+        const int n = std::min(size, total - at);
+        juce::AudioBuffer<float> part(buffer.getArrayOfWritePointers(), 2, n);
+        juce::MidiBuffer midi;
+        for (int note : notes)
+        {
+            if (from >= at && from < at + n)
+                midi.addEvent(juce::MidiMessage::noteOn(1, note, juce::uint8(100)), from - at);
+            if (to >= at && to < at + n)
+                midi.addEvent(juce::MidiMessage::noteOff(1, note), to - at);
+        }
+        p.processBlock(part, midi);
+        std::copy(part.getReadPointer(0), part.getReadPointer(0) + n, out.begin() + at);
+        std::copy(part.getReadPointer(1), part.getReadPointer(1) + n, out.begin() + total + at);
+    }
+    return out;
+}
+
+int main()
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    {
+        RiemannProcessor p;
+        check("28 programs, the first is Pluck", p.getNumPrograms() == 28 && p.getProgramName(0) == "Pluck");
+
+        // every knob says something, and reads its own words back
+        bool texts = true;
+        for (auto *q : p.getParameters())
+            for (float x : {0.f, 0.31f, 0.77f, 1.f})
+            {
+                const auto t = q->getText(x, 64);
+                texts = texts && t.isNotEmpty();
+                if (dynamic_cast<juce::AudioParameterFloat *>(q))
+                    texts = texts && std::abs(q->getValueForText(t) - x) < 0.06f;
+            }
+        check("every knob shows its value in words and reads them back", texts);
+
+        // every program survives a save and a load, in another instance
+        bool same = true;
+        for (int i = 0; i < p.getNumPrograms(); ++i)
+        {
+            p.setCurrentProgram(i);
+            juce::MemoryBlock saved;
+            p.getStateInformation(saved);
+            RiemannProcessor other;
+            other.setStateInformation(saved.getData(), int(saved.getSize()));
+            same = same && other.getCurrentProgram() == i;
+            for (int k = 0; k < p.getParameters().size(); ++k)
+                same = same && p.getParameters()[k]->getValue() == other.getParameters()[k]->getValue();
+        }
+        check("a saved state comes back as it was, for every program", same);
+    }
+    {
+        // the Supersaw pad, four notes held for a second: the plugin against the plain instrument
+        const double sr = 48000;
+        const std::vector<int> chord{53, 56, 60, 63};
+        RiemannProcessor p;
+        p.setCurrentProgram(2);
+        const auto got = play(p, sr, 512, 3, chord, 1000, 49000);
+
+        std::ifstream f(ZEROS_FILE, std::ios::binary);
+        std::vector<char> bytes{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+        const auto zeros = zeta::Zeros::fromBytes(bytes.data(), bytes.size());
+        Instrument inst(zeros, sr);
+        const Patch pad = presets()[2].patch;
+        inst.patch = pad;
+        inst.synth.settings = pad.sound;
+        inst.synth.reset();
+        inst.room.setHall(hallSeconds(pad.size));
+        inst.room.setEcho(pad.etime, 60.0 / 124 / 4);
+        const int total = int(3 * sr);
+        std::vector<float> want(size_t(total) * 2);
+        inst.process(&want[0], &want[size_t(total)], 1000);
+        for (int n : chord)
+            inst.noteOn("m" + std::to_string(n), n, juce::MidiMessage::noteOn(1, n, juce::uint8(100)).getFloatVelocity());
+        inst.process(&want[1000], &want[size_t(total) + 1000], 48000);
+        for (int n : chord)
+            inst.noteOff("m" + std::to_string(n));
+        inst.process(&want[49000], &want[size_t(total) + 49000], total - 49000);
+        float worst = 0, peak = 0;
+        for (size_t i = 0; i < want.size(); ++i)
+        {
+            worst = std::max(worst, std::abs(want[i] - got[i]));
+            peak = std::max(peak, std::abs(want[i]));
+        }
+        check("a preset through the plugin is the same samples as through the plain instrument (peak " + juce::String(peak, 2) + ", apart " + juce::String(worst, 9) + ")", peak > 0.05f && worst < 1e-6f);
+
+        // other block sizes and sample rates: sound, no wrong numbers, silence at the end
+        bool fine = true;
+        for (double rate : {44100.0, 96000.0})
+            for (int size : {64, 1024})
+            {
+                RiemannProcessor q;
+                q.setCurrentProgram(0);
+                const auto out = play(q, rate, size, 6, chord, 300, int(rate));
+                float top = 0, tail = 0;
+                for (size_t i = 0; i < out.size(); ++i)
+                {
+                    fine = fine && std::isfinite(out[i]);
+                    top = std::max(top, std::abs(out[i]));
+                }
+                for (size_t i = size_t(5.9 * rate); i < size_t(6 * rate); ++i)
+                    tail = std::max(tail, std::abs(out[i]));
+                fine = fine && top > 0.05f && top <= 1.f && tail < 2e-3f;
+            }
+        check("at 44.1 and 96 kHz, in blocks of 64 and 1,024: sound, then silence", fine);
+    }
+    std::cout << (failures ? "\nFAILED: " + std::to_string(failures) : std::string("\nAll passed.")) << std::endl;
+    return failures ? 1 : 0;
+}

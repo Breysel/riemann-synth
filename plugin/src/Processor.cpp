@@ -1,0 +1,464 @@
+#include "Processor.h"
+#include "Editor.h"
+
+#include "RiemannData.h"
+
+using namespace riemann;
+
+namespace
+{
+// ---------- the knobs: a position from 0 to 1 each, mapped as the web version's knob ----------
+struct Knob
+{
+    const char *id, *name;
+    double (*to)(double);
+    double (*from)(double);
+    double &(*ref)(Patch &);
+};
+const Knob KNOBS[] = {
+    {"height", "Height", [](double x) { return knob::height.to(x); }, [](double v) { return knob::height.from(v); }, [](Patch &p) -> double & { return p.sound.height; }},
+    {"shape", "Shape", [](double x) { return x; }, [](double v) { return v; }, [](Patch &p) -> double & { return p.sound.shape; }},
+    {"bright", "Brightness", [](double x) { return knob::bright.to(x); }, [](double v) { return knob::bright.from(v); }, [](Patch &p) -> double & { return p.sound.bright; }},
+    {"phase", "Phase", [](double x) { return x; }, [](double v) { return v; }, [](Patch &p) -> double & { return p.sound.phase; }},
+    {"attack", "Attack", [](double x) { return knob::attack.to(x); }, [](double v) { return knob::attack.from(v); }, [](Patch &p) -> double & { return p.sound.attack; }},
+    {"decay", "Decay", [](double x) { return knob::decay.to(x); }, [](double v) { return knob::decay.from(v); }, [](Patch &p) -> double & { return p.sound.decay; }},
+    {"release", "Release", [](double x) { return knob::release.to(x); }, [](double v) { return knob::release.from(v); }, [](Patch &p) -> double & { return p.sound.release; }},
+    {"width", "Width", [](double x) { return knob::width.to(x); }, [](double v) { return knob::width.from(v); }, [](Patch &p) -> double & { return p.sound.width; }},
+    {"reverb", "Reverb", [](double x) { return x; }, [](double v) { return v; }, [](Patch &p) -> double & { return p.reverb; }},
+    {"size", "Hall size", [](double x) { return x; }, [](double v) { return v; }, [](Patch &p) -> double & { return p.size; }},
+    {"echo", "Echo", [](double x) { return x; }, [](double v) { return v; }, [](Patch &p) -> double & { return p.echo; }},
+};
+constexpr int NK = int(std::size(KNOBS));
+enum Choice { cTime = NK, cVoices, cLate, cGroove, cOrder, cRhythm, cRate, cOct };
+const int RATE_TICKS[] = {12, 9, 6, 4, 3, 2};
+const int VOICES[] = {16, 32, 64};
+const juce::StringArray GROOVES{"held", "stabs", "pulse", "arp", "one"}, ORDERS{"up", "down", "updown", "converge", "diverge", "pedal", "random"},
+    RHYTHMS{"straight", "primes", "332", "gallop"}, RATES{"1/4", "1/8.", "1/8", "1/8T", "1/16", "1/16T"};
+
+float position(const Knob &k, double value) { return float(juce::jlimit(0.0, 1.0, k.from(value))); }
+const Knob *knobNamed(const juce::String &id)
+{
+    for (auto &k : KNOBS)
+        if (id == k.id)
+            return &k;
+    return nullptr;
+}
+int indexOf(const int *list, int count, int value)
+{
+    for (int i = 0; i < count; ++i)
+        if (list[i] == value)
+            return i;
+    return 0;
+}
+juce::String seconds(double s) { return s < 1 ? juce::String(juce::roundToInt(s * 1000)) + " ms" : juce::String(s, 1) + " s"; }
+juce::String percent(double v) { return juce::String(juce::roundToInt(v * 100)) + "%"; }
+} // namespace
+
+juce::String RiemannProcessor::text(const juce::String &id, float x)
+{
+    const Knob *k = knobNamed(id);
+    if (!k)
+        return {};
+    const double v = k->to(x);
+    if (id == "height")
+        return juce::String(juce::roundToInt(v));
+    if (id == "shape")
+        return v < 0.02 ? "sine" : v > 0.98 ? "saw" : percent(v) + " saw";
+    if (id == "bright")
+        return v < 1000 ? juce::String(juce::roundToInt(v / 10) * 10) + " Hz" : juce::String(v / 1000, 1) + " kHz";
+    if (id == "phase")
+        return v < 0.02 ? "scattered" : v > 0.98 ? "in phase" : percent(v) + " in step";
+    if (id == "decay")
+        return v <= 0 ? "holds" : seconds(v);
+    if (id == "attack" || id == "release")
+        return seconds(v);
+    if (id == "width")
+        return v < 0.02 ? "mono" : percent(v);
+    if (id == "size")
+        return juce::String(hallSeconds(v), 1) + " s";
+    return v < 0.01 ? "off" : percent(v);
+}
+
+/** what someone typed into the host's field, back to a position */
+static float fromText(const juce::String &id, const juce::String &typed)
+{
+    const Knob *k = knobNamed(id);
+    const auto s = typed.trim().toLowerCase();
+    if (!k)
+        return 0;
+    if (s == "sine" || s == "scattered" || s == "mono" || s == "off")
+        return 0;
+    if (s == "saw" || s == "in phase" || s == "holds")
+        return 1;
+    double v = s.getDoubleValue();
+    if (id == "bright" && s.contains("k"))
+        v *= 1000;
+    else if ((id == "attack" || id == "decay" || id == "release") && s.contains("ms"))
+        v /= 1000;
+    else if (id == "size")
+        v = std::log10(juce::jmax(0.6, v) / 0.6);
+    else if (id == "shape" || id == "phase" || id == "width" || id == "reverb" || id == "echo")
+        v /= 100;
+    if ((id == "height" || id == "bright" || id == "attack" || id == "decay" || id == "release") && v <= 0)
+        return id == "decay" ? 1.f : 0.f;
+    return position(*k, v);
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout RiemannProcessor::layout()
+{
+    juce::AudioProcessorValueTreeState::ParameterLayout out;
+    Patch first = presets()[0].patch;
+    for (auto &k : KNOBS)
+    {
+        const juce::String id = k.id;
+        out.add(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID{id, 1}, k.name, juce::NormalisableRange<float>(0.f, 1.f), position(k, k.ref(first)),
+            juce::AudioParameterFloatAttributes().withStringFromValueFunction([id](float x, int) { return text(id, x); }).withValueFromStringFunction([id](const juce::String &s) { return fromText(id, s); })));
+    }
+    const auto &g = first.groove;
+    out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"etime", 1}, "Echo time", juce::StringArray{"1/16", "1/8", "3/16", "1/4"}, first.etime - 1));
+    out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"voices", 1}, "Zeros a note", juce::StringArray{"16", "32", "64"}, indexOf(VOICES, 3, first.sound.voices)));
+    out.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"late", 1}, "Sides in step", first.sound.late));
+    out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"groove", 1}, "Groove", juce::StringArray{"Held", "Stabs", "Pulse", "Arp", "One A"}, int(g.groove)));
+    out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"order", 1}, "Arp order", juce::StringArray{"Up", "Down", "Up-down", "Converge", "Diverge", "Pedal", "Random"}, int(g.order)));
+    out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"rhythm", 1}, "Arp rhythm", juce::StringArray{"Straight", "Primes", "3-3-2", "Gallop"}, int(g.rhythm)));
+    out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"rate", 1}, "Arp rate", RATES, indexOf(RATE_TICKS, 6, g.rateTicks)));
+    out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"oct", 1}, "Arp octaves", juce::StringArray{"1", "2", "3"}, g.octaves - 1));
+    return out;
+}
+
+RiemannProcessor::RiemannProcessor()
+    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)), juce::Thread("Riemann synth room"), params(*this, nullptr, "riemann", layout())
+{
+    zeros = zeta::Zeros::fromBytes(RiemannData::zeros_f32, size_t(RiemannData::zeros_f32Size));
+    int i = 0;
+    for (auto &k : KNOBS)
+        raw[size_t(i++)] = params.getRawParameterValue(k.id);
+    for (auto *id : ids::choices)
+        raw[size_t(i++)] = params.getRawParameterValue(id);
+    startThread();
+}
+
+RiemannProcessor::~RiemannProcessor() { stopThread(4000); }
+
+bool RiemannProcessor::isBusesLayoutSupported(const BusesLayout &layouts) const { return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo(); }
+
+/** The knobs, as a sound. A knob that still sits where its preset put it gives the preset's exact value, not the
+    32-bit position's: so a preset sounds here exactly as in the web version. */
+Patch RiemannProcessor::patch() const
+{
+    Patch p;
+    const int pr = program.load();
+    const Patch *exact = pr >= 0 && pr < int(presets().size()) ? &presets()[size_t(pr)].patch : nullptr;
+    for (int i = 0; i < NK; ++i)
+    {
+        const float x = raw[size_t(i)]->load();
+        Patch e = exact ? *exact : Patch{};
+        KNOBS[i].ref(p) = exact && position(KNOBS[i], KNOBS[i].ref(e)) == x ? KNOBS[i].ref(e) : KNOBS[i].to(x);
+    }
+    auto choice = [&](int c) { return juce::roundToInt(raw[size_t(c)]->load()); };
+    p.etime = choice(cTime) + 1;
+    p.sound.voices = VOICES[juce::jlimit(0, 2, choice(cVoices))];
+    p.sound.late = raw[cLate]->load() > 0.5f;
+    p.groove.groove = GrooveKind(juce::jlimit(0, 4, choice(cGroove)));
+    p.groove.order = ArpOrder(juce::jlimit(0, 6, choice(cOrder)));
+    p.groove.rhythm = ArpRhythm(juce::jlimit(0, 3, choice(cRhythm)));
+    p.groove.rateTicks = RATE_TICKS[juce::jlimit(0, 5, choice(cRate))];
+    p.groove.octaves = juce::jlimit(1, 3, choice(cOct) + 1);
+    return p;
+}
+
+juce::var RiemannProcessor::settings() const
+{
+    Patch p = patch();
+    auto *o = new juce::DynamicObject();
+    for (auto &k : KNOBS)
+        o->setProperty(k.id, k.ref(p));
+    o->setProperty("etime", p.etime);
+    o->setProperty("voices", p.sound.voices);
+    o->setProperty("late", p.sound.late ? 1 : 0);
+    o->setProperty("groove", GROOVES[int(p.groove.groove)]);
+    o->setProperty("order", ORDERS[int(p.groove.order)]);
+    o->setProperty("rhythm", RHYTHMS[int(p.groove.rhythm)]);
+    o->setProperty("rate", RATES[indexOf(RATE_TICKS, 6, p.groove.rateTicks)]);
+    o->setProperty("oct", p.groove.octaves);
+    return juce::var(o);
+}
+
+void RiemannProcessor::setByName(const juce::String &name, double value)
+{
+    auto set = [&](const char *id, float x) {
+        if (auto *p = params.getParameter(id))
+            if (p->getValue() != x)
+                p->setValueNotifyingHost(x);
+    };
+    auto pick = [&](const char *id, int index) {
+        if (auto *p = params.getParameter(id))
+            set(id, p->convertTo0to1(float(index)));
+    };
+    if (const Knob *k = knobNamed(name))
+        set(k->id, position(*k, value));
+    else if (name == "etime")
+        pick("etime", juce::roundToInt(value) - 1);
+    else if (name == "voices")
+        pick("voices", indexOf(VOICES, 3, juce::roundToInt(value)));
+    else if (name == "late")
+        set("late", value > 0.5 ? 1.f : 0.f);
+    else if (name == "oct")
+        pick("oct", juce::roundToInt(value) - 1);
+    else if (name == "groove" || name == "order" || name == "rhythm" || name == "rate")
+        pick(name.toRawUTF8(), juce::roundToInt(value));
+}
+
+const char *RiemannProcessor::parameterId(int index) { return index < NK ? KNOBS[index].id : ids::choices[index - NK]; }
+
+int RiemannProcessor::choiceIndex(const juce::String &name, const juce::String &id)
+{
+    const auto &list = name == "groove" ? GROOVES : name == "order" ? ORDERS : name == "rhythm" ? RHYTHMS : RATES;
+    return juce::jmax(0, list.indexOf(id));
+}
+
+void RiemannProcessor::applyPreset(int index)
+{
+    if (index < 0 || index >= int(presets().size()))
+        return;
+    Patch p = presets()[size_t(index)].patch;
+    program = index;
+    for (auto &k : KNOBS)
+        setByName(k.id, k.ref(p));
+    setByName("etime", p.etime);
+    setByName("voices", p.sound.voices);
+    setByName("late", p.sound.late ? 1 : 0);
+    setByName("groove", int(p.groove.groove));
+    setByName("order", int(p.groove.order));
+    setByName("rhythm", int(p.groove.rhythm));
+    setByName("rate", indexOf(RATE_TICKS, 6, p.groove.rateTicks));
+    setByName("oct", p.groove.octaves);
+}
+
+void RiemannProcessor::setCurrentProgram(int index)
+{
+    if (index == program.load())
+        return;
+    applyPreset(index);
+}
+
+const juce::String RiemannProcessor::getProgramName(int index)
+{
+    return index >= 0 && index < int(presets().size()) ? juce::String::fromUTF8(presets()[size_t(index)].name) : juce::String();
+}
+
+void RiemannProcessor::getStateInformation(juce::MemoryBlock &to)
+{
+    auto state = params.copyState();
+    state.setProperty("program", program.load(), nullptr);
+    juce::StringArray steps;
+    for (int s : progression)
+        steps.add(juce::String(s));
+    state.setProperty("chords", steps.joinIntoString(","), nullptr);
+    if (auto xml = state.createXml())
+        copyXmlToBinary(*xml, to);
+}
+
+void RiemannProcessor::setStateInformation(const void *data, int size)
+{
+    auto xml = getXmlFromBinary(data, size);
+    if (!xml || !xml->hasTagName(params.state.getType()))
+        return;
+    auto state = juce::ValueTree::fromXml(*xml);
+    program = juce::jlimit(0, int(presets().size()) - 1, int(state.getProperty("program", 0)));
+    juce::StringArray steps;
+    steps.addTokens(state.getProperty("chords", "1,6,3,7").toString(), ",", "");
+    std::vector<int> next;
+    for (auto &s : steps)
+        if (s.getIntValue() >= 1 && s.getIntValue() <= 7 && next.size() < 8)
+            next.push_back(s.getIntValue());
+    if (!next.empty())
+        setChords(next);
+    params.replaceState(state);
+}
+
+void RiemannProcessor::setChords(const std::vector<int> &steps)
+{
+    progression = steps;
+    Ask a;
+    a.kind = Ask::chords;
+    a.count = int(juce::jmin(size_t(8), steps.size()));
+    for (int i = 0; i < a.count; ++i)
+        a.steps[i] = steps[size_t(i)];
+    ask(a);
+}
+
+// ---------- the sound ----------
+
+void RiemannProcessor::prepareToPlay(double sampleRate, int)
+{
+    std::lock_guard<std::mutex> lock(roomLock);
+    const Patch p = patch();
+    auto next = std::make_unique<Instrument>(zeros, sampleRate);
+    next->patch = p;
+    next->synth.settings = p.sound;
+    next->synth.reset();
+    next->player.progression = progression;
+    roomHall = hallSeconds(p.size);
+    roomTime = p.etime;
+    roomTempo = tempo.load();
+    next->room.setHall(roomHall);
+    next->room.setEcho(roomTime, 60.0 / roomTempo / 4);
+    inst = std::move(next);
+    lastHeight = raw[0]->load();
+    down.reset();
+    sustained.reset();
+    pedal = false;
+}
+
+/** The room's responses are long: a new hall size, echo time or tempo is worked out here, off the sound's thread,
+    once the knob has stopped moving. */
+void RiemannProcessor::run()
+{
+    double wantHall = -1, wantTempo = -1;
+    int wantTime = -1;
+    while (!threadShouldExit())
+    {
+        wait(120);
+        std::lock_guard<std::mutex> lock(roomLock);
+        if (!inst)
+            continue;
+        const Patch p = patch();
+        const double hall = hallSeconds(p.size), bpm = tempo.load();
+        const bool still = hall == wantHall && p.etime == wantTime && bpm == wantTempo;
+        wantHall = hall;
+        wantTime = p.etime;
+        wantTempo = bpm;
+        if (!still)
+            continue;
+        if (std::abs(hall - roomHall) > 1e-6)
+        {
+            inst->room.setHall(hall);
+            roomHall = hall;
+        }
+        if (p.etime != roomTime || std::abs(bpm - roomTempo) > 0.005)
+        {
+            inst->room.setEcho(p.etime, 60.0 / bpm / 4);
+            roomTime = p.etime;
+            roomTempo = bpm;
+        }
+    }
+}
+
+void RiemannProcessor::midi(const juce::MidiMessage &m)
+{
+    auto id = [](int n) { return "m" + std::to_string(n); };
+    if (m.isNoteOn())
+    {
+        const int n = m.getNoteNumber();
+        down.set(size_t(n));
+        sustained.reset(size_t(n));
+        inst->noteOn(id(n), n, m.getFloatVelocity());
+    }
+    else if (m.isNoteOff())
+    {
+        const int n = m.getNoteNumber();
+        down.reset(size_t(n));
+        if (pedal)
+            sustained.set(size_t(n));
+        else
+            inst->noteOff(id(n));
+    }
+    else if (m.isController() && m.getControllerNumber() == 1) // the modulation wheel moves Height
+    {
+        inst->wheel = knob::height.to(m.getControllerValue() / 127.0);
+        wheelHeight = float(inst->wheel);
+    }
+    else if (m.isSustainPedalOn())
+        pedal = true;
+    else if (m.isSustainPedalOff())
+    {
+        pedal = false;
+        for (int n = 0; n < 128; ++n)
+            if (sustained.test(size_t(n)))
+                inst->noteOff(id(n));
+        sustained.reset();
+    }
+    else if (m.isAllNotesOff() || m.isAllSoundOff())
+    {
+        inst->allOff();
+        down.reset();
+        sustained.reset();
+    }
+}
+
+void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midiMessages)
+{
+    juce::ScopedNoDenormals quiet;
+    const int n = buffer.getNumSamples();
+    buffer.clear();
+    if (!inst || buffer.getNumChannels() < 2)
+        return;
+
+    inst->patch = patch();
+    const float h = raw[0]->load();
+    if (h != lastHeight) // the knob moved: it counts again, not the wheel
+    {
+        lastHeight = h;
+        inst->wheel = -1;
+        wheelHeight = -1;
+    }
+    Transport t;
+    if (auto *head = getPlayHead())
+        if (auto pos = head->getPosition())
+        {
+            if (auto bpm = pos->getBpm(); bpm && *bpm > 20 && *bpm < 999)
+                t.tempo = *bpm;
+            if (auto q = pos->getPpqPosition())
+            {
+                t.quarters = *q;
+                t.playing = pos->getIsPlaying();
+            }
+        }
+    tempo = float(t.tempo);
+    inst->at(t);
+
+    Ask a;
+    while (asks.pop(a))
+        switch (a.kind)
+        {
+        case Ask::noteOn: inst->noteOn(a.id, a.midi, a.v); break;
+        case Ask::noteOff: inst->noteOff(a.id, true); break;
+        case Ask::allOff: inst->allOff(); break;
+        case Ask::play: inst->play(); break;
+        case Ask::stop: inst->stop(); break;
+        case Ask::chords:
+            if (a.count > 0)
+                inst->player.progression.assign(a.steps, a.steps + a.count);
+            break;
+        }
+
+    float *left = buffer.getWritePointer(0), *right = buffer.getWritePointer(1);
+    int at = 0;
+    for (const auto meta : midiMessages)
+    {
+        const int when = juce::jlimit(0, n, meta.samplePosition);
+        if (when > at)
+        {
+            inst->process(left + at, right + at, when - at);
+            at = when;
+        }
+        midi(meta.getMessage());
+    }
+    if (at < n)
+        inst->process(left + at, right + at, n - at);
+    midiMessages.clear();
+
+    Shown s;
+    while (inst->hits.pop(s))
+        hits.push(s);
+    notes = inst->synth.notes();
+    playing = inst->player.playing() ? 1 : 0;
+    held = inst->player.heldCount();
+    tick = inst->player.tickNow();
+}
+
+juce::AudioProcessorEditor *RiemannProcessor::createEditor() { return makeEditor(*this); }
+
+juce::AudioProcessor *JUCE_CALLTYPE createPluginFilter() { return new RiemannProcessor(); }

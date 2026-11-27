@@ -1,0 +1,137 @@
+# The Riemann synth: the sound in plain C++ (dsp/, zeta/), its tests, and the plugin around it (plugin/, JUCE).
+#
+#   cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
+#   ctest --test-dir build --output-on-failure
+#
+# -DRIEMANN_PLUGIN=OFF builds only the sound and its tests (no JUCE, nothing to install).
+cmake_minimum_required(VERSION 3.22)
+
+set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Oldest macOS the plugin runs on")
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+
+project(RiemannSynth VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>") # no runtime to install beside the plugin
+endif()
+
+option(RIEMANN_PLUGIN "Build the plugin (needs libs/JUCE: git submodule update --init)" ON)
+option(RIEMANN_LINUX_WEB "On Linux, give the plugin its web face too (needs WebKitGTK); off, it shows the host's plain knobs" OFF)
+set(RIEMANN_BUILD "local" CACHE STRING "Build label, shown nowhere but kept in the plugin")
+
+# ---------- the sound: no framework ----------
+add_library(riemann-dsp STATIC dsp/synth.cpp dsp/room.cpp)
+target_include_directories(riemann-dsp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+if(MSVC)
+  target_compile_options(riemann-dsp PRIVATE /W3)
+else()
+  target_compile_options(riemann-dsp PRIVATE -Wall -Wextra)
+endif()
+
+# renders a preset the way the web version's render() does: tests/parity.mjs compares the two
+add_executable(render tests/render.cpp)
+target_link_libraries(render PRIVATE riemann-dsp)
+
+add_executable(dsp-tests tests/dsp_tests.cpp)
+target_link_libraries(dsp-tests PRIVATE riemann-dsp)
+target_compile_definitions(dsp-tests PRIVATE ZEROS_FILE="${CMAKE_CURRENT_SOURCE_DIR}/zeta/zeros.f32")
+
+enable_testing()
+add_test(NAME dsp-tests COMMAND dsp-tests)
+
+if(NOT RIEMANN_PLUGIN)
+  return()
+endif()
+
+# ---------- the plugin ----------
+add_subdirectory(libs/JUCE EXCLUDE_FROM_ALL)
+
+set(FORMATS VST3)
+if(APPLE)
+  list(APPEND FORMATS AU)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  list(APPEND FORMATS Standalone) # for the checks; not shipped
+endif()
+
+# the face is a web page: WKWebView on a Mac, WebView2 on Windows
+if(APPLE OR WIN32 OR RIEMANN_LINUX_WEB)
+  set(RIEMANN_WEB 1)
+else()
+  set(RIEMANN_WEB 0)
+endif()
+set(WEB_ARGS "")
+if(RIEMANN_WEB)
+  list(APPEND WEB_ARGS NEEDS_WEB_BROWSER TRUE)
+  if(WIN32)
+    list(APPEND WEB_ARGS NEEDS_WEBVIEW2 TRUE)
+  endif()
+endif()
+
+juce_add_plugin(RiemannSynth
+  PRODUCT_NAME "Riemann Synth"
+  COMPANY_NAME "Breysel"
+  COMPANY_WEBSITE "https://brumm.club"
+  BUNDLE_ID "club.brumm.riemann-synth"
+  PLUGIN_MANUFACTURER_CODE Brsl
+  PLUGIN_CODE Rsyn
+  IS_SYNTH TRUE
+  NEEDS_MIDI_INPUT TRUE
+  NEEDS_MIDI_OUTPUT FALSE
+  IS_MIDI_EFFECT FALSE
+  EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+  VST3_CATEGORIES Instrument Synth
+  AU_MAIN_TYPE kAudioUnitType_MusicDevice
+  COPY_PLUGIN_AFTER_BUILD FALSE
+  ${WEB_ARGS}
+  FORMATS ${FORMATS})
+
+# the face, its pictures and fonts, and the zeros, inside the plugin
+juce_add_binary_data(riemann-data
+  NAMESPACE RiemannData
+  HEADER_NAME RiemannData.h
+  SOURCES
+    zeta/zeros.f32
+    plugin/ui/index.html
+    web/riemann-synth.js
+    web/riemann-synth.css
+    web/zeros.json
+    web/mika.webp
+    web/fonts/bricolage-grotesque-latin.woff2
+    web/fonts/figtree-latin.woff2)
+
+target_sources(RiemannSynth PRIVATE plugin/src/Processor.cpp plugin/src/Editor.cpp)
+
+target_compile_definitions(RiemannSynth PUBLIC
+  JUCE_WEB_BROWSER=${RIEMANN_WEB}
+  JUCE_USE_CURL=0
+  JUCE_VST3_CAN_REPLACE_VST2=0
+  JUCE_DISPLAY_SPLASH_SCREEN=0
+  JUCE_REPORT_APP_USAGE=0
+  $<$<BOOL:${WIN32}>:JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1>
+  RIEMANN_WEB=${RIEMANN_WEB}
+  RIEMANN_BUILD="${RIEMANN_BUILD}")
+
+target_link_libraries(RiemannSynth
+  PRIVATE
+    riemann-dsp
+    riemann-data
+    juce::juce_audio_utils
+    juce::juce_audio_processors
+    juce::juce_gui_extra
+  PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_lto_flags)
+
+# the plugin's own code driven without a host: programs, state, MIDI, and a preset against the plain renderer
+juce_add_console_app(plugin-tests PRODUCT_NAME "plugin-tests")
+target_sources(plugin-tests PRIVATE tests/plugin_tests.cpp)
+target_link_libraries(plugin-tests PRIVATE RiemannSynth riemann-dsp juce::juce_audio_utils juce::juce_gui_extra)
+target_compile_definitions(plugin-tests PRIVATE ZEROS_FILE="${CMAKE_CURRENT_SOURCE_DIR}/zeta/zeros.f32")
+add_test(NAME plugin-tests COMMAND plugin-tests)

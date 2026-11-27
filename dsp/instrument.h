@@ -87,7 +87,11 @@ class Instrument
         since = 0;
     }
 
-    void noteOn(const std::string &id, int midi, double v) { player.on(id, midi, v, synth.seconds()); }
+    void noteOn(const std::string &id, int midi, double v)
+    {
+        sync();
+        player.on(id, midi, v, synth.seconds());
+    }
     void noteOff(const std::string &id, bool force = false) { player.off(id, force); }
     void allOff() { player.allOff(); }
     void play()
@@ -122,10 +126,17 @@ class Instrument
     }
 
   private:
+    /** the player follows the knobs: how many notes at once, the tempo, and the groove */
     void sync()
     {
         player.cap = patch.sound.voices <= 16 ? 8 : patch.sound.voices <= 32 ? 4 : 2;
         player.tempo = transport.tempo > 0 ? transport.tempo : 124;
+        // a new groove lets go of what is held and starts over, as on the face
+        if (patch.groove.groove != player.set.groove)
+            player.changeGroove(patch.groove.groove, synth.seconds());
+        if (patch.groove.order != player.set.order)
+            player.resetArp();
+        player.set = patch.groove;
     }
     void block()
     {
@@ -134,12 +145,6 @@ class Instrument
             synth.settings.height = wheel;
         sync();
         const double t0 = synth.seconds(), t1 = t0 + Synth::block / sr;
-        // a new groove lets go of what is held and starts over, as on the face
-        if (patch.groove.groove != player.set.groove)
-            player.changeGroove(patch.groove.groove, t0);
-        if (patch.groove.order != player.set.order)
-            player.resetArp();
-        player.set = patch.groove;
         if (transport.playing)
         {
             // in step with the host's bars: 12 ticks a quarter note

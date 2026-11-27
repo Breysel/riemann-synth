@@ -1,0 +1,239 @@
+# The Riemann synth's cloud builds. On every push to main:
+#   linux    the sound's tests, the web version against the plugin's sound code (tests/parity.mjs), pluginval
+#   mac      VST3 and AU for Apple and Intel chips, the tests, pluginval, Apple's auval, an installer;
+#            signed and notarised when the repository holds the Apple secrets (docs/SIGNING.md), ad hoc otherwise
+#   windows  VST3 for 64-bit Windows, the tests, pluginval, an installer
+# The installers are kept as the draft release "Beta build" (only people with access to the repository see a draft).
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VERSION: 0.1.0
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ninja-build xvfb libasound2-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+            libfontconfig1-dev libfreetype-dev libx11-dev libxext-dev libgl1-mesa-dev
+
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRIEMANN_BUILD="${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})"
+          cmake --build build
+
+      - name: Tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: The web version against the plugin's sound, every preset
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.49.1
+          npx playwright install --with-deps chromium
+          set -o pipefail
+          node tests/parity.mjs build/render | tee parity.txt
+          tail -1 parity.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: pluginval
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip
+          unzip -q pluginval.zip
+          xvfb-run -a ./pluginval --strictness-level 10 --validate "build/RiemannSynth_artefacts/Release/VST3/Riemann Synth.vst3"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parity
+          path: parity.txt
+
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      NAME: Riemann Synth
+      ART: build/RiemannSynth_artefacts/Release
+      CERTS: ${{ secrets.APPLE_CERTS_P12 }}
+      CERTS_PASSWORD: ${{ secrets.APPLE_CERTS_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Tools
+        run: brew install ninja
+
+      - name: Build (Apple chip and Intel)
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DRIEMANN_BUILD="${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})"
+          cmake --build build
+          lipo -archs "$ART/VST3/$NAME.vst3/Contents/MacOS/$NAME" | tee -a "$GITHUB_STEP_SUMMARY"
+          du -sh "$ART/VST3/$NAME.vst3" "$ART/AU/$NAME.component" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Tests
+        run: ctest --test-dir build --output-on-failure
+
+      # With the Apple secrets: a keychain for this run holding the two Developer ID certificates
+      - name: Certificates
+        if: env.CERTS != ''
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+          KEYCHAIN_PASSWORD=$(uuidgen)
+          echo "$CERTS" | base64 --decode > "$RUNNER_TEMP/certs.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certs.p12" -P "$CERTS_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychain -d user -s "$KEYCHAIN"
+          rm "$RUNNER_TEMP/certs.p12"
+          security find-identity -v "$KEYCHAIN" | sed -E 's/[0-9A-F]{40}/…/'
+
+      - name: Sign
+        run: |
+          if [ -n "$CERTS" ]; then
+            SIGN=(--force --timestamp --options runtime --sign "Developer ID Application")
+          else
+            SIGN=(--force --sign -)
+            echo "Not signed with a Developer ID: no Apple secrets in this repository (docs/SIGNING.md)." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          codesign "${SIGN[@]}" "$ART/VST3/$NAME.vst3"
+          codesign "${SIGN[@]}" "$ART/AU/$NAME.component"
+          codesign --verify --deep --strict --verbose=2 "$ART/VST3/$NAME.vst3" "$ART/AU/$NAME.component"
+
+      - name: pluginval and auval
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          PV=pluginval.app/Contents/MacOS/pluginval
+          "$PV" --strictness-level 10 --skip-gui-tests --validate "$ART/VST3/$NAME.vst3"
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "$ART/AU/$NAME.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aumu Rsyn Brsl
+          "$PV" --strictness-level 10 --skip-gui-tests --validate ~/Library/Audio/Plug-Ins/Components/"$NAME.component"
+
+      # the window is a web view: opening it here says whether it comes up at all on a Mac
+      - name: pluginval with the window (reported, not required)
+        continue-on-error: true
+        run: pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate "$ART/VST3/$NAME.vst3"
+
+      - name: Installer
+        run: |
+          ROOT=pkgroot/Library/Audio/Plug-Ins
+          mkdir -p "$ROOT/VST3" "$ROOT/Components"
+          cp -R "$ART/VST3/$NAME.vst3" "$ROOT/VST3/"
+          cp -R "$ART/AU/$NAME.component" "$ROOT/Components/"
+          PKG="Riemann-Synth-$VERSION-beta-mac.pkg"
+          if [ -n "$CERTS" ]; then
+            pkgbuild --root pkgroot --identifier club.brumm.riemann-synth --version "$VERSION" --install-location / \
+              --sign "Developer ID Installer" --timestamp "$PKG"
+          else
+            pkgbuild --root pkgroot --identifier club.brumm.riemann-synth --version "$VERSION" --install-location / "$PKG"
+          fi
+          du -sh "$PKG" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Notarise
+        if: env.CERTS != '' && env.APPLE_ID != ''
+        run: |
+          PKG="Riemann-Synth-$VERSION-beta-mac.pkg"
+          xcrun notarytool submit "$PKG" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait | tee notary.txt
+          grep -q "status: Accepted" notary.txt
+          xcrun stapler staple "$PKG"
+          spctl --assess --type install -vv "$PKG" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: Riemann-Synth-*.pkg
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      ART: build/RiemannSynth_artefacts/Release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      # the window is a web view: Microsoft's WebView2, linked into the plugin
+      - name: WebView2
+        shell: pwsh
+        run: nuget install Microsoft.Web.WebView2 -Version 1.0.2903.40 -OutputDirectory webview2
+
+      - name: Build
+        shell: bash
+        run: |
+          cmake -B build -G "Visual Studio 17 2022" -A x64 -DJUCE_WEBVIEW2_PACKAGE_LOCATION="$(pwd -W)/webview2" \
+            -DRIEMANN_BUILD="${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})"
+          cmake --build build --config Release --parallel
+
+      - name: Tests
+        shell: bash
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: pluginval
+        shell: bash
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          unzip -q pluginval.zip
+          ./pluginval.exe --strictness-level 10 --skip-gui-tests --validate "$ART/VST3/Riemann Synth.vst3"
+
+      - name: pluginval with the window (reported, not required)
+        continue-on-error: true
+        shell: bash
+        run: ./pluginval.exe --strictness-level 5 --validate "$ART/VST3/Riemann Synth.vst3"
+
+      - name: Installer
+        shell: bash
+        run: |
+          iscc //DVersion="$VERSION" installer/windows.iss
+          ls -la installer/out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: installer/out/*.exe
+
+  release:
+    needs: [linux, mac, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: The newest build, as the draft release "beta-build"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -la out
+          gh release delete beta-build --yes --cleanup-tag || true
+          gh release create beta-build out/*.pkg out/*.exe out/parity.txt --draft --target "$GITHUB_SHA" \
+            --title "Beta build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})" \
+            --notes "Riemann Synth $VERSION beta. Mac: VST3 and AU, Apple and Intel chips. Windows: VST3, 64-bit. parity.txt: every preset rendered by the web version and by the plugin's sound code, compared."
