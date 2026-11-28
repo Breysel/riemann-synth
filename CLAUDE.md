@@ -1,0 +1,38 @@
+# Riemann synth
+
+A synth detuned by the zeros of the Riemann zeta function: a web version (live on brumm.club) and a plugin (VST3, AU), one sound. Public repository. Product decisions and how the owner works live in the private repos this came from (`Breysel/unsquare`: `research/2026-11-27-riemann-synth-concept.md`, `research/riemann-synth/design/BRIEF.md`; `Breysel/responsive-music`: `docs/specs/2026-11-27-riemann-synth.md`); the rules there hold here.
+
+## Rules that are easy to break
+
+- **The web version is the reference for the sound.** `web/riemann-synth-worklet.js` (the voices) and the scheduler and room in `web/riemann-synth.js` are what the owner heard and approved. `dsp/` is a port of them. Change the sound in both or in neither; `tests/parity.mjs` must keep passing (same notes, same samples dry, under −80 dB with the room).
+- **`web/riemann-synth.js` is two things:** the web page's face and player, and the plugin's window (everything marked `NATIVE`: there the sound, the grooves and the clock are the plugin's, the file only tells and shows). `tests/face.mjs` covers both.
+- **The presets are written once,** in `web/riemann-synth.js`. `node scripts/presets.mjs` writes `dsp/presets.h` from them.
+- **brumm.club serves its own copy** of the web version (`Breysel/responsive-music`, `toolbox/_pages/play/`). A change to `web/` that visitors should get is copied there by hand, through that repo's checks. The NATIVE parts are inert in a browser.
+- **No mono compatibility** (owner's decision): don't measure a mono sum, don't argue from one, never narrow a sound for it. No dynamics processing beyond the two soft ceilings.
+- **Nobody can listen in the cloud.** Measure, and say what was measured; never claim to have heard.
+- The window's text is UTF-8 and must be served as such (`plugin/src/Editor.cpp`), or flats turn into letters.
+
+## Commands
+
+```bash
+git submodule update --init                                   # libs/JUCE (8.0.x)
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
+ctest --test-dir build --output-on-failure                    # dsp-tests (plain C++), plugin-tests (the processor without a host)
+node tests/parity.mjs build/render                            # every preset: web page against the plugin's sound code
+node tests/face.mjs                                           # the face with a stand-in plugin, and the plain web page
+node scripts/presets.mjs                                      # after changing a preset in web/riemann-synth.js
+cmake -B build-web -G Ninja -DRIEMANN_LINUX_WEB=ON && cmake --build build-web --target window-check
+scripts/window-check.sh build-web/window-check_artefacts/Release/window-check   # the real window, real sound, pictures in .tmp/window/
+```
+
+pluginval: `xvfb-run -a pluginval --strictness-level 10 --validate "build/RiemannSynth_artefacts/Release/VST3/Riemann Synth.vst3"`.
+
+## How it is built
+
+- `zeta/`: zero tables and `partials.h` (header only). `dsp/synth.*`: the voices, in blocks of 128 samples like a browser's render quantum (settings, notes and grooves move once a block; that is why renders match bit for bit). `dsp/room.*`: hall and prime echo as partitioned convolution (512-sample partitions; both responses start with more silence than that, which is cut, so nothing is late), then the soft ceiling. `dsp/player.h`: grooves, arp, notes by hand, 48 ticks a bar. `dsp/instrument.h`: all of it on one clock, in step with a host's bars.
+- `plugin/src/Processor.*`: parameters are knob positions 0 to 1 (mapped as the web's knobs; a knob still where its preset put it uses the preset's exact value), MIDI, tempo, programs, state. A thread makes the room's responses when hall size, echo time or tempo change. `plugin/src/Editor.cpp`: the web view and the one message channel `"rs"` (kinds: hello, state, params, now from the plugin; set, grab, drop, groove, preset, on, off, alloff, play, stop, prog, hold from the face).
+- Known debt: the voices allocate on the sound's thread when notes start (`std::map` per note); the room's CPU is one uniform partition size (fine, not lean); Windows has no real-host test yet.
+
+## Git and releases
+
+Push to `main`. Every push builds Linux, Mac and Windows (`.github/workflows/build.yml`) and replaces the draft release "beta-build" with the installers. Signing: `docs/SIGNING.md`. Commit messages say what changed for someone who plays it.

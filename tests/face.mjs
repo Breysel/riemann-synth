@@ -113,6 +113,11 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
   check("no script error", errors.length === 0, errors.join(" | "));
   await close();
 }
+// the zeros the web version loads are the library's table
+{
+  const { readFileSync } = await import("node:fs");
+  check("web/zeros.json is zeta/zeros.json", readFileSync(join(ROOT, "web/zeros.json")).equals(readFileSync(join(ROOT, "zeta/zeros.json"))));
+}
 server.close();
 console.log(bad ? `\n${bad} failed.` : "\nAll passed.");
 process.exit(bad ? 1 : 0);

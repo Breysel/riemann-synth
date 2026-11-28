@@ -1,5 +1,5 @@
 # The zeros of Riemann's zeta function on the critical line below a height T, from Arb (python-flint), which isolates
-# them rigorously:  python3 zeta-zeros.py 30000 zeta_zeros.npy   (pip install python-flint numpy; a few minutes)
+# them rigorously:  python3 zeta_zeros.py 30000 zeta_zeros.npy   (pip install python-flint numpy; a few minutes)
 import sys, numpy as np
 from flint import acb, arb
 T, out = float(sys.argv[1]), sys.argv[2]
