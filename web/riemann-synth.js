@@ -130,9 +130,9 @@
 
   // ---------- the presets: Daniel's kept sketches first, as he heard them, then drafts (his Keep and Kill come from the
   // dummy's database, unsquare research/riemann-synth/design/BRIEF.md; none judged when this was ported) ----------
-  const D = { width: 1.51, late: 0, reverb: 0.23, size: sz(2.3), echo: 0.11, etime: 2, attack: 0.002, decay: 0, release: 0.503, bright: 5300, shape: 1, phase: 0, voices: 16, groove: "held", arp: { order: "up", rhythm: "straight", rate: "1/16", oct: 2 } };
+  const D = { width: 1.51, late: 0, reverb: 0.23, size: sz(2.3), echo: 0.11, etime: 2, attack: 0.002, decay: 0, release: 0.503, bright: 5300, shape: 1, phase: 0, voices: 16, follow: 0, up: 0, groove: "held", arp: { order: "up", rhythm: "straight", rate: "1/16", oct: 2 } };
   const P0 = (o) => ({ ...D, ...o, arp: { ...D.arp, ...(o.arp ?? {}) } });
-  const CATS = [["kept", "From your sketches"], ["bells", "Bells"], ["pads", "Pads"], ["plucks", "Plucks"], ["arps", "Arps"]];
+  const CATS = [["plucks", "Plucks and stabs"], ["primes", "The primes"], ["pads", "Pads"], ["bells", "Bells"], ["arps", "Arps"]];
   const WHY = {
     instep: "In step: the zeros agree for an instant, that's the hit. Then they drift apart, and the primes come through.",
     scattered: "Scattered: the zeros never line up. They repel each other, so no two voices beat slowly, as random detune would.",
@@ -143,32 +143,59 @@
     wide: "The sides are the L-function's zeros at nearly 200%: the same habits as zeta's, in different places.",
     lr: "The sides start in step too, a moment late: primes one above a multiple of four answer left, three above answer right.",
     primearp: "The arp steps only on the prime sixteenths of a bar: 2, 3, 5, 7, 11 and 13.",
-    dotted: "The echo's repeat of 2 lands on a dotted eighth. 3, 5 and 7 keep their places at log 3, log 5 and log 7 of it."
+    dotted: "The echo's repeat of 2 lands on a dotted eighth. 3, 5 and 7 keep their places at log 3, log 5 and log 7 of it.",
+    pchords: "A chord in step: every note brings its own primes back, the higher the note the sooner.",
+    ptime: "Each note takes its zeros higher up the line the higher it is, so their primes return together: the 2 a beat later, the 4 on the next, the 8 on the next.",
+    ppad: "The slow attack hides the hit. What is left is the chord coming back at the log of 2, 3, 4, 5, 7, on the beats and between them.",
+    pstabs: "Every stab is answered by its primes: the 2 an eighth later, the 3 to the right, the 4 on the quarter, the 5 to the left.",
+    ppulse: "The chord plays eighths; the 2 answers each one a sixteenth later. The sixteenths in between are the primes.",
+    parptime: "The 2 answers every note a sixteenth later, and the 4 lands on the next note.",
+    parptop: "High notes bring their primes back fast: up here the 2, 3, 5 and 7 fit inside one note of the arp.",
+    pbell: "A bell that rings twice: struck, gone, and back a beat later at the log of 2. Then 3 to the right and 5 to the left.",
+    prain: "Short high notes in step. Each one flickers at its own primes, left and right.",
+    pbeat: "One A in step, set so the 2 arrives a beat after the hit. The 4 lands on the next beat, the 8 on the one after: the powers of two keep time.",
+    ptop: "One high A in step: the 2 an eighth after the hit, the 4 on the quarter, the 8 a dotted quarter. 5 on the left, 3 and 7 on the right.",
+    pslow: "One A in step, twice as high on the line: the primes take twice as long. The 2 after a second, then 3, 4, 5, 7."
   };
   // Width: the short sounds that start in phase sit at 151% or more. In phase the hit is in the middle and far louder than
   // the sides (measured 8 dB), so at 100% they come out narrower than the pads. Pads, bells and the two Primes presets stay
   // where the design put them (Claude's judgement, 27 Nov, on Daniel's "wherever you think it makes sense"; not yet heard by him).
   const PRESETS = [
-    ["pluck", "kept", "Pluck", "@instep", { height: 1009, phase: 1, width: 1.51, bright: 7100, decay: 0.157, release: 0.083, reverb: 0.13, size: sz(1.3), echo: 0.23, groove: "stabs" }],
-    ["stabs", "kept", "Stabs, scattered", "@scattered", { height: 1009, bright: 7100, decay: 0.157, release: 0.083, reverb: 0.13, size: sz(1.3), echo: 0.19, groove: "stabs" }],
-    ["pad", "kept", "Supersaw pad", "@supersaw", { height: 1009, bright: 3700, attack: 0.029, release: 0.251, reverb: 0.17 }],
-    ["trackpad", "kept", "Track pad", "@scattered", { height: 1009, bright: 1300, attack: 0.199, release: 0.307, reverb: 0.11, echo: 0.07 }],
-    ["trackstabs", "kept", "Track stabs", "@instep", { height: 1009, phase: 1, width: 1.97, bright: 7100, decay: 0.157, release: 0.083, reverb: 0.17, size: sz(1.7), echo: 0.29, groove: "stabs" }],
-    ["hit", "kept", "Track hit", "@instep", { height: 1009, phase: 1, width: 1.79, bright: 5300, attack: 0.003, decay: 0.701, release: 1.1, reverb: 0.23, echo: 0.17 }],
-    ["primes", "kept", "Primes", "@primes", { height: 1999, phase: 1, shape: 0, bright: 11300, release: 1.1, voices: 64, late: 1, reverb: 0, echo: 0.07, groove: "one" }],
-    ["primecho", "kept", "Primes as an echo", "@echo", { height: 1009, phase: 1, width: 1.51, bright: 7100, decay: 0.157, release: 0.083, reverb: 0.11, echo: 1 }],
-    ["glass", "bells", "Glass bell", "@bloom", { height: 2999, phase: 1, width: 0.79, shape: 0.47, bright: 13000, decay: 2.3, release: 1.7, voices: 32, reverb: 0.31, echo: 0.13, groove: "arp", arp: { rate: "1/8." } }],
-    ["sinebell", "bells", "Sine bell, high", "@bloom", { height: 2999, phase: 1, width: 0.79, shape: 0, bright: 16000, decay: 2.3, release: 1.7, voices: 32, reverb: 0.31, echo: 0.13, groove: "arp", arp: { rate: "1/8." } }],
-    ["musicbox", "bells", "Music box", "@bloom", { height: 1499, phase: 1, shape: 0.13, bright: 16000, decay: 0.701, release: 0.307, voices: 32, reverb: 0.31, echo: 0.23, groove: "arp", arp: { order: "updown" } }],
+    ["pluck", "plucks", "Pluck", "@instep", { height: 1009, phase: 1, width: 1.51, bright: 7100, decay: 0.157, release: 0.083, reverb: 0.13, size: sz(1.3), echo: 0.23, groove: "stabs" }],
+    ["stabs", "plucks", "Stabs, scattered", "@scattered", { height: 1009, bright: 7100, decay: 0.157, release: 0.083, reverb: 0.13, size: sz(1.3), echo: 0.19, groove: "stabs" }],
+    ["house", "plucks", "House stab", "@instep", { height: 1201, phase: 0.97, width: 1.51, bright: 4700, decay: 0.239, release: 0.199, reverb: 0.29, size: sz(1.7), echo: 0.31, groove: "stabs" }],
+    ["pulse", "plucks", "Pulse", "@instep", { height: 2003, phase: 1, shape: 0.71, bright: 6100, decay: 0.101, release: 0.101, reverb: 0.17, size: sz(1.3), echo: 0.41, etime: 1, groove: "pulse" }],
+    ["keller", "plucks", "Keller pulse", "@instep", { height: 1009, phase: 0.89, width: 1.51, bright: 1300, decay: 0.149, release: 0.113, reverb: 0.13, echo: 0.23, groove: "pulse" }],
+    ["trackstabs", "plucks", "Track stabs", "@instep", { height: 1009, phase: 1, width: 1.97, bright: 7100, decay: 0.157, release: 0.083, reverb: 0.17, size: sz(1.7), echo: 0.29, groove: "stabs" }],
+    // the primes: the family, with the candidates of 28 Nov (cand: 1) for Daniel to rate. Follow: a note takes its zeros higher up the line the higher
+    // it is, so every note's primes come back at the same moments: at height 482.5 the 2 a sixteenth after the note (at 124), at 965 an eighth, at 1,930 a quarter
+    ["primecho", "primes", "Primes as an echo", "@echo", { height: 1009, phase: 1, width: 1.51, bright: 7100, decay: 0.157, release: 0.083, reverb: 0.11, echo: 1 }],
+    ["plucklr", "primes", "Pluck, primes left and right", "@lr", { height: 1009, phase: 1, width: 1.31, bright: 7100, decay: 0.157, release: 0.083, late: 1, reverb: 0.13, size: sz(1.3), echo: 0.23, groove: "stabs" }],
+    ["primearp", "primes", "Prime arp", "@primearp", { height: 1999, phase: 1, width: 1.51, shape: 0.53, bright: 7300, decay: 0.307, release: 0.199, voices: 32, reverb: 0.19, echo: 0.29, groove: "arp", arp: { rhythm: "primes" } }],
+    ["pchords", "primes", "Prime chords", "@pchords", { height: 1999, phase: 1, shape: 0, bright: 11300, release: 1.1, voices: 32, late: 1, reverb: 0.11, echo: 0.07, up: 1, cand: 1 }],
+    ["ptime", "primes", "Prime chords, in time", "@ptime", { height: 1930, follow: 1, phase: 1, shape: 0, bright: 11300, release: 1.1, voices: 32, late: 1, reverb: 0.11, echo: 0, up: 1, cand: 1 }],
+    ["phit", "primes", "Prime hit", "@ptime", { height: 1930, follow: 1, phase: 1, shape: 0.29, bright: 7100, attack: 0.003, decay: 1.3, release: 1.1, voices: 32, late: 1, reverb: 0.19, echo: 0, up: 1, cand: 1 }],
+    ["ppad", "primes", "Prime pad", "@ppad", { height: 1930, follow: 1, phase: 1, shape: 0.31, bright: 4300, attack: 0.199, release: 1.3, voices: 32, late: 1, reverb: 0.29, size: sz(3.1), echo: 0, cand: 1 }],
+    ["pstabs", "primes", "Prime stabs", "@pstabs", { height: 965, follow: 1, phase: 1, shape: 0.53, bright: 7100, decay: 0.701, release: 0.601, voices: 32, late: 1, reverb: 0.13, size: sz(1.3), echo: 0, up: 1, groove: "stabs", cand: 1 }],
+    ["ppulse", "primes", "Prime pulse", "@ppulse", { height: 482.5, follow: 1, phase: 1, shape: 0.53, bright: 6100, decay: 0.401, release: 0.151, voices: 32, late: 1, reverb: 0.13, size: sz(1.3), echo: 0, up: 1, groove: "pulse", cand: 1 }],
+    ["parptime", "primes", "Prime arp, in time", "@parptime", { height: 482.5, follow: 1, phase: 1, shape: 0.29, bright: 9100, decay: 0.601, release: 0.307, voices: 32, late: 1, reverb: 0.19, echo: 0, up: 1, groove: "arp", arp: { rate: "1/8" }, cand: 1 }],
+    ["parptop", "primes", "Prime arp, up top", "@parptop", { height: 1999, phase: 1, shape: 0, bright: 13000, decay: 1.1, release: 0.701, voices: 32, late: 1, reverb: 0.23, echo: 0.07, up: 2, groove: "arp", arp: { order: "updown", rate: "1/8", oct: 1 }, cand: 1 }],
+    ["pbell", "primes", "Prime bell", "@pbell", { height: 1930, follow: 1, phase: 1, width: 0.89, shape: 0.13, bright: 13000, decay: 2.3, release: 1.7, voices: 32, late: 1, reverb: 0.31, echo: 0, up: 1, groove: "arp", arp: { rate: "1/4", oct: 1 }, cand: 1 }],
+    ["prain", "primes", "Prime rain", "@prain", { height: 2999, phase: 1, shape: 0, bright: 16000, decay: 0.503, release: 0.601, voices: 32, late: 1, reverb: 0.31, size: sz(3.1), echo: 0.07, up: 2, groove: "arp", arp: { order: "random", rate: "1/16", oct: 2 }, cand: 1 }],
+    ["pbeat", "primes", "Listen to the primes, on the beat", "@pbeat", { height: 3860, phase: 1, shape: 0, bright: 13000, release: 1.1, voices: 64, late: 1, reverb: 0, echo: 0, up: 1, groove: "one", cand: 1 }],
+    ["ptop", "primes", "Listen to the primes, up top", "@ptop", { height: 3860, phase: 1, shape: 0, bright: 16000, release: 1.1, voices: 64, late: 1, reverb: 0, echo: 0, up: 2, groove: "one", cand: 1 }],
+    ["pslow", "primes", "Listen to the primes, slowly", "@pslow", { height: 3999, phase: 1, shape: 0, bright: 11300, release: 1.1, voices: 64, late: 1, reverb: 0, echo: 0, groove: "one", cand: 1 }],
+    ["primes", "primes", "Listen to the primes", "@primes", { height: 1999, phase: 1, shape: 0, bright: 11300, release: 1.1, voices: 64, late: 1, reverb: 0, echo: 0.07, groove: "one" }],
+    ["pad", "pads", "Supersaw pad", "@supersaw", { height: 1009, bright: 3700, attack: 0.029, release: 0.251, reverb: 0.17 }],
+    ["trackpad", "pads", "Track pad", "@scattered", { height: 1009, bright: 1300, attack: 0.199, release: 0.307, reverb: 0.11, echo: 0.07 }],
+    ["hit", "pads", "Track hit", "@instep", { height: 1009, phase: 1, width: 1.79, bright: 5300, attack: 0.003, decay: 0.701, release: 1.1, reverb: 0.23, echo: 0.17 }],
     ["wide", "pads", "Wide pad", "@wide", { height: 1201, width: 1.97, bright: 4300, attack: 0.307, release: 1.3, voices: 32, reverb: 0.41, size: sz(4.3) }],
     ["sinepad", "pads", "Sine pad", "@scattered", { height: 1301, width: 1.13, shape: 0, bright: 6100, attack: 0.503, release: 1.7, voices: 32, reverb: 0.37, size: sz(3.1), echo: 0.13 }],
     ["dark", "pads", "Dark pad", "@scattered", { height: 1601, width: 1.31, bright: 1100, attack: 0.701, release: 2.3, voices: 32, reverb: 0.43, size: sz(5.3) }],
-    ["house", "plucks", "House stab", "@instep", { height: 1201, phase: 0.97, width: 1.51, bright: 4700, decay: 0.239, release: 0.199, reverb: 0.29, size: sz(1.7), echo: 0.31, groove: "stabs" }],
-    ["plucklr", "plucks", "Pluck, primes left and right", "@lr", { height: 1009, phase: 1, width: 1.31, bright: 7100, decay: 0.157, release: 0.083, late: 1, reverb: 0.13, size: sz(1.3), echo: 0.23, groove: "stabs" }],
-    ["pulse", "plucks", "Pulse", "@instep", { height: 2003, phase: 1, shape: 0.71, bright: 6100, decay: 0.101, release: 0.101, reverb: 0.17, size: sz(1.3), echo: 0.41, etime: 1, groove: "pulse" }],
-    ["keller", "plucks", "Keller pulse", "@instep", { height: 1009, phase: 0.89, width: 1.51, bright: 1300, decay: 0.149, release: 0.113, reverb: 0.13, echo: 0.23, groove: "pulse" }],
+    ["glass", "bells", "Glass bell", "@bloom", { height: 2999, phase: 1, width: 0.79, shape: 0.47, bright: 13000, decay: 2.3, release: 1.7, voices: 32, reverb: 0.31, echo: 0.13, groove: "arp", arp: { rate: "1/8." } }],
+    ["sinebell", "bells", "Sine bell, high", "@bloom", { height: 2999, phase: 1, width: 0.79, shape: 0, bright: 16000, decay: 2.3, release: 1.7, voices: 32, reverb: 0.31, echo: 0.13, groove: "arp", arp: { rate: "1/8." } }],
+    ["musicbox", "bells", "Music box", "@bloom", { height: 1499, phase: 1, shape: 0.13, bright: 16000, decay: 0.701, release: 0.307, voices: 32, reverb: 0.31, echo: 0.23, groove: "arp", arp: { order: "updown" } }],
     ["trance", "arps", "Trance arp", "@instep", { height: 1103, phase: 1, width: 1.51, bright: 5300, decay: 0.229, release: 0.199, voices: 32, reverb: 0.23, size: sz(1.7), echo: 0.37, groove: "arp" }],
-    ["primearp", "arps", "Prime arp", "@primearp", { height: 1999, phase: 1, width: 1.51, shape: 0.53, bright: 7300, decay: 0.307, release: 0.199, voices: 32, reverb: 0.19, echo: 0.29, groove: "arp", arp: { rhythm: "primes" } }],
     ["arp332", "arps", "3-3-2 arp", "@instep", { height: 1201, phase: 1, width: 1.51, bright: 4300, decay: 0.199, release: 0.151, voices: 32, reverb: 0.19, echo: 0.29, groove: "arp", arp: { order: "converge", rhythm: "332" } }],
     ["gallop", "arps", "Gallop", "@instep", { height: 2003, phase: 0.97, shape: 0.71, decay: 0.149, release: 0.113, voices: 32, reverb: 0.17, echo: 0.23, etime: 1, groove: "arp", arp: { order: "pedal", rhythm: "gallop", oct: 1 } }],
     ["diverge", "arps", "Diverge", "@bloom", { height: 2999, phase: 1, shape: 0.13, bright: 11300, decay: 0.401, release: 0.199, voices: 32, reverb: 0.31, echo: 0.19, groove: "arp", arp: { order: "diverge" } }],
@@ -198,10 +225,10 @@
     echo: { name: "Amount", long: "Echo", map: LIN(0, 1), text: (v) => (v < 0.01 ? "off" : pct(v)), help: "One repeat at the log of every prime power n, as loud as log p / n: the primes' side of Riemann's explicit formula." },
     etime: { name: "Time", long: "Echo time", map: STEPS(ETIMES), text: (v) => ETEXT[v], help: "Where the repeat of 2 lands. Every other repeat keeps its ratio: 3 comes log 3 / log 2 times as late, 5 log 5 / log 2." },
   };
-  const SOUND = ["height", "phase", "width", "shape", "bright", "attack", "decay", "release", "voices", "late"], FX = ["reverb", "size", "echo", "etime"];
+  const SOUND = ["height", "phase", "width", "shape", "bright", "attack", "decay", "release", "voices", "late", "follow"], FX = ["reverb", "size", "echo", "etime"];
 
   const P = {};                                         // the sound's settings, as the worklet has them, plus the effects
-  const S = { preset: "", last: "", base: {}, groove: "held", arp: { ...D.arp }, prog: PROGRESSIONS[0], playing: false, clock: false,
+  const S = { preset: "", last: "", base: {}, up: 0, groove: "held", arp: { ...D.arp }, prog: PROGRESSIONS[0], playing: false, clock: false,
     n: 0, next: 0, timer: 0, hits: 0, arpI: 0, arpLast: -1, auto: 0, ready: false, booting: null, held: new Map(), latched: new Set(), hold: false,
     octave: 60, height: 1009, notes: 0, ring: [], ringLen: 0, onsets: [], lit: [], show: { midi: 69, at: -1e9 }, tab: "zeros", explain: false };
   let ctx = null, node = null, zeros = null, fx = null, sizing = 0, echoing = 0, dirty = true;
@@ -255,6 +282,8 @@
     return out;
   })();
 
+  /** the height a note takes its zeros at: the knob's, or with Follow one that rises with the note's pitch (the knob's is A4's) */
+  const heightFor = (h, f) => (P.follow > 0.5 ? clamp((h * f) / 440, H_MIN, H_MAX - 100) : h);
   const arpStep = () => (S.arp.rhythm !== "straight" ? S16 : RATES.find((r) => r[0] === S.arp.rate)[1] * TK);
   /** how long the screen's bottom row looks, and how long the note in it lasts, by groove */
   function showing() {
@@ -464,8 +493,9 @@
     for (const k of [...SOUND, ...FX]) set(k, p[k]);
     S.base = Object.fromEntries(Object.keys(KN).map((k) => [k, p[k]]));
     if (S.groove !== p.groove) { allOff(); S.arpI = 0; }
-    S.groove = p.groove; S.arp = { ...p.arp };
+    S.groove = p.groove; S.arp = { ...p.arp }; S.up = p.up;
     presetView(); grooveView(); allKnobs(); dirty = true;
+    root.dispatchEvent(new CustomEvent("rs-preset", { detail: id }));
     status(pr.say, S.ready ? "ok" : "", true);
     tell({ t: "preset", id });
     if (NATIVE) return;                                   // a host decides when something plays
@@ -608,7 +638,7 @@
     for (const b of root.querySelectorAll("[data-chord]")) b.setAttribute("aria-pressed", String(chordHeld(+b.dataset.chord)));
     const lab = root.querySelector("[data-oct]"); if (lab) lab.textContent = noteName(S.octave);
   }
-  const chordNotes = (st) => CHORDS[st][1];
+  const chordNotes = (st) => CHORDS[st][1].map((m) => m + 12 * S.up);       // a preset says in which octave its chords play (up)
   const handChord = (st) => chordNotes(st).slice(0, direct() ? cap() : 4);
   const chordOn = (st) => { for (const m of handChord(st)) on(`c${st}:${m}`, m, 0.75); };
   const chordOff = (st, force) => { for (const m of chordNotes(st)) off(`c${st}:${m}`, force); };
@@ -640,7 +670,7 @@
     else if (g === "stabs") { if (pos % 3 === 0 && STABS.includes(pos / 3)) for (const m of (hand ? src : src.slice(0, 4).map((x) => x + 12)).slice(0, cap())) hit(`p${m}`, m, 0.2); }
     else if (g === "pulse") { if (pos % 6 === 0) for (const m of src.slice(0, hand ? cap() : Math.min(4, cap()))) hit(`p${m}`, m, 0.18); }
     else if (g === "arp") { if (fires(n)) hit(`a${n}`, arpNext(hand ? src : src.slice(0, 4)), arpStep() * 0.9, 0.8); }
-    else if (g === "one") { if (playing && n % (48 * 4) === 0) hit("p-one", 69, 6.6, 1); }
+    else if (g === "one") { if (playing && n % (48 * 4) === 0) hit("p-one", 69 + 12 * S.up, 6.6, 1); }
   }
   function schedule() {
     const hand = S.held.size > 0 && !direct();
@@ -939,8 +969,8 @@
     g.fillStyle = C.mute;
     for (let s = 1; s < win; s++) g.fillRect(Math.round(tx(s)), tB - 4, 1, 4);
     if (zeros) {
-      const key = [h.toFixed(2), P.phase, P.width, P.shape, P.attack, P.decay, P.release, P.voices, P.late, P.reverb, P.size, P.echo, P.etime, S.show.midi, S.groove, S.arp.rate, S.arp.rhythm, Math.round(W)].join("|");
-      if (key !== curKey) { cur = curve({ ...P, height: h }, showF, win, mode.len, Math.max(120, Math.min(360, Math.round(W)))); curKey = key; }
+      const key = [h.toFixed(2), P.follow, P.phase, P.width, P.shape, P.attack, P.decay, P.release, P.voices, P.late, P.reverb, P.size, P.echo, P.etime, S.show.midi, S.groove, S.arp.rate, S.arp.rhythm, Math.round(W)].join("|");
+      if (key !== curKey) { cur = curve({ ...P, height: heightFor(h, showF) }, showF, win, mode.len, Math.max(120, Math.min(360, Math.round(W)))); curKey = key; }
       let top = 1e-9; for (let i = 0; i < cur.L.length; i++) top = Math.max(top, cur.TL[i], cur.TR[i]);
       const DB = 36, lv = (a) => clamp((20 * Math.log10(Math.max(a, 1e-9) / top) + DB) / DB, 0, 1);
       const N = cur.L.length, dt = win / (N - 1);
@@ -958,7 +988,7 @@
       if (P.phase > 0.85) {
         g.font = `800 10px ${FD}`; g.textAlign = "center";
         for (const n of [2, 3, 4, 5, 7]) {
-          const t = (h * Math.log(n)) / (TAU * showF); if (t >= win * 0.97 || tx(t) - tx(0) < 10) continue;
+          const t = (heightFor(h, showF) * Math.log(n)) / (TAU * showF); if (t >= win * 0.97 || tx(t) - tx(0) < 10) continue;
           const i = Math.round(t / dt); let l = 0, r = 0;
           for (let j = Math.max(0, i - 2); j <= Math.min(N - 1, i + 2); j++) { l = Math.max(l, cur.L[j]); r = Math.max(r, cur.R[j]); }
           const d = 20 * Math.log10((l + 1e-9) / (r + 1e-9)), side = d > 6 ? -1 : d < -6 ? 1 : 0;
@@ -1052,7 +1082,7 @@
     if (P.phase < 0.85 || !sounding()) return;
     const tau = now - S.show.at, f = hz(S.show.midi);
     for (const p of [2, 3, 5, 7]) {
-      const t = (S.height * Math.log(p)) / (TAU * f);
+      const t = (heightFor(S.height, f) * Math.log(p)) / (TAU * f);
       if (t < 4 && tau >= t && !primeDone.has(p)) { primeDone.add(p); if (tau - t < 0.1) hop(); }
     }
   }
@@ -1085,11 +1115,11 @@
     if (!zeros) await load();
     const pr = byId(id), p = { ...pr.p, ...more }, events = notes ? notes.map((m) => ({ ...m })) : [];
     if (!notes) {
-      const keep = { groove: S.groove, arp: S.arp, arpI: S.arpI, arpLast: S.arpLast, voices: P.voices };
-      S.groove = p.groove; S.arp = { ...p.arp }; S.arpI = 0; P.voices = p.voices;
+      const keep = { groove: S.groove, arp: S.arp, arpI: S.arpI, arpLast: S.arpLast, voices: P.voices, up: S.up };
+      S.groove = p.groove; S.arp = { ...p.arp }; S.arpI = 0; P.voices = p.voices; S.up = p.up ?? 0;
       let s = 7; const real = Math.random; Math.random = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);      // the random arp order, the same on every render
       for (let n = 0; n < bars * 48; n++) tick(n, chordNotes(S.prog[Math.floor(n / 48) % S.prog.length]), false, true, (nid, m, len, v = 0.75) => { const at = 0.05 + n * TK; events.push({ t: "on", id: nid, f: hz(m), v, at }, { t: "off", id: nid, at: at + len }); });
-      Math.random = real; Object.assign(S, { groove: keep.groove, arp: keep.arp, arpI: keep.arpI, arpLast: keep.arpLast }); P.voices = keep.voices;
+      Math.random = real; Object.assign(S, { groove: keep.groove, arp: keep.arp, arpI: keep.arpI, arpLast: keep.arpLast, up: keep.up }); P.voices = keep.voices;
     }
     const length = seconds || bars * 48 * TK + Math.min(4, p.release + (room ? hall(p.size) * 0.6 : 0)) + 0.3;
     const off = new OfflineAudioContext(2, Math.round(length * 48000), 48000);
@@ -1101,7 +1131,7 @@
     const buf = await off.startRendering();
     return [buf.getChannelData(0), buf.getChannelData(1)];
   }
-  root.synth = { state: S, params: P, presets: PRESETS, stack: (T, v) => stack(T, v), wav, render, boot, allOff, stop };
+  root.synth = { state: S, params: P, presets: PRESETS, stack: (T, v) => stack(T, v), wav, render, boot, allOff, stop, pick: (id) => preset(id) };
 
   // ---------- NATIVE: what the plugin says ----------
   /** is the face still exactly this preset? */

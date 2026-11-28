@@ -1,0 +1,126 @@
+<title>Riemann synth presets to rate</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* One dark look, the synth's own. A bar that stays in reach says which preset plays and takes the verdict;
+   the synth under it; under that every preset with its verdict, to jump to. */
+:root { --ground: #0b0e0c; --ink: #f1f3ea; --sub: #adb8a7; --lime: #d8f697; --amber: #ffd23f; --coral: #ff8b6a; --line: #34413a; --well: #1c241d;
+  --f-disp: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif; --f-body: Figtree, "Avenir Next", system-ui, sans-serif; color-scheme: dark; }
+@font-face { font-family: "Bricolage Grotesque"; font-style: normal; font-weight: 200 800; font-display: swap; src: url(fonts/bricolage-grotesque-latin.woff2) format("woff2"); }
+@font-face { font-family: Figtree; font-style: normal; font-weight: 300 900; font-display: swap; src: url(fonts/figtree-latin.woff2) format("woff2"); }
+body { background: var(--ground); color: var(--ink); font: 15px/1.45 var(--f-body); }
+.wrap { max-width: 980px; margin: 0 auto; padding-block: 12px 40px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 14px; }
+.wrap > * { min-width: 0; }
+.intro { margin: 0; color: var(--sub); max-width: 70ch; }
+.rate { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 6; background: var(--ground); padding-block: 8px; display: grid; gap: 8px; border-bottom: 2px dashed var(--amber); }
+.now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.now b { font: 800 18px/1.15 var(--f-disp); }
+.tag { font: 800 11px/1 var(--f-disp); text-transform: uppercase; letter-spacing: .06em; color: var(--ground); background: var(--amber); border-radius: 6px; padding: 3px 6px; }
+.count { margin-left: auto; color: var(--sub); font-variant-numeric: tabular-nums; }
+.row { display: flex; gap: 8px; }
+.row button { flex: 1 1 0; min-width: 0; min-height: 44px; border: 2px solid var(--line); border-radius: 10px; background: var(--well); color: var(--ink); font: 800 15px/1 var(--f-disp); cursor: pointer; }
+.row button[aria-pressed="true"][data-v="love"] { background: var(--lime); border-color: var(--lime); color: var(--ground); }
+.row button[aria-pressed="true"][data-v="keep"] { background: var(--ink); border-color: var(--ink); color: var(--ground); }
+.row button[aria-pressed="true"][data-v="kill"] { background: var(--coral); border-color: var(--coral); color: var(--ground); }
+.row .step { flex: 0 0 48px; font-size: 18px; }
+#note { width: 100%; box-sizing: border-box; min-height: 44px; padding: 8px 10px; border: 2px solid var(--line); border-radius: 10px; background: var(--well); color: var(--ink); font: inherit; }
+button:focus-visible, #note:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+.saved { color: var(--sub); min-height: 1.45em; margin: 0; }
+.saved.bad { color: var(--coral); }
+.all h2 { margin: 18px 0 6px; font: 800 13px/1.2 var(--f-disp); text-transform: uppercase; letter-spacing: .06em; color: var(--sub); }
+.all ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; }
+.all button { width: 100%; min-height: 44px; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 8px; text-align: left; padding: 6px 10px; border: 2px solid var(--line); border-radius: 10px; background: var(--well); color: var(--ink); font: 600 14px/1.25 var(--f-body); cursor: pointer; }
+.all button[aria-current="true"] { border-color: var(--amber); }
+.all .v { font: 800 11px/1 var(--f-disp); text-transform: uppercase; letter-spacing: .05em; border-radius: 6px; padding: 3px 6px; color: var(--ground); }
+.all .v.love { background: var(--lime); } .all .v.keep { background: var(--ink); } .all .v.kill { background: var(--coral); } .all .v.none { background: none; color: var(--sub); border: 1px solid var(--line); }
+.all .n { grid-column: 1 / -1; color: var(--sub); font-size: 13px; overflow-wrap: anywhere; }
+.all .new { color: var(--amber); font-weight: 800; }
+</style>
+<link rel="stylesheet" href="riemann-synth.css">
+<div class="wrap">
+  <p class="intro">Every preset, the prime family with 13 new candidates among them. Play one, give it Love, Keep or Kill and a few words if you like. It is saved as you go; Love comes first in its group, Kill comes out.</p>
+  <section class="rate" aria-label="Your verdict on the preset that is playing">
+    <div class="now"><b id="now-name">Pluck</b><span class="tag" id="now-new" hidden>new</span><span id="now-group"></span><span class="count" id="count"></span></div>
+    <div class="row" role="group" aria-label="Verdict">
+      <button type="button" class="step" id="prev" aria-label="Previous preset">‹</button>
+      <button type="button" id="v-kill" data-v="kill" aria-pressed="false">Kill</button>
+      <button type="button" id="v-keep" data-v="keep" aria-pressed="false">Keep</button>
+      <button type="button" id="v-love" data-v="love" aria-pressed="false">Love</button>
+      <button type="button" class="step" id="next" aria-label="Next preset">›</button>
+    </div>
+    <input id="note" type="text" maxlength="300" placeholder="A few words on this one (optional)" aria-label="A few words on this preset">
+    <p class="saved" id="saved" aria-live="polite"></p>
+  </section>
+  <div data-synth></div>
+  <section class="all" id="all" aria-label="Every preset and your verdict"></section>
+</div>
+<script src="riemann-synth.js" charset="utf-8" data-base="./"></script>
+<script>
+(() => {
+  const root = document.querySelector("[data-synth]"), synth = root.synth, $ = (id) => document.getElementById(id);
+  const GROUPS = { plucks: "Plucks and stabs", primes: "The primes", pads: "Pads", bells: "Bells", arps: "Arps" };
+  const presets = synth.presets, byId = Object.fromEntries(presets.map((p) => [p.id, p]));
+  const verdicts = {};                       // id -> { v: "love" | "keep" | "kill", note }
+  let current = synth.state.last || presets[0].id, db = null, local = false;
+
+  function list() {
+    const all = $("all"); all.textContent = "";
+    for (const [cat, title] of Object.entries(GROUPS)) {
+      const h = document.createElement("h2"); h.textContent = title; all.append(h);
+      const ul = document.createElement("ul");
+      for (const p of presets.filter((x) => x.cat === cat)) {
+        const li = document.createElement("li"), b = document.createElement("button"), name = document.createElement("span"), v = document.createElement("span"), had = verdicts[p.id];
+        b.type = "button"; b.dataset.id = p.id; if (p.id === current) b.setAttribute("aria-current", "true");
+        name.textContent = p.name; if (p.p.cand) { const n = document.createElement("span"); n.className = "new"; n.textContent = " · new"; name.append(n); }
+        v.className = `v ${had?.v ?? "none"}`; v.textContent = had?.v ?? "open";
+        b.append(name, v);
+        if (had?.note) { const n = document.createElement("span"); n.className = "n"; n.textContent = had.note; b.append(n); }
+        li.append(b); ul.append(li);
+      }
+      all.append(ul);
+    }
+    const done = presets.filter((p) => verdicts[p.id]?.v).length;
+    $("count").textContent = `${done} of ${presets.length} rated`;
+  }
+  function show() {
+    const p = byId[current], had = verdicts[current];
+    $("now-name").textContent = p.name; $("now-new").hidden = !p.p.cand; $("now-group").textContent = GROUPS[p.cat];
+    for (const b of document.querySelectorAll("[data-v]")) b.setAttribute("aria-pressed", String(had?.v === b.dataset.v));
+    if (document.activeElement !== $("note")) $("note").value = had?.note ?? "";
+    list();
+  }
+  const say = (text, bad = false) => { $("saved").textContent = text; $("saved").className = bad ? "saved bad" : "saved"; };
+  async function save(id) {
+    const v = verdicts[id]; if (!v) return;
+    try { localStorage.setItem("rs-verdicts", JSON.stringify(verdicts)); } catch { /* a private window: the page's own store has it */ }
+    if (!db) { if (local) say("Kept in this browser only: the page's store didn't answer. Tell Claude what you chose."); return; }
+    try { await db.doc(`verdicts/${id}`).set({ v: v.v ?? "", note: v.note ?? "", name: byId[id].name, at: new Date().toISOString() }); say(`Saved: ${byId[id].name}${v.v ? `, ${v.v}` : ""}.`); }
+    catch (e) { say(`Not saved (${e?.code ?? "no answer"}). It is kept in this browser; try the button again.`, true); }
+  }
+  function verdict(v) {
+    const had = verdicts[current] ?? {};
+    verdicts[current] = { ...had, v: had.v === v ? "" : v };       // a second press takes it back
+    show(); save(current);
+  }
+  for (const b of document.querySelectorAll("[data-v]")) b.addEventListener("click", () => verdict(b.dataset.v));
+  let typing = 0;
+  $("note").addEventListener("input", () => { verdicts[current] = { ...(verdicts[current] ?? {}), note: $("note").value }; const id = current; clearTimeout(typing); typing = setTimeout(() => { save(id); list(); }, 700); });
+  const step = (d) => { const i = presets.findIndex((p) => p.id === current); synth.pick(presets[(i + d + presets.length) % presets.length].id); };
+  $("prev").addEventListener("click", () => step(-1)); $("next").addEventListener("click", () => step(1));
+  $("all").addEventListener("click", (e) => { const b = e.target.closest("[data-id]"); if (b) { synth.pick(b.dataset.id); window.scrollTo({ top: 0, behavior: "smooth" }); } });
+  root.addEventListener("rs-preset", (e) => { clearTimeout(typing); current = e.detail; $("note").blur(); show(); });
+
+  try { Object.assign(verdicts, JSON.parse(localStorage.getItem("rs-verdicts") ?? "{}")); } catch { /* nothing kept here */ }
+  show();
+  // the page's own store: verdicts live there, so Claude reads them and they follow from phone to laptop
+  const slow = setTimeout(() => { if (!db) { local = true; } }, 10000);
+  (window.claude?.use ? window.claude.use("db") : Promise.resolve(null)).then((store) => {
+    clearTimeout(slow);
+    if (!store) { local = true; return; }
+    db = store;
+    db.collection("verdicts").onSnapshot((snap) => {
+      for (const d of snap.docs) { const x = d.data() ?? {}; if (byId[d.id]) verdicts[d.id] = { v: String(x.v ?? ""), note: String(x.note ?? "") }; }
+      show();
+    }, () => { local = true; });
+  });
+})();
+</script>

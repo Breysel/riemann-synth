@@ -63,7 +63,7 @@ class RiemannSynth extends AudioWorkletProcessor {
     const o = options.processorOptions;
     this.Z = o.zeta; this.L = o.l4;
     this.gapZ = gaps(this.Z); this.gapL = gaps(this.L);
-    this.p = { height: 1000, phase: 0, width: 1, shape: 1, bright: 6000, attack: 0.01, decay: 0, release: 0.3, voices: 16, late: 0, ...o.params };
+    this.p = { height: 1000, phase: 0, width: 1, shape: 1, bright: 6000, attack: 0.01, decay: 0, release: 0.3, voices: 16, late: 0, follow: 0, ...o.params };
     this.logH = Math.log(this.p.height); this.fade = null;
     this.width = this.p.width; this.shape = this.p.shape; this.bright = this.p.bright;
     this.notes = []; this.queue = [...(o.events ?? [])]; this.seed = 20261127;      // events: notes known ahead, for a render without a sound card
@@ -161,18 +161,26 @@ class RiemannSynth extends AudioWorkletProcessor {
     const k1 = 1 - Math.exp(-n / (0.03 * sampleRate));
     this.width += (p.width - this.width) * k1; this.shape += (p.shape - this.shape) * k1; this.bright += (p.bright - this.bright) * k1;
     const T = Math.exp(this.logH);
-    const kc = place(Z, T), tLo = heightAt(Z, Math.max(0, kc - W)), tHi = heightAt(Z, kc + W);
-    const jc = place(Lz, T), jLo = place(Lz, tLo), jHi = place(Lz, tHi), Ws = Math.max(1, jHi - jc, jc - jLo);   // the sides: the sister's zeros in the same stretch of the line
-    const reach = REACH * W, k0 = Math.min(Z.length - 1, Math.max(0, Math.floor(kc))), k9 = Math.min(Z.length - 1, k0 + 1);
-    const main = Math.min(Math.abs(1200 * Math.log2(Z[k0] / T)), Math.abs(1200 * Math.log2(Z[k9] / T)));
+    /** the window of zeros around a height: where it sits among zeta's zeros and the sister's, and how far "near" reaches */
+    const frame = (T) => {
+      const kc = place(Z, T), tLo = heightAt(Z, Math.max(0, kc - W)), tHi = heightAt(Z, kc + W);
+      const jc = place(Lz, T), jLo = place(Lz, tLo), jHi = place(Lz, tHi), Ws = Math.max(1, jHi - jc, jc - jLo);   // the sides: the sister's zeros in the same stretch of the line
+      const reach = REACH * W, k0 = Math.min(Z.length - 1, Math.max(0, Math.floor(kc))), k9 = Math.min(Z.length - 1, k0 + 1);
+      const main = Math.min(Math.abs(1200 * Math.log2(Z[k0] / T)), Math.abs(1200 * Math.log2(Z[k9] / T)));
+      return { T, kc, tLo, tHi, jc, jLo, jHi, Ws, reach, main };
+    };
+    const one = frame(T), top = Z[Z.length - 1] - 100;
     const { M, S, nm, ns, om, os } = this;
     M.fill(0); S.fill(0);
     const n0 = Math.sin((Math.PI / 2) * x0), n1 = Math.sin((Math.PI / 2) * x1), o0 = Math.cos((Math.PI / 2) * x0), o1 = Math.cos((Math.PI / 2) * x1);
     let voices = 0;
     for (const note of this.notes) {
       nm.fill(0); ns.fill(0);
-      const loudM = this.stack(Z, note.mid, note, T, W, kc, -1e9, 1e9, false, reach, main);
-      const loudS = this.stack(Lz, note.side, note, T, Ws, jc, jLo, jHi, true, reach, main);
+      // Follow: the note's own height rises with its pitch (the knob's is A4's), so the primes come back at the same
+      // moments on every key: a chord pulses together, and a groove can be timed to them
+      const w = p.follow > 0.5 ? frame(Math.min(top, Math.max(Z[0], T * note.f / 440))) : one;
+      const loudM = this.stack(Z, note.mid, note, w.T, W, w.kc, -1e9, 1e9, false, w.reach, w.main);
+      const loudS = this.stack(Lz, note.side, note, w.T, w.Ws, w.jc, w.jLo, w.jHi, true, w.reach, w.main);
       note.fresh = false;
       this.render(note.mid, note.f, nm, n); this.render(note.side, note.f, ns, n);
       voices += note.mid.size + note.side.size;
@@ -185,7 +193,7 @@ class RiemannSynth extends AudioWorkletProcessor {
         if (!this.fade) note.was = null;
       }
       // with the sides in step they come in once the pluck is over, so the pluck stays in the middle
-      const span = note.f * (tHi - tLo) / T / 2, late = p.late > 0.5 ? p.phase : 0;
+      const span = note.f * (w.tHi - w.tLo) / w.T / 2, late = p.late > 0.5 ? p.phase : 0;
       const up = 1 / (Math.max(0.002, p.attack) * sampleRate), down = Math.exp(-6.9 / (Math.max(0.02, note.gone ? 0.02 : p.release) * sampleRate));
       let env = note.env, t = note.t;
       for (let i = 0; i < n; i++) {
