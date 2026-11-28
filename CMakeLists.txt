@@ -6,12 +6,15 @@
 # -DRIEMANN_PLUGIN=OFF builds only the sound and its tests (no JUCE, nothing to install).
 cmake_minimum_required(VERSION 3.22)
 
-set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Oldest macOS the plugin runs on")
+# The window is the system's WebKit drawing a page that needs Safari 16 (CSS container queries): macOS 13 has it, macOS
+# 11 and 12 once Safari is updated. On Catalina the face would not lay out, so the plugin does not claim to run there.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS the plugin runs on")
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 
-project(RiemannSynth VERSION 0.1.0 LANGUAGES C CXX)
+set(RIEMANN_VERSION "0.1.0" CACHE STRING "The plugin's version: a release tag's, so a host notices an update")
+project(RiemannSynth VERSION ${RIEMANN_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -78,6 +81,7 @@ juce_add_plugin(RiemannSynth
   PRODUCT_NAME "Riemann Synth"
   COMPANY_NAME "Breysel"
   COMPANY_WEBSITE "https://brumm.club"
+  COMPANY_COPYRIGHT "Copyright (C) 2026 Daniel Breyer. GPL-3.0-or-later, with JUCE under AGPL-3.0"
   BUNDLE_ID "club.brumm.riemann-synth"
   PLUGIN_MANUFACTURER_CODE Brsl
   PLUGIN_CODE Rsyn
@@ -114,6 +118,8 @@ target_compile_definitions(RiemannSynth PUBLIC
   JUCE_VST3_CAN_REPLACE_VST2=0
   JUCE_DISPLAY_SPLASH_SCREEN=0
   JUCE_REPORT_APP_USAGE=0
+  JUCE_USE_FLAC=0
+  JUCE_USE_OGGVORBIS=0
   $<$<BOOL:${WIN32}>:JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1>
   RIEMANN_WEB=${RIEMANN_WEB}
   RIEMANN_BUILD="${RIEMANN_BUILD}")
@@ -128,6 +134,24 @@ target_link_libraries(RiemannSynth
   PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags)
+
+# The licences travel inside the plugin: ours, and the notices of everything built into it (THIRD_PARTY_NOTICES.md).
+# Copied into each bundle's Resources as it is built, so before anything signs it.
+foreach(fmt ${FORMATS})
+  if(TARGET RiemannSynth_${fmt} AND NOT fmt STREQUAL "Standalone")
+    if(fmt STREQUAL "AU")
+      set(ext component)
+    else()
+      string(TOLOWER ${fmt} ext)
+    endif()
+    set(res "${CMAKE_CURRENT_BINARY_DIR}/RiemannSynth_artefacts/$<CONFIG>/${fmt}/Riemann Synth.${ext}/Contents/Resources")
+    add_custom_command(TARGET RiemannSynth_${fmt} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${res}"
+      COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${res}"
+      COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/licenses" "${res}/licenses"
+      VERBATIM)
+  endif()
+endforeach()
 
 # the plugin's own code driven without a host: programs, state, MIDI, and a preset against the plain renderer
 juce_add_console_app(plugin-tests PRODUCT_NAME "plugin-tests" ${WEB_ARGS})

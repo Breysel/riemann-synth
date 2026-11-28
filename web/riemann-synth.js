@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later · Copyright (C) 2026 Daniel Breyer · https://github.com/Breysel/riemann-synth
 // The Riemann synth: a unison synth whose detune is a stretch of consecutive zeros of Riemann's zeta function.
 // This file is its face and, in a browser, what plays it: the sound is riemann-synth-worklet.js beside it, the zeros
 // are zeros.json (zeta/), the look is riemann-synth.css. Plain script, no build step; the sound loads on the first tap.
@@ -21,8 +22,8 @@
       <div class="readout" id="rs-readout" aria-hidden="true"><small></small><b></b><span></span></div>
       <div class="explain" id="rs-explain" hidden>
         <p><b>1 · The line.</b> Every tick is a zero of Riemann's zeta function; the hypothesis says they all lie on this one line. They crowd together as you climb, so the same number of zeros spans less and less. Height picks where. <a href="#knobs">More on the page</a></p>
-        <p><b>2 · One note.</b> One line per zero, one voice: its pitch is the note times the zero's height over the window's centre. The zeros repel each other, so no two voices beat slowly. Below, the sides: the zeros of a sister function, Dirichlet's L-function mod 4. <a href="#knobs">Why it's wide</a></p>
-        <p><b>3 · As it plays.</b> Started in step, the voices add up to one side of Riemann's explicit formula, whose other side is the primes. So the note falls quiet and comes back at the log of 2, 3, 4, 5, 7. The sister function's sign sends 5 left, 3 and 7 right. <a href="#why">Why the primes</a></p>
+        <p><b>2 · One note.</b> One line per zero, one voice: its pitch is the note times the zero's height over the window's centre. The zeros repel each other: two voices almost never sit as close as random detune puts them. Below, the sides: the zeros of a sister function, Dirichlet's L-function mod 4. <a href="#knobs">Why it's wide</a></p>
+        <p><b>3 · As it plays.</b> Started in step, the voices add up to one side of the explicit formula, whose other side is the primes. So the note falls quiet and comes back at the log of 2, 3, 4, 5, 7. The sister function's sign sends 5 left, 3 and 7 right. <a href="#why">Why the primes</a></p>
       </div>
       <div class="sline"><p class="status" id="rs-status" aria-live="polite"><i></i><span>Press Play, or flip through the presets.</span></p><button type="button" class="why" id="rs-why" aria-pressed="false" aria-controls="rs-explain" aria-label="What the screen shows">?</button></div>
     </div>
@@ -135,10 +136,10 @@
   const CATS = [["primes", "The primes"], ["bells", "Bells"], ["plucks", "Plucks and stabs"], ["arps", "Arps"], ["pads", "Pads"]];
   const WHY = {
     instep: "In step: the zeros agree for an instant, that's the hit. Then they drift apart, and the primes come through.",
-    scattered: "Scattered: the zeros never line up. They repel each other, so no two voices beat slowly, as random detune would.",
+    scattered: "Scattered: the zeros never line up. They repel each other, so two voices almost never crowd together, as random detune's do.",
     supersaw: "Sixteen zeros at height 1,009 lie within about 32 cents: the detune of a supersaw, set by zeta, not by hand.",
     primes: "One A in step: after the hit, the primes arrive at the log of 2, 3, 4, 5, 7. 5 on the left, 3 and 7 on the right.",
-    echo: "The echo is the other side of the explicit formula: a repeat at the log of every prime power.",
+    echo: "The echo plays the primes themselves: a repeat at the log of every prime power n, as loud as log p / n.",
     bloom: "Sines high on the line, cents apart: a struck note blooms as the zeros drift out of step.",
     wide: "The sides are the L-function's zeros at nearly 200%: the same habits as zeta's, in different places.",
     lr: "The sides start in step too, a moment late: primes one above a multiple of four answer left, three above answer right.",
@@ -209,7 +210,7 @@
     width: { name: "Width", map: LIN(0, 2), text: (v) => (v < 0.02 ? "mono" : pct(v)), help: "The sides play the zeros of a sister function, Dirichlet's L-function mod 4, from the same stretch of the line." },
     reverb: { name: "Amount", long: "Reverb", map: LIN(0, 1), text: (v) => (v < 0.01 ? "off" : pct(v)), },
     size: { name: "Size", long: "Hall size", map: LIN(0, 1), text: (v) => `${hall(v).toFixed(1)} s`, },
-    echo: { name: "Amount", long: "Echo", map: LIN(0, 1), text: (v) => (v < 0.01 ? "off" : pct(v)), help: "One repeat at the log of every prime power n, as loud as log p / n: the primes' side of Riemann's explicit formula." },
+    echo: { name: "Amount", long: "Echo", map: LIN(0, 1), text: (v) => (v < 0.01 ? "off" : pct(v)), help: "One repeat at the log of every prime power n, as loud as log p / n." },
     etime: { name: "Time", long: "Echo time", map: STEPS(ETIMES), text: (v) => ETEXT[v], help: "Where the repeat of 2 lands. Every other repeat keeps its ratio: 3 comes log 3 / log 2 times as late, 5 log 5 / log 2." },
   };
   const SOUND = ["height", "phase", "width", "shape", "bright", "attack", "decay", "release", "voices", "late", "follow"], FX = ["reverb", "size", "echo", "etime"];
@@ -551,6 +552,8 @@
     if (NATIVE) { S.ready = true; return true; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!window.AudioWorkletNode || !AC) { status("This browser can't run the synth. A current Chrome, Safari or Firefox can.", "bad"); return false; }
+    // an iPhone in silent mode mutes a web page's sound unless the page says it is playing media
+    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch { /* an older Safari: the hint after Play says what to do */ }
     ctx = ctx || new AC({ latencyHint: "interactive" });
     ctx.resume();
     S.booting = (async () => {
@@ -700,7 +703,7 @@
     if (!(await boot())) { lbl.textContent = "Play"; return; }
     S.playing = true; S.clock = false; startClock();
     lbl.textContent = "Stop"; $("#play").setAttribute("aria-pressed", "true");
-    if (/iPhone|iPad/.test(navigator.userAgent)) status("No sound? The switch on the side of an iPhone silences web pages too.", "ok");
+    if (!navigator.audioSession && (/iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1))) status("No sound? Silent mode on an iPhone or iPad silences web pages too.", "ok");
   }
   function restart() { if (NATIVE) return; post({ t: "flush" }); S.onsets = []; S.lit = []; S.clock = false; startClock(); }
   function stop() {
@@ -749,14 +752,33 @@
 
   // the computer's keys: A to K white, W E T Y U black, Z and X the octave
   const TYPED = { a: 0, w: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, h: 9, u: 10, j: 11, k: 12 };
-  window.addEventListener("keydown", (e) => {
+  // Not in the plugin: a host has its own computer keyboard, and typed keys there would also reach the host.
+  // A typed note is remembered by the key that started it, so the key coming up ends it whatever else was pressed since.
+  const typed = new Map();
+  if (!NATIVE) window.addEventListener("keydown", (e) => {
     if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? "")) return;
     const c = e.key.toLowerCase();
     if (c === "z" || c === "x") { octave(c === "z" ? -12 : 12); return; }
-    const s = TYPED[c]; if (s === undefined) return;
-    boot(); on(`k${S.octave + s}`, S.octave + s);
+    const s = TYPED[c]; if (s === undefined || typed.has(e.code)) return;
+    const id = `k${S.octave + s}`; typed.set(e.code, id);
+    boot(); on(id, S.octave + s);
   });
-  window.addEventListener("keyup", (e) => { const s = TYPED[e.key.toLowerCase()]; if (s !== undefined) off(`k${S.octave + s}`); });
+  window.addEventListener("keyup", (e) => { const id = typed.get(e.code); if (id) { typed.delete(e.code); off(id); } });
+  // A window that loses the keyboard or goes out of sight never sees the key or the finger come up: every note held by
+  // hand ends there, unless Hold keeps it.
+  const letGo = () => { typed.clear(); fingers.clear(); if (!S.hold) for (const id of [...S.held.keys()]) off(id); };
+  window.addEventListener("blur", letGo);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) letGo(); });
+  if (NATIVE) {
+    // the plugin's window is no browser tab: no page menu, no zoom, no reload, and a clicked button doesn't keep the keyboard
+    window.addEventListener("contextmenu", (e) => e.preventDefault());
+    window.addEventListener("wheel", (e) => { if (e.ctrlKey || e.metaKey) e.preventDefault(); }, { passive: false });
+    window.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+      if (k === "f5" || (mod && ["r", "p", "f", "g", "+", "-", "=", "0"].includes(k)) || (e.altKey && (k === "arrowleft" || k === "arrowright"))) e.preventDefault();
+    });
+    window.addEventListener("click", (e) => { if (e.detail > 0 && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur(); });
+  }
   function octave(d) {
     const next = S.octave + d; if (next < 24 || next > 84) return;
     if (!S.hold) allOff(); S.octave = next; keysView();
@@ -1015,7 +1037,7 @@
     }
     if (y < (zT + zB) / 2) return "Each line is one zero of zeta, one voice. Its pitch is the note times the zero's height over the window's centre.";
     if (y < tT - 4) return "The sides: zeros of a sister function, the L-function mod 4, from the same stretch. Left is middle plus sides, right minus.";
-    if (y < (tT + lay.tB) / 2) return "Started in step, the voices add up to Riemann's explicit formula: quiet, except at the log of each prime power.";
+    if (y < (tT + lay.tB) / 2) return "Started in step, the voices add up to the explicit formula: quiet, except at the log of each prime power.";
     return "Primes one above a multiple of four come in on the left, three above on the right: the sister function's sign.";
   }
   cv.addEventListener("pointermove", (e) => {

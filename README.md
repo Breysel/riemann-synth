@@ -12,7 +12,7 @@ Two more things come from the same mathematics:
 It exists twice, with the same sound:
 
 - **In a browser:** [brumm.club/learn/riemann-synth](https://brumm.club/learn/riemann-synth). Its source is `web/`.
-- **As a plugin:** VST3 and AU for macOS (Apple and Intel chips), VST3 for Windows. Beta. Downloads are on the [releases page](https://github.com/Breysel/riemann-synth/releases).
+- **As a plugin:** VST3 and AU for macOS (Apple and Intel chips), VST3 for Windows. Beta. Downloads are on the [releases page](https://github.com/Breysel/riemann-synth/releases). It needs macOS 13 or newer (on macOS 11 and 12, Safari 16 or newer: the plugin's window is drawn by the system's WebKit), or Windows 10 or 11 with Microsoft's WebView2.
 
 ## What is where
 

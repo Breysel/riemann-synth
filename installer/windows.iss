@@ -3,11 +3,14 @@
 #ifndef Version
 #define Version "0.1.0"
 #endif
+#ifndef Label
+#define Label Version
+#endif
 
 [Setup]
 AppId={{8E0C3A52-6C4B-4B0E-9E55-52C1D3A1B7F4}
 AppName=Riemann Synth
-AppVersion={#Version} beta
+AppVersion={#Label}
 AppPublisher=Breysel
 AppPublisherURL=https://brumm.club
 DefaultDirName={commoncf64}\VST3
@@ -16,12 +19,14 @@ DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=out
-OutputBaseFilename=Riemann-Synth-{#Version}-beta-windows
+OutputBaseFilename=Riemann-Synth-{#Label}-windows
 Compression=lzma2
 SolidCompression=yes
 Uninstallable=yes
-UninstallFilesDir={commoncf64}\VST3\Riemann Synth.vst3
-LicenseFile=..\LICENSE
+; not inside the VST3 bundle: that folder is the plugin's, and deleting it would delete the uninstaller
+UninstallFilesDir={commonpf64}\Brumm\Riemann Synth
+; shown to read, not to accept: the GPL asks nobody to agree to it in order to use the program
+InfoBeforeFile=..\LICENSE
 WizardStyle=modern
 
 [Files]

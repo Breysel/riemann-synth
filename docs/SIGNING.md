@@ -26,11 +26,11 @@ GitHub never shows a secret again once it is saved. But anyone, person or agent,
 
 ## What the build then does (`.github/workflows/build.yml`, job `mac`)
 
-- makes a keychain for this one run and imports the two certificates,
-- signs the VST3 and the AU with "Developer ID Application", hardened runtime, timestamp,
-- runs pluginval and Apple's `auval` on the signed plugins,
+- builds, tests, and runs pluginval and Apple's `auval` first, on an ad hoc signature: no downloaded tool runs once a certificate is on the machine, and only the signing and notarising steps are given the secrets,
+- makes a keychain for this one run and imports the two certificates (it stops with a plain message if one of the five secrets or one of the two certificates is missing),
+- signs the VST3 and the AU with "Developer ID Application", hardened runtime, timestamp, and runs `auval` once more on the signed AU,
 - builds the installer signed with "Developer ID Installer",
-- sends it to Apple's notary, waits for "Accepted", staples the ticket, and asks Gatekeeper (`spctl`) whether it would open it. The answer is in the run's summary.
+- sends it to Apple's notary and waits up to 30 minutes. Accepted: it staples the ticket and asks Gatekeeper (`spctl`) whether it would open it. Refused: it prints Apple's log and fails. No answer yet: it ships the signed installer without the stapled ticket and says so; once Apple accepts, macOS finds the ticket online. The run's summary and the release notes say which of the three it was.
 
 ## If it fails
 

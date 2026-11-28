@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later · Copyright (C) 2026 Daniel Breyer · https://github.com/Breysel/riemann-synth
 // The sound of brumm.club's Riemann synth (riemann-synth.js beside this file; concept and measurements in Breysel/unsquare,
 // research/2026-11-27-riemann-synth-concept.md). One note is a stack of voices, one per zero in a window on the critical
 // line: voice k sounds at the note's pitch times gamma_k / height, so the window's centre is the note. Zeta's zeros are

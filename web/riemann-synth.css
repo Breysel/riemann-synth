@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later · Copyright (C) 2026 Daniel Breyer · https://github.com/Breysel/riemann-synth */
 /* ---------- the Riemann synth (play/riemann-synth.js): one synth face, Beat + Bass's lime cabinet with black outlines and
    hard shadows. Ported from the approved click dummy (Breysel/unsquare research/riemann-synth/design/index.html); every
    rule sits under .rs, so its short class names meet nothing on the page. Top to bottom: the name row, the screen that
@@ -17,7 +18,7 @@
 }
 .rs *{box-sizing:border-box}
 .rs [hidden]{display:none!important}
-.rs button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.rs button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 .rs button:focus-visible,.rs [tabindex]:focus-visible,.rs summary:focus-visible,.rs input:focus-visible,.rs a:focus-visible{outline:3px solid var(--paper);outline-offset:3px}
 /* ---------- the cabinet ---------- */
 .rs .syn{container:syn/inline-size;width:100%;max-width:980px;background:var(--cab);border:3px solid var(--ink);border-radius:22px;box-shadow:8px 8px 0 #000;padding:8px}
