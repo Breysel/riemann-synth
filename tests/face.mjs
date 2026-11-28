@@ -1,0 +1,118 @@
+// The face as the plugin's window, in a headless browser with a stand-in for the plugin: what it tells the plugin
+// when it is touched, and what it shows when the plugin speaks. The plugin's side of the same messages is
+// plugin/src/Editor.cpp. Also: the plain web page still plays by itself.
+//
+//   node tests/face.mjs
+import { join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { ROOT, serve, open } from "../scripts/web.mjs";
+
+let bad = 0;
+const check = (what, ok, more = "") => { if (!ok) bad++; console.log(`${ok ? "ok   " : "FAIL "} ${what}${ok || !more ? "" : ` (${more})`}`); };
+const shots = join(ROOT, ".tmp/face"); mkdirSync(shots, { recursive: true });
+const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
+
+// ---------- as the plugin's window ----------
+{
+  // the stand-in: records what the face says, and lets the test speak as the plugin
+  const init = () => {
+    const heard = [], listeners = [];
+    window.__told = heard;
+    window.__say = (m) => { for (const f of listeners) f(m); };
+    window.__JUCE__ = { backend: { emitEvent: (id, m) => heard.push({ id, ...m }), addEventListener: (id, f) => { listeners.push(f); return [id, listeners.length]; }, removeEventListener() {} } };
+  };
+  const { page, errors, close } = await open(`${server.url}plugin/ui/index.html`, { width: 988, height: 681, init });
+  const told = () => page.evaluate(() => window.__told.splice(0));
+  const say = (m) => page.evaluate((m) => window.__say(m), m);
+  const S = () => page.evaluate(() => { const s = document.querySelector("[data-synth]").synth; return { preset: s.state.preset, last: s.state.last, groove: s.state.groove, playing: s.state.playing, height: s.state.height, held: [...s.state.held.keys()], notes: s.state.notes, arp: s.state.arp, p: { ...s.params } }; });
+
+  let t = await told();
+  check("on opening it says hello and nothing else", t.length === 1 && t[0].t === "hello", JSON.stringify(t));
+  check("no MIDI and no WAV button in the plugin", await page.evaluate(() => document.querySelector("#rs-midi").hidden && document.querySelector("#rs-wav").hidden));
+
+  // the plugin answers with how it is set: a pad, changed by hand
+  await say({ t: "state", p: { height: 1500, phase: 0, width: 1.2, shape: 1, bright: 3700, attack: 0.029, decay: 0, release: 0.251, voices: 32, late: 0, reverb: 0.17, size: 0.58, echo: 0.11, etime: 2, groove: "arp", order: "down", rhythm: "straight", rate: "1/8", oct: 2 }, preset: "pad", prog: [1, 4], held: [], hold: false, playing: false });
+  let s = await S();
+  check("it shows the plugin's settings", s.height === 1500 && s.p.voices === 32 && s.groove === "arp" && s.arp.order === "down" && s.arp.rate === "1/8");
+  check("and that the preset was changed by hand", s.preset === "" && s.last === "pad" && await page.evaluate(() => document.querySelector("#rs-pTitle").textContent === "Supersaw pad" && !document.querySelector("#rs-pMod").hidden));
+  check("the chords are the plugin's", await page.evaluate(() => [...document.querySelectorAll("[data-chord]")].map((b) => b.textContent).join(" ") === "Fm7 B♭m7"));
+  check("putting that on the face told the plugin nothing", (await told()).length === 0);
+
+  // a preset picked on the face
+  await page.click("#rs-next");
+  t = await told();
+  const sets = t.filter((m) => m.t === "set"), last = t[t.length - 1];
+  check("the next preset: every setting, the groove, then its name", sets.length === 14 && t.some((m) => m.t === "groove" && m.groove === "held") && last.t === "preset" && last.id === "trackpad", JSON.stringify(t.slice(-3)));
+  check("and nothing starts playing by itself", !(await S()).playing && !t.some((m) => m.t === "play"));
+
+  // Play and Stop
+  await page.click("#rs-play", { force: true });
+  check("Play tells the plugin to play", (await told()).some((m) => m.t === "play") && (await S()).playing);
+  await say({ t: "now", hits: [[60, 0.01, 0.2], [63, 0.01, 0.2]], notes: 2, playing: true, tick: 60, wheel: -1 });
+  await page.waitForTimeout(120);
+  check("notes the plugin plays light the keyboard", await page.evaluate(() => document.querySelectorAll("[data-key].auto").length === 2));
+  check("and the chord of the bar is marked", await page.evaluate(() => document.querySelector("[data-chord].now")?.textContent === "B♭m7"));
+  await page.click("#rs-play", { force: true });
+  check("Stop tells the plugin to stop", (await told()).some((m) => m.t === "stop") && !(await S()).playing);
+
+  // a key, a knob, the groove, the chords
+  const key = page.locator('[data-key="0"]').first(), box = await key.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 6); await page.mouse.down();
+  t = await told();
+  check("a key down is a note on", t.length === 1 && t[0].t === "on" && t[0].midi === 60 && t[0].id === "k60", JSON.stringify(t));
+  await page.mouse.up();
+  t = await told();
+  check("and up is its note off", t.length === 1 && t[0].t === "off" && t[0].id === "k60", JSON.stringify(t));
+
+  const dial = page.locator('.knob[data-k="width"] .dial'), kb = await dial.boundingBox();
+  await page.mouse.move(kb.x + kb.width / 2, kb.y + kb.height / 2); await page.mouse.down(); await page.mouse.move(kb.x + kb.width / 2 + 40, kb.y + kb.height / 2, { steps: 4 }); await page.mouse.up();
+  t = await told();
+  check("a knob turned: grabbed, set, dropped", t[0].t === "grab" && t[0].k === "width" && t.filter((m) => m.t === "set" && m.k === "width").length >= 1 && t[t.length - 1].t === "drop", JSON.stringify(t.map((m) => m.t)));
+
+  await page.click('[data-groove="arp"]');
+  t = await told();
+  check("a groove picked: what was held is let go, and the plugin hears the groove", t.some((m) => m.t === "alloff") && t.some((m) => m.t === "groove" && m.groove === "arp"), JSON.stringify(t));
+  await page.click("#rs-aOrder");
+  check("the arp's order goes to the plugin by name", (await told()).some((m) => m.t === "groove" && m.order === "down"));
+  await page.click("#rs-change");
+  t = await told();
+  check("Change chords sends the new chords", t.some((m) => m.t === "prog" && Array.isArray(m.steps) && m.steps.length >= 2), JSON.stringify(t));
+
+  // a host moves a knob, and switches the program
+  await say({ t: "params", p: { bright: 9000 } });
+  check("a knob the host moves moves on the face, silently", Math.abs((await S()).p.bright - 9000) < 1e-9 && (await told()).length === 0);
+  const pluck = await page.evaluate(() => { const p = document.querySelector("[data-synth]").synth.presets[0].p; return { height: p.height, phase: p.phase, width: p.width, shape: p.shape, bright: p.bright, attack: p.attack, decay: p.decay, release: p.release, voices: p.voices, late: p.late, reverb: p.reverb, size: p.size, echo: p.echo, etime: p.etime, groove: p.groove, order: p.arp.order, rhythm: p.arp.rhythm, rate: p.arp.rate, oct: p.arp.oct }; });
+  await say({ t: "params", p: pluck, preset: "pluck" });
+  s = await S();
+  check("a program the host picks shows as that preset, unchanged", s.preset === "pluck" && await page.evaluate(() => document.querySelector("#rs-pTitle").textContent === "Pluck" && document.querySelector("#rs-pMod").hidden));
+  await say({ t: "now", hits: [], notes: 0, playing: false, tick: 0, wheel: 2500 });
+  check("the modulation wheel moves Height on the face", Math.abs((await S()).height - 2500) < 1e-6 && (await told()).length === 0);
+
+  const size = await page.evaluate(() => { const r = document.querySelector(".syn").getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight }; });
+  check(`the face fits the plugin's window of 988 by 681 (it is ${size.w} by ${size.h})`, size.w <= 980 && size.h <= 680 && size.sw <= 988 && size.sh <= 681, JSON.stringify(size));
+  await page.screenshot({ path: join(shots, "plugin-window.png") });
+  check("no script error", errors.length === 0, errors.join(" | "));
+  await close();
+}
+
+// ---------- the plain web page ----------
+{
+  const { page, errors, close } = await open(`${server.url}web/index.html`);
+  await page.click("#rs-play", { force: true });
+  await page.waitForFunction(() => document.querySelector("[data-synth]").synth.state.ready, null, { timeout: 15000 });
+  await page.waitForTimeout(1500);
+  const s = await page.evaluate(() => { const st = document.querySelector("[data-synth]").synth.state; return { playing: st.playing, hits: st.hits, notes: st.notes }; });
+  check("the web page plays by itself: Play starts the groove", s.playing && s.hits > 0, JSON.stringify(s));
+  await page.click("#rs-next"); await page.click("#rs-next");
+  check("the next arrow goes forward through the presets", await page.evaluate(() => document.querySelector("[data-synth]").synth.state.preset === "pad"));
+  const oct = await page.evaluate(() => document.querySelector("[data-synth]").synth.state.octave); await page.click("#rs-octUp");
+  check("octave up goes up", await page.evaluate((o) => document.querySelector("[data-synth]").synth.state.octave === o + 12, oct));
+  check("its MIDI and WAV buttons are there", await page.evaluate(() => !document.querySelector("#rs-midi").hidden && !document.querySelector("#rs-wav").hidden));
+  check("the ? panel's links lead to brumm.club", await page.evaluate(() => [...document.querySelectorAll(".rs a")].every((a) => a.href.startsWith("https://brumm.club/learn/riemann-synth#"))));
+  await page.screenshot({ path: join(shots, "web.png") });
+  check("no script error", errors.length === 0, errors.join(" | "));
+  await close();
+}
+server.close();
+console.log(bad ? `\n${bad} failed.` : "\nAll passed.");
+process.exit(bad ? 1 : 0);

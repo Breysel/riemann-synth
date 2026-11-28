@@ -130,8 +130,23 @@ target_link_libraries(RiemannSynth
     juce::juce_recommended_lto_flags)
 
 # the plugin's own code driven without a host: programs, state, MIDI, and a preset against the plain renderer
-juce_add_console_app(plugin-tests PRODUCT_NAME "plugin-tests")
+juce_add_console_app(plugin-tests PRODUCT_NAME "plugin-tests" ${WEB_ARGS})
 target_sources(plugin-tests PRIVATE tests/plugin_tests.cpp)
 target_link_libraries(plugin-tests PRIVATE RiemannSynth riemann-dsp juce::juce_audio_utils juce::juce_gui_extra)
 target_compile_definitions(plugin-tests PRIVATE ZEROS_FILE="${CMAKE_CURRENT_SOURCE_DIR}/zeta/zeros.f32")
 add_test(NAME plugin-tests COMMAND plugin-tests)
+
+# the window with the plugin behind it, for scripts/window-check.sh: only where the Linux build has the web face
+if(RIEMANN_LINUX_WEB)
+  juce_add_gui_app(window-check PRODUCT_NAME "window-check" ${WEB_ARGS})
+  target_sources(window-check PRIVATE tests/window.cpp)
+  target_link_libraries(window-check PRIVATE RiemannSynth riemann-dsp juce::juce_audio_utils juce::juce_gui_extra)
+endif()
+
+# a target that takes the plugin's code in also compiles JUCE's web view, and on Linux that needs the helper JUCE
+# gives only to plugins
+if(RIEMANN_WEB AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  foreach(t plugin-tests window-check)
+    juce_link_with_embedded_linux_subprocess(${t})
+  endforeach()
+endif()

@@ -2,20 +2,24 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { extname, join, normalize } from "node:path";
+import { basename, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".woff2": "font/woff2", ".webp": "image/webp" };
 
-export async function serve(dir = join(ROOT, "web")) {
+/** `byName`: folders searched by a file's name alone when the path leads nowhere, as the plugin serves its window's files */
+export async function serve(dir = join(ROOT, "web"), byName = []) {
   const server = createServer(async (req, res) => {
-    const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^([/\\])+/, "");
-    try {
-      const body = await readFile(join(dir, path || "index.html"));
-      res.writeHead(200, { "content-type": TYPES[extname(path || "index.html")] ?? "application/octet-stream" }); res.end(body);
-    } catch { res.writeHead(404); res.end(); }
+    const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^([/\\])+/, "") || "index.html";
+    for (const file of [join(dir, path), ...byName.map((d) => join(d, basename(path)))]) {
+      try {
+        const body = await readFile(file);
+        res.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream" }); res.end(body); return;
+      } catch { /* the next place */ }
+    }
+    res.writeHead(404); res.end();
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   return { url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() };

@@ -1,10 +1,10 @@
-// The Riemann synth on brumm.club (toolbox/_pages/learn.mjs, /learn/riemann-synth): a unison synth whose detune is a
-// stretch of consecutive zeros of Riemann's zeta function. This file is its face and what plays it; the sound is
-// riemann-synth-worklet.js beside it, the zeros are zeros.json (scripts/riemann/synth-zeros.py), the look is play.css (.rs).
-// The face was designed as a click dummy and approved by Daniel on 27 Nov 2026 (Breysel/unsquare,
-// research/riemann-synth/design/: BRIEF.md holds every decision, index.html the dummy this was ported from).
-// Concept and measurements: unsquare research/2026-11-27-riemann-synth-concept.md. Plain script, no build step;
-// the sound loads on the first tap.
+// The Riemann synth: a unison synth whose detune is a stretch of consecutive zeros of Riemann's zeta function.
+// This file is its face and, in a browser, what plays it: the sound is riemann-synth-worklet.js beside it, the zeros
+// are zeros.json (zeta/), the look is riemann-synth.css. Plain script, no build step; the sound loads on the first tap.
+//
+// The same file is the plugin's window (plugin/). There the sound, the grooves and the clock are the plugin's own
+// (dsp/, a port of this file's scheduler and of the worklet), and this is only the face: it tells the plugin what
+// was touched and shows what the plugin plays. Everything for that is marked NATIVE.
 (() => {
   const BASE = document.currentScript?.dataset.base ?? "/toolbox/play/";
   const FACE = `
@@ -91,6 +91,11 @@
   function synth(root) {
   root.classList.add("rs");
   root.innerHTML = FACE;
+  // inside the plugin: one channel to it, "rs". Nothing is told before the plugin has said how it is set (linked),
+  // nor while its word is being put on the face (applying).
+  const NATIVE = window.__JUCE__?.backend ?? null;
+  let linked = false, applying = false;
+  const tell = (m) => { if (NATIVE && linked && !applying) NATIVE.emitEvent("rs", m); };
   const H_MIN = 14.134725, H_MAX = 6000, TAU = 2 * Math.PI;
   const $ = (s) => root.querySelector(s.replace(/#/g, "#rs-"));        // the face's ids all start rs-, so none meets one of the page's
   const fmt = (n) => n.toLocaleString("en-US");
@@ -390,6 +395,7 @@
         if (now - lastTap < 320 && S.base[k] !== undefined) { turn(k, posOf(k, S.base[k])); lastTap = 0; drag = null; readoutOff(); return; }
         lastTap = now;
         drag = { x: e.clientX, y: e.clientY, pos: posOf(k), px: (e.pointerType === "mouse" ? 260 : 190) * (KN[k].map.steps ? 0.5 : 1), moved: false, phase: P.phase };
+        tell({ t: "grab", k });
         knobs[k].el.classList.add("turning"); readout(k); clearTimeout(helpT); if (KN[k].help) status(KN[k].help, "help");
       });
       d.addEventListener("pointermove", (e) => {
@@ -400,7 +406,7 @@
       });
       const end = (e) => {
         if (!drag) return;
-        const was = drag; drag = null; knobs[k].el.classList.remove("turning"); readoutOff();
+        const was = drag; drag = null; knobs[k].el.classList.remove("turning"); readoutOff(); tell({ t: "drop", k });
         if (e.pointerType !== "mouse" && KN[k].help) { clearTimeout(helpT); helpT = setTimeout(unhelp, 4000); }
       };
       d.addEventListener("pointerup", end); d.addEventListener("pointercancel", end); d.addEventListener("lostpointercapture", end);
@@ -417,7 +423,8 @@
   function set(k, v) {
     P[k] = v;
     if (k === "height") S.height = v;
-    if (SOUND.includes(k)) post({ t: "set", k, v }); else if (FX.includes(k)) room(k);
+    if (NATIVE) tell({ t: "set", k, v });
+    else if (SOUND.includes(k)) post({ t: "set", k, v }); else if (FX.includes(k)) room(k);
   }
   const cap = () => (P.voices <= 16 ? 8 : P.voices <= 32 ? 4 : 2);
   function presetView() {
@@ -438,6 +445,7 @@
     $("#aOct span").textContent = String(S.arp.oct);
     $("#aOrder").disabled = $("#aRhythm").disabled = $("#aOct").disabled = !on;
     $("#aRate").disabled = !on || !straight;
+    tell({ t: "groove", groove: S.groove, order: S.arp.order, rhythm: S.arp.rhythm, rate: S.arp.rate, oct: S.arp.oct });
     dirty = true;
   }
   function allKnobs() { for (const k of Object.keys(knobs)) knobView(k); }
@@ -451,6 +459,8 @@
     S.groove = p.groove; S.arp = { ...p.arp };
     presetView(); grooveView(); allKnobs(); dirty = true;
     status(pr.say, S.ready ? "ok" : "", true);
+    tell({ t: "preset", id });
+    if (NATIVE) return;                                   // a host decides when something plays
     if (S.playing) restart(); else if (start && !S.held.size) play();
   }
   function step(d) {
@@ -514,6 +524,7 @@
   async function boot() {
     if (S.ready) return true;
     if (S.booting) return S.booting;
+    if (NATIVE) { S.ready = true; return true; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!window.AudioWorkletNode || !AC) { status("This browser can't run the synth. A current Chrome, Safari or Firefox can.", "bad"); return false; }
     ctx = ctx || new AC({ latencyHint: "interactive" });
@@ -551,8 +562,7 @@
   // the picture runs on the page's clock; a note lined up on the sound's clock is converted
   const nowA = () => performance.now() / 1000;
   const toPage = (at) => (ctx && at !== undefined ? nowA() + (at - ctx.currentTime) : nowA());
-  function onset(midi, at, len) {
-    const t = toPage(at);
+  function onset(midi, at, len, t = toPage(at)) {
     let i = S.onsets.length; while (i > 0 && S.onsets[i - 1].at > t) i--;
     S.onsets.splice(i, 0, { midi, at: t });
     if (len) S.lit.push({ midi, on: t, off: t + len });
@@ -564,7 +574,8 @@
     if (S.hold && S.held.has(id)) { off(id, true); return; }
     S.held.set(id, { midi, v });
     if (S.hold) S.latched.add(id);
-    if (direct()) { if (S.ready) post({ t: "on", id, f: hz(midi), v }); else boot(); onset(midi); }
+    if (NATIVE) tell({ t: "on", id, midi, v });
+    else if (direct()) { if (S.ready) post({ t: "on", id, f: hz(midi), v }); else boot(); onset(midi); }
     else if (!S.ready) boot().then((ok) => { if (ok && S.held.size) startHand(); });
     else if (!S.clock) startHand();
     else if (S.groove !== "arp" && !S.starting) {
@@ -578,10 +589,11 @@
   function off(id, force = false) {
     if (!S.held.has(id) || (S.latched.has(id) && !force)) return;
     S.held.delete(id); S.latched.delete(id);
-    if (direct()) post({ t: "off", id });
+    if (NATIVE) tell({ t: "off", id });
+    else if (direct()) post({ t: "off", id });
     keysView();
   }
-  function allOff() { S.held.clear(); S.latched.clear(); post({ t: "alloff" }); keysView(); }
+  function allOff() { S.held.clear(); S.latched.clear(); post({ t: "alloff" }); tell({ t: "alloff" }); keysView(); }
   function keysView() {
     const held = new Set([...S.held.values()].map((n) => n.midi));
     for (const b of root.querySelectorAll("[data-key]")) b.classList.toggle("on", held.has(S.octave + +b.dataset.key));
@@ -653,7 +665,12 @@
     S.starting = true;
     queueMicrotask(() => { S.starting = false; if (!S.held.size || S.clock) return; let k = 0; while (k < 48 && !fires(k)) k++; startClock(k % 48); });
   }
+  function playView() {
+    $("#playLbl").textContent = S.playing ? "Stop" : "Play"; $("#play").setAttribute("aria-pressed", String(S.playing));
+    if (S.playing) $("#play").classList.remove("invite"); else for (const b of root.querySelectorAll("[data-chord]")) b.classList.remove("now");
+  }
   async function play() {
+    if (NATIVE) { S.playing = true; tell({ t: "play" }); playView(); return; }
     const lbl = $("#playLbl");
     lbl.textContent = "…"; $("#play").classList.remove("invite");
     if (!(await boot())) { lbl.textContent = "Play"; return; }
@@ -661,9 +678,9 @@
     lbl.textContent = "Stop"; $("#play").setAttribute("aria-pressed", "true");
     if (/iPhone|iPad/.test(navigator.userAgent)) status("No sound? The switch on the side of an iPhone silences web pages too.", "ok");
   }
-  function restart() { post({ t: "flush" }); S.onsets = []; S.lit = []; S.clock = false; startClock(); }
+  function restart() { if (NATIVE) return; post({ t: "flush" }); S.onsets = []; S.lit = []; S.clock = false; startClock(); }
   function stop() {
-    S.playing = false; post({ t: "flush" }); S.onsets = []; S.lit = [];
+    S.playing = false; post({ t: "flush" }); tell({ t: "stop" }); S.onsets = []; S.lit = [];
     $("#playLbl").textContent = "Play"; $("#play").setAttribute("aria-pressed", "false");
     for (const b of root.querySelectorAll("[data-chord]")) b.classList.remove("now");
   }
@@ -735,7 +752,7 @@
       case "change": {
         let next = S.prog; while (next === S.prog) next = PROGRESSIONS[Math.floor(Math.random() * PROGRESSIONS.length)];
         for (const id of [...S.held.keys()]) if (id[0] === "c") off(id, true);
-        S.prog = next; chordsView(); keysView();
+        S.prog = next; chordsView(); keysView(); tell({ t: "prog", steps: next });
         break;
       }
       case "zeros": { allOff(); set("voices", { 16: 32, 32: 64, 64: 16 }[P.voices] ?? 16); S.preset = ""; presetView(); knobView("height"); dirty = true; tapHelp($(".zk").dataset.help); break; }
@@ -743,11 +760,11 @@
       case "aRhythm": S.arp.rhythm = cycle(RHYTHMS, S.arp.rhythm); S.preset = ""; presetView(); grooveView(); tapHelp(b.dataset.help); break;
       case "aRate": S.arp.rate = cycle(RATES, S.arp.rate); S.preset = ""; presetView(); grooveView(); tapHelp(b.dataset.help); break;
       case "aOct": S.arp.oct = (S.arp.oct % 3) + 1; S.preset = ""; presetView(); grooveView(); tapHelp(b.dataset.help); break;
-      case "hold": S.hold = !S.hold; if (!S.hold) allOff(); b.setAttribute("aria-pressed", String(S.hold)); tapHelp(b.dataset.help); break;
-      case "octDn": case "octUp": octave(b.id === "octUp" ? 12 : -12); break;
+      case "hold": S.hold = !S.hold; if (!S.hold) allOff(); b.setAttribute("aria-pressed", String(S.hold)); tell({ t: "hold", on: S.hold }); tapHelp(b.dataset.help); break;
+      case "octDn": case "octUp": octave(b.id === "rs-octUp" ? 12 : -12); break;
       case "midi": midi(b); break;
       case "wav": download(); break;
-      case "prev": case "next": step(b.id === "next" ? 1 : -1); break;
+      case "prev": case "next": step(b.id === "rs-next" ? 1 : -1); break;
       case "pname": openList(); break;
       case "why": { const on = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", String(on)); $("#explain").hidden = !on; S.explain = on; dirty = true; break; }
     }
@@ -1078,9 +1095,62 @@
   }
   root.synth = { state: S, params: P, presets: PRESETS, stack: (T, v) => stack(T, v), wav, render, boot, allOff, stop };
 
+  // ---------- NATIVE: what the plugin says ----------
+  /** is the face still exactly this preset? */
+  function isPreset(pr) {
+    if (!pr) return false;
+    const near = (a, b) => Math.abs(a - b) <= 1e-4 * Math.max(1, Math.abs(a), Math.abs(b));
+    return [...SOUND, ...FX].every((k) => near(+P[k], +pr.p[k])) && S.groove === pr.p.groove && Object.keys(pr.p.arp).every((k) => S.arp[k] === pr.p.arp[k]);
+  }
+  function fromPlugin(m) {
+    applying = true;
+    try {
+      if (m.t === "state" || m.t === "params") {
+        // every setting, or the ones a host moved: by this file's names and values
+        for (const [k, v] of Object.entries(m.p ?? {})) {
+          if (k === "groove") { if (S.groove !== v) { S.held.clear(); S.latched.clear(); S.groove = v; S.arpI = 0; } }
+          else if (k === "order" || k === "rhythm" || k === "rate" || k === "oct") S.arp[k] = v;
+          else { P[k] = v; if (k === "height") S.height = v; }
+        }
+        if (m.t === "state") {
+          if (m.prog?.length) S.prog = m.prog;
+          S.hold = !!m.hold; $("#hold").setAttribute("aria-pressed", String(S.hold));
+          S.held = new Map((m.held ?? []).map(([id, midi, v]) => [id, { midi, v }])); S.latched = new Set(S.hold ? S.held.keys() : []);
+          S.playing = !!m.playing;
+          chordsView(); playView();
+        }
+        if (m.preset !== undefined && byId(m.preset)) { S.last = m.preset; S.base = Object.fromEntries(Object.keys(KN).map((k) => [k, byId(m.preset).p[k]])); }
+        S.preset = isPreset(byId(S.last)) ? S.last : "";
+        presetView(); grooveView(); allKnobs(); keysView(); dirty = true;
+        if (m.t === "state") { linked = true; const pr = byId(S.preset); status(pr ? pr.say : "Play a note, or press Play.", "ok", true); }
+      } else if (m.t === "now") {
+        // the notes that started since the last word, and where the plugin is
+        for (const [midi, wait, len] of m.hits ?? []) onset(midi, undefined, len, nowA() + wait);
+        S.notes = m.notes;
+        if (S.playing !== !!m.playing) { S.playing = !!m.playing; playView(); }
+        if (m.wheel > 0 && Math.abs(m.wheel - S.height) > 1e-6) { tip(m.wheel > S.height ? 1 : -1); S.height = m.wheel; S.preset = ""; S.auto = performance.now() + 900; presetView(); knobView("height"); }
+        const bar = Math.floor(Math.max(0, m.tick - 6) / 48), now = S.prog[bar % S.prog.length], hand = S.held.size > 0 && !direct();
+        for (const b of root.querySelectorAll("[data-chord]")) b.classList.toggle("now", S.playing && !hand && S.groove !== "one" && +b.dataset.chord === now);
+        dirty = true;
+      }
+    } finally { applying = false; }
+  }
+
   // ---------- start ----------
   preset("pluck", false);
   status("Press Play, or flip through the presets.", "", true);
+  // the ? panel links into the page around the synth on brumm.club; away from it they lead there, and in the plugin nowhere
+  for (const a of root.querySelectorAll('a[href^="#"]')) {
+    if (NATIVE) a.replaceWith(...a.childNodes);
+    else if (!document.getElementById(a.getAttribute("href").slice(1))) { a.href = `https://brumm.club/learn/riemann-synth${a.getAttribute("href")}`; a.target = "_blank"; a.rel = "noopener"; }
+  }
+  if (NATIVE) {
+    // no MIDI or WAV button: the host has both
+    $("#midi").hidden = true; $("#wav").hidden = true;
+    NATIVE.addEventListener("rs", fromPlugin);
+    S.ready = true;
+    NATIVE.emitEvent("rs", { t: "hello" });
+  }
   keysView();
   new ResizeObserver(resize).observe(cv);
   resize();

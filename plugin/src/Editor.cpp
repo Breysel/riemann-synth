@@ -15,7 +15,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     explicit Face(RiemannProcessor &p, const juce::WebBrowserComponent::Options &options) : AudioProcessorEditor(p), synth(p), web(options.withEventListener("rs", [this](const juce::var &m) { heard(m); }))
     {
         addAndMakeVisible(web);
-        setSize(988, 688);
+        setSize(988, 681);
         web.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
         shown = synth.positions();
         startTimerHz(30);
@@ -48,7 +48,8 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     static std::optional<juce::WebBrowserComponent::Resource> resource(const juce::String &url)
     {
         const auto name = url == "/" ? juce::String("index.html") : url.fromLastOccurrenceOf("/", false, false).upToFirstOccurrenceOf("?", false, false);
-        const char *mime = name.endsWith(".html") ? "text/html" : name.endsWith(".js") ? "text/javascript" : name.endsWith(".css") ? "text/css" : name.endsWith(".json") ? "application/json" : name.endsWith(".webp") ? "image/webp" : name.endsWith(".woff2") ? "font/woff2" : "application/octet-stream";
+        // the text is UTF-8 and says so: without it a web view reads a flat sign as three letters
+        const char *mime = name.endsWith(".html") ? "text/html; charset=utf-8" : name.endsWith(".js") ? "text/javascript; charset=utf-8" : name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".json") ? "application/json" : name.endsWith(".webp") ? "image/webp" : name.endsWith(".woff2") ? "font/woff2" : "application/octet-stream";
         for (int i = 0; i < RiemannData::namedResourceListSize; ++i)
             if (name == RiemannData::originalFilenames[i])
             {
