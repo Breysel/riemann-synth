@@ -109,6 +109,26 @@ void Synth::apply(const Event &m)
             alive[0]->gone = true;
             alive[0]->held = false;
         }
+        // And never more than three times that many in all, quiet tails counted: fast notes on a slow attack never grow
+        // loud enough to count above, and would pile up without end.
+        {
+            std::vector<Note *> all;
+            for (auto &n : live)
+                if (!n.gone)
+                    all.push_back(&n);
+            if (int(all.size()) >= 3 * cap)
+            {
+                Note *old = all[0];
+                for (auto *n : all)
+                    if (!n->held)
+                    {
+                        old = n;
+                        break;
+                    }
+                old->gone = true;
+                old->held = false;
+            }
+        }
         Note note;
         note.id = m.id;
         note.f = m.f;

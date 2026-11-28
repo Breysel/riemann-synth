@@ -80,6 +80,10 @@ class RiemannSynth extends AudioWorkletProcessor {
       const live = this.notes.filter((n) => !n.gone);
       for (const old of live.filter((n) => n.id === m.id)) { old.id = null; old.held = false; }
       if (live.filter((n) => n.held || n.env > 0.05).length >= cap) { const old = live[0]; old.gone = true; old.held = false; }
+      // And never more than three times that many in all, quiet tails counted: fast notes on a slow attack never grow
+      // loud enough to count above, and would pile up without end (35 at once on a pad, and the sound stalls).
+      const all = this.notes.filter((n) => !n.gone);
+      if (all.length >= 3 * cap) { const old = all.find((n) => !n.held) ?? all[0]; old.gone = true; old.held = false; }
       this.notes.push({ id: m.id, f: m.f, v: 0.35 + 0.65 * (m.v ?? 0.8), held: true, gone: false, timed: m.at !== undefined, env: 0, t: 0, fresh: true, mid: new Map(), side: new Map(), was: null });
     } else if (m.t === "off") { for (const n of this.notes) if (n.id === m.id) { n.held = false; n.id = null; } }
     else if (m.t === "alloff") { for (const n of this.notes) { n.held = false; n.id = null; } }

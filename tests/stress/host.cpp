@@ -1220,7 +1220,7 @@ int cap()
             }
             loadMax = std::max(loadMax, worstBlock / (256 / 48.0));
         }
-        check(fmt("%s (%d zeros, %d notes promised, attack %.2f s, release %.1f s): %s every 60 to 500 ms keep %d notes sounding at most; worst block %.0f%% of its time", presets()[size_t(pr)].name, p.sound.voices, promised, p.sound.attack, p.sound.release, tap ? "4 ms taps" : "notes at 50% gate", most, loadMax * 100), most <= 3 * promised);
+        check(fmt("%s (%d zeros, %d notes promised, attack %.2f s, release %.1f s): %s every 60 to 500 ms keep %d notes sounding at most; worst block %.0f%% of its time", presets()[size_t(pr)].name, p.sound.voices, promised, p.sound.attack, p.sound.release, tap ? "4 ms taps" : "notes at 50% gate", most, loadMax * 100), most <= 3 * promised + 1); // three times the promise in all, and the one being faded out as the next comes in
         }
     }
     return failures;

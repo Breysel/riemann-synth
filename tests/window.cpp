@@ -75,7 +75,7 @@ class App : public juce::JUCEApplication, private juce::Timer
     void timerCallback() override
     {
         stopTimer();
-        synth->setCurrentProgram(8); // Glass bell
+        synth->setCurrentProgram(9); // Glass bell
         sound->note = 72;
     }
 

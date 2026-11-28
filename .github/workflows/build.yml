@@ -196,8 +196,13 @@ jobs:
           cp -R "$ART/AU/$NAME.component" "$ROOT/Components/"
           # the bundles go where the installer says, never "wherever a copy with the same name already is"
           pkgbuild --analyze --root pkgroot components.plist
-          n=$(/usr/libexec/PlistBuddy -c "Print" components.plist | grep -c "BundleIsRelocatable")
-          for i in $(seq 0 $((n - 1))); do /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" components.plist; done
+          python3 - <<'PLIST'
+          import plistlib
+          with open("components.plist", "rb") as f: parts = plistlib.load(f)
+          for part in parts: part["BundleIsRelocatable"] = False
+          with open("components.plist", "wb") as f: plistlib.dump(parts, f)
+          print(len(parts), "bundles, none relocatable")
+          PLIST
           PKG="Riemann-Synth-$LABEL-mac.pkg"
           if [ "$SIGNED" = true ]; then
             pkgbuild --root pkgroot --component-plist components.plist --identifier club.brumm.riemann-synth --version "$VERSION" --install-location / \
