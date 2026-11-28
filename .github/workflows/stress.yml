@@ -1,0 +1,184 @@
+# Stress and sanitizer runs for the plugin's processor, driven the way hosts drive it (tests/stress/host.cpp), and
+# its window under unexpected messages (tests/stress/window, tests/stress/face-stress.mjs). Separate from build.yml,
+# which makes the release: a red run here is a finding to fix, not a broken release. The findings and what each check
+# means: Breysel/unsquare research/riemann-synth/audit-2026-11-28-plugin.md.
+#
+#   on every push      the checks (Release), the sanitizers (AddressSanitizer + UndefinedBehaviorSanitizer, and
+#                      ThreadSanitizer), the window and the face
+#   by hand, weekly    also ten minutes of playing per preset, and the time per block for every preset, rate and size
+name: stress
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stress-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TOOLS: ninja-build xvfb libasound2-dev libxrandr-dev libxinerama-dev libxcursor-dev libfontconfig1-dev libfreetype-dev libx11-dev libxext-dev libgl1-mesa-dev
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      S: build-stress/stress_artefacts/Release/stress
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q $TOOLS
+      - name: Build
+        run: |
+          cmake -S tests/stress -B build-stress -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-stress --target stress
+      # every check runs, whatever the one before it said; the job is red if any of them is
+      - name: Notes a host can leave sounding (bypass, reset, panic with the pedal down)
+        if: success() || failure()
+        run: $S notes
+      - name: The grooves against the host's playhead (tempi, loops, ramps, a stuck playhead)
+        if: success() || failure()
+        run: $S playhead
+      - name: Saved and reopened, 200 random settings
+        if: success() || failure()
+        run: $S state 200
+      - name: NaN, inf and corrupted states
+        if: success() || failure()
+        run: $S nasty
+      - name: Offline render against real time
+        if: success() || failure()
+        run: $S bounce
+      - name: Notes at once with fast notes and a long release
+        if: success() || failure()
+        run: $S cap
+      - name: Tails after the last note
+        if: success() || failure()
+        run: $S tail
+      - name: A held chord while settings change (dips and jumps, printed)
+        if: success() || failure()
+        run: $S clicks
+      - name: Random host behaviour, 5 minutes
+        if: success() || failure()
+        run: $S fuzz 300 ${{ github.run_number }}
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitize: [address-undefined, thread]
+    env:
+      S: build-san/stress_artefacts/RelWithDebInfo/stress
+      ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+      TSAN_OPTIONS: halt_on_error=0:second_deadlock_stack=1:report_signal_unsafe=0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q $TOOLS clang libclang-rt-18-dev
+      - name: Build
+        run: |
+          SAN=${{ matrix.sanitize }}
+          cmake -S tests/stress -B build-san -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DSTRESS_SANITIZE="${SAN/-/,}"
+          cmake --build build-san --target stress
+      - name: Random host behaviour, 10 minutes, and the other checks (AddressSanitizer + UndefinedBehaviorSanitizer)
+        if: matrix.sanitize == 'address-undefined'
+        run: |
+          set -o pipefail
+          $S fuzz 600 ${{ github.run_number }} 2>&1 | tee fuzz.txt
+          $S state 30
+          $S notes || true   # known findings; the sanitizers are what this step checks
+          $S nasty || true
+      - name: Three instances on their own threads, a message thread and a second host thread (ThreadSanitizer)
+        if: matrix.sanitize == 'thread'
+        run: |
+          set -o pipefail
+          $S threads 120 ${{ github.run_number }} 2>&1 | tee threads.txt
+          $S threads 120 ${{ github.run_number }} rude 2>&1 | tee threads-rude.txt
+          ! grep -q "WARNING: ThreadSanitizer" threads.txt
+
+  face:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Playwright
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.49.1
+          npx playwright install --with-deps chromium
+      - name: The face as the plugin's window, under unexpected messages and lost key-ups (known findings print, don't fail)
+        run: node tests/stress/face-stress.mjs --browsers=chromium
+
+  long:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      S: build-stress/stress_artefacts/Release/stress
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q $TOOLS
+      - name: Build
+        run: |
+          cmake -S tests/stress -B build-stress -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-stress --target stress
+      - name: Ten minutes of playing per preset
+        run: |
+          set -o pipefail
+          $S long 10 2>&1 | tee long.txt
+      - name: The hall's and echo's cost by rate, tempo and echo time (a table, not a check)
+        if: success() || failure()
+        run: $S room | tee room.csv
+      - name: The host automating Height over a held chord (a table, not a check)
+        if: success() || failure()
+        run: $S sweep | tee sweep.csv
+      - name: Time per block, every preset, rate and size (a table, not a check)
+        if: success() || failure()
+        run: |
+          $S bench 8 > bench.csv
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import csv
+          rows = list(csv.DictReader(open("bench.csv")))
+          print("Time per callback, the processing thread's CPU time, against the callback's time")
+          print()
+          print("| rate | buffer | typical preset | presets whose busiest 0.1% need more than the time | worst callback |")
+          print("| --- | --- | --- | --- | --- |")
+          for rate in sorted({r["rate"] for r in rows}, key=float):
+              for block in sorted({r["block"] for r in rows if r["rate"] == rate}, key=int):
+                  rs = [r for r in rows if r["rate"] == rate and r["block"] == block]
+                  b = float(rs[0]["budget_ms"])
+                  m = sorted(float(r["cpu_mean_ms"]) / b for r in rs)[len(rs) // 2]
+                  w = max(rs, key=lambda r: float(r["cpu_worst_ms"]))
+                  over = sum(float(r["cpu_p999_ms"]) > b for r in rs)
+                  print(f"| {rate} | {block} | {100 * m:.0f}% | {over} of {len(rs)} | {w['preset']} {100 * float(w['cpu_worst_ms']) / b:.0f}% |")
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: long-and-bench
+          path: |
+            long.txt
+            bench.csv
+            sweep.csv
+            room.csv
