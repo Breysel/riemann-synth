@@ -2,12 +2,12 @@
 
 A unison synth whose detune comes from the zeros of the Riemann zeta function.
 
-A note is a stack of voices, one per zero in a window on the critical line. Voice *k* sounds at the note's pitch times γₖ / T, where γₖ is the height of a zero and T the height the window is centred on, so the window's centre is the note. Low on the line the zeros are far apart and a note is a bell. They crowd together as you climb, about 2π / ln(T / 2π) apart, so the same sixteen zeros span less and less: a cluster, then, around height 1,000, the 30-odd cents of a supersaw. The zeros repel each other, so no two voices sit close enough to beat slowly, which is what random detune does.
+A note is a stack of voices, one per zero in a window on the critical line. Voice *k* sounds at the note's pitch times γₖ / T, where γₖ is the height of a zero and T the height the window is centred on, so the window's centre is the note. Low on the line the zeros are far apart and a note is a bell. They crowd together as you climb, about 2π / ln(T / 2π) apart, so the same sixteen zeros span less and less: a cluster, then, around height 1,000, the 30-odd cents of a supersaw. The zeros repel each other, so no two voices sit much closer than the average gap (the closest two of sixteen are typically 0.4 of it apart), while random detune keeps putting a pair a twentieth of the gap apart, beating about eight times more slowly.
 
 Two more things come from the same mathematics:
 
 - **Stereo.** The middle is zeta's zeros; the sides are the zeros of its sister, the Dirichlet L-function mod 4, from the same stretch of the line (left = middle + sides).
-- **The primes.** Start the voices in phase and the note plucks, falls nearly silent, and comes back in pulses at the logarithm of 2, 3, 4, 5, 7…: one side of Riemann's explicit formula, played. The echo is the other side: one repeat at the logarithm of every prime power.
+- **The primes.** Start the voices in phase and the note plucks, falls nearly silent, and comes back in pulses at the logarithm of 2, 3, 4, 5, 7… (clearest with 64 sine voices): the zeros' side of the explicit formula, played. The echo adds the primes on their own: one repeat at the logarithm of every prime power n, as loud as ln p / n.
 
 It exists twice, with the same sound:
 
@@ -29,12 +29,18 @@ It exists twice, with the same sound:
 Nobody can listen in a cloud build, so it measures. `tests/parity.mjs` renders every preset twice, once with the web page's own code in a headless browser and once with the plugin's sound code, and compares sample by sample:
 
 - the groove plays the same notes at the same times,
-- without reverb and echo the two renders are the same samples, bit for bit,
-- with them the difference stays more than 95 dB under the sound (two different FFTs round differently).
+- without reverb and echo the two renders are the same samples up to float rounding (the largest difference in the last run was 3 · 10⁻⁸, more than 170 dB under the sound),
+- with them the difference stayed 95 dB or more under the sound in the last run (two different FFTs round differently; the test fails at 80 dB).
 
 It runs on every push; the result of the last run is `parity.txt` in the release.
 
 ## Building
+
+You need CMake 3.22 or newer, Ninja and a C++17 compiler; on each system first:
+
+- **Linux** (Ubuntu 24.04): `sudo apt install build-essential cmake ninja-build git pkg-config libasound2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev libfreetype-dev libfontconfig1-dev`.
+- **Mac:** Xcode 12.4 or newer, and `brew install cmake ninja`.
+- **Windows:** Visual Studio 2022 with "Desktop development with C++" (it brings CMake and Ninja). Run everything in the **x64 Native Tools Command Prompt for VS 2022**; the plain developer prompt builds 32-bit. The plugin's window needs Microsoft's WebView2 package, and the build stops without it: get [nuget.exe](https://dist.nuget.org/win-x86-commandline/latest/nuget.exe), run `nuget install Microsoft.Web.WebView2 -Version 1.0.2903.40 -OutputDirectory webview2`, and add `-DJUCE_WEBVIEW2_PACKAGE_LOCATION=C:/full/path/to/webview2` (forward slashes) to the first `cmake` line.
 
 ```bash
 git clone --recurse-submodules https://github.com/Breysel/riemann-synth
@@ -44,15 +50,18 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-The plugin lands in `build/RiemannSynth_artefacts/Release/`. On Windows the window needs the WebView2 package: `nuget install Microsoft.Web.WebView2 -OutputDirectory webview2`, then add `-DJUCE_WEBVIEW2_PACKAGE_LOCATION=<path>/webview2`. On Linux the plugin builds for the tests and shows the host's plain knobs; `-DRIEMANN_LINUX_WEB=ON` gives it the face too (needs WebKitGTK 4.1).
+The plugin lands in `build/RiemannSynth_artefacts/Release/`; nothing is installed for you. On a Mac the plain build is for the chip it runs on; `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"` makes one for both. On Linux the plugin builds for the tests and shows the host's plain knobs; `-DRIEMANN_LINUX_WEB=ON` gives it the face too (needs `libwebkit2gtk-4.1-dev`).
 
-Only the sound and its tests, without JUCE: `cmake -B build -DRIEMANN_PLUGIN=OFF`.
+Only the sound and its tests, without JUCE (no submodule, no Ninja needed): `cmake -B build-dsp -DRIEMANN_PLUGIN=OFF && cmake --build build-dsp && ctest --test-dir build-dsp`.
 
 The web version needs no build: serve `web/` with any static server and open it.
 
+The checks that compare the web version with the plugin's sound run in a headless browser. Once, in the clone (Node 18 or newer): `npm install --no-save playwright@1.49.1` and `npx playwright install --with-deps chromium`. Then:
+
 ```bash
-node tests/parity.mjs build/render      # the web version against the plugin's sound (needs Playwright)
+node tests/parity.mjs build/render      # the web version against the plugin's sound
 node tests/face.mjs                     # the face as the plugin's window, and as the web page
+python3 tests/zeros.py                  # the zero tables against an independent computation (needs numpy and mpmath)
 ```
 
 ## In a host
@@ -64,6 +73,8 @@ node tests/face.mjs                     # the face as the plugin's window, and a
 
 ## Licence
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). JUCE is used under its open-source licence (AGPLv3). The zero tables are numbers; take them.
+Copyright © 2026 Daniel Breyer. GPL-3.0-or-later, see [LICENSE](LICENSE); no warranty. The plugin is built with JUCE, used under its open-source licence (AGPLv3, [licenses/AGPL-3.0.txt](licenses/AGPL-3.0.txt)), so a plugin binary is a combined work under both, as section 13 of each allows. It also contains code and fonts under permissive licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The zero tables are numbers; take them.
+
+VST® is a registered trademark of Steinberg Media Technologies GmbH.
 
 Made by [Brumm](https://brumm.club) in Berlin.

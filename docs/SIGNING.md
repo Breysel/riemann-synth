@@ -2,12 +2,12 @@
 
 Status: built and wired, waiting for the Apple Developer Program approval. Until the five secrets below exist, the cloud build signs ad hoc and says so in its summary; the moment they exist, the next build signs with the Developer ID, notarises the installer and staples the ticket. Nothing in the code changes.
 
-Windows is not signed in the beta (a certificate is a separate purchase): the installer shows SmartScreen's "unknown publisher" once.
+Windows is not signed in the beta (a certificate is a separate purchase): SmartScreen warns about an unknown publisher (More info → Run anyway), and on a Windows 11 PC with Smart App Control switched on the installer may be blocked outright.
 
 ## What Daniel does, once (about 15 minutes, on his Mac)
 
-1. **Two certificates.** Xcode → Settings → Accounts → his Apple ID → Manage Certificates → **+** → "Developer ID Application", then **+** again → "Developer ID Installer". (Only the Account Holder can make these.)
-2. **Export both as one file.** Keychain Access → login → My Certificates → select both "Developer ID …" lines (each with its key under it) → right click → Export 2 items → `certs.p12`, with a password he makes up.
+1. **Two certificates.** Xcode → Settings → Accounts → his Apple ID → Manage Certificates → **+** → "Developer ID Application", then **+** again → "Developer ID Installer". (Only the Account Holder can make these.) They come from Apple's G2 authority and must be renewed every year (Apple, 1 Oct 2026); then repeat steps 2 and 5.
+2. **Export both as one file.** Keychain Access (Spotlight finds it) → login → My Certificates → select both "Developer ID …" lines (each with its key under it) → right click → Export 2 items → `certs.p12`, with a password he makes up.
 3. **An app-specific password** for the notary: [account.apple.com](https://account.apple.com) → Sign-In and Security → App-Specific Passwords → **+**, named "notary".
 4. **His Team ID:** [developer.apple.com/account](https://developer.apple.com/account) → Membership details (ten letters and digits).
 5. **Five secrets** in the repository: GitHub → Breysel/riemann-synth → Settings → Secrets and variables → Actions → New repository secret:
@@ -22,7 +22,7 @@ Windows is not signed in the beta (a certificate is a separate purchase): the in
 
 6. **Run the build:** Actions → build → Run workflow. Then delete `certs.p12` from the Mac's Downloads.
 
-A secret can be written but never read back, by anyone, Claude included.
+GitHub never shows a secret again once it is saved. But anyone, person or agent, who can push to this repository can write a build step that uses or sends the secrets, so keep write access small.
 
 ## What the build then does (`.github/workflows/build.yml`, job `mac`)
 
@@ -35,5 +35,6 @@ A secret can be written but never read back, by anyone, Claude included.
 ## If it fails
 
 - *"no identity found"*: the .p12 holds a certificate without its private key. Export again from **My Certificates** with the key lines included.
-- *notary "Invalid"*: the run prints the notary's log id; `xcrun notarytool log <id>` names the file and the reason.
+- *notary "Invalid"*: the run prints the submission id; `xcrun notarytool log <id>` with the same `--apple-id`, `--team-id` and `--password` names the file and the reason.
+- *the job stops at "Notarise" after 90 minutes*: Apple sometimes holds a new team's first submissions for hours or longer. `xcrun notarytool history` (with the same three credentials) shows them. Once Apple has accepted a team's first submissions, later ones usually take minutes; then run the build again.
 - *"agreement"* errors: a new licence agreement waits at developer.apple.com; accept it and run again.

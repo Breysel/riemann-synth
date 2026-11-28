@@ -17,7 +17,7 @@ A synth detuned by the zeros of the Riemann zeta function: a web version (live o
 ## Commands
 
 ```bash
-git submodule update --init                                   # libs/JUCE (8.0.x)
+git submodule update --init --depth 1                         # libs/JUCE (8.0.15); without --depth it fetches JUCE's whole history
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
 ctest --test-dir build --output-on-failure                    # dsp-tests (plain C++), plugin-tests (the processor without a host)
 node tests/parity.mjs build/render                            # every preset: web page against the plugin's sound code
@@ -31,7 +31,7 @@ pluginval: `xvfb-run -a pluginval --strictness-level 10 --validate "build/Rieman
 
 ## How it is built
 
-- `zeta/`: zero tables and `partials.h` (header only). `dsp/synth.*`: the voices, in blocks of 128 samples like a browser's render quantum (settings, notes and grooves move once a block; that is why renders match bit for bit). `dsp/room.*`: hall and prime echo as partitioned convolution (512-sample partitions; both responses start with more silence than that, which is cut, so nothing is late), then the soft ceiling. `dsp/player.h`: grooves, arp, notes by hand, 48 ticks a bar. `dsp/instrument.h`: all of it on one clock, in step with a host's bars.
+- `zeta/`: zero tables and `partials.h` (header only). `dsp/synth.*`: the voices, in blocks of 128 samples like a browser's render quantum (settings, notes and grooves move once a block; that is why renders match to float rounding). `dsp/room.*`: hall and prime echo as partitioned convolution (512-sample partitions; both responses start with more silence than that, which is cut, so nothing is late), then the soft ceiling. `dsp/player.h`: grooves, arp, notes by hand, 48 ticks a bar. `dsp/instrument.h`: all of it on one clock, in step with a host's bars.
 - `plugin/src/Processor.*`: parameters are knob positions 0 to 1 (mapped as the web's knobs; a knob still where its preset put it uses the preset's exact value), MIDI, tempo, programs, state. A thread makes the room's responses when hall size, echo time or tempo change. `plugin/src/Editor.cpp`: the web view and the one message channel `"rs"` (kinds: hello, state, params, now from the plugin; set, grab, drop, groove, preset, on, off, alloff, play, stop, prog, hold from the face).
 - Known debt: the voices allocate on the sound's thread when notes start (`std::map` per note); the room's CPU is one uniform partition size (fine, not lean); Windows has no real-host test yet.
 
