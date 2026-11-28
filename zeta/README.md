@@ -45,6 +45,7 @@ The rule is one line: the zero at height γ, seen from a window centred at heigh
 
 - `place(g, T)`: where T sits among the zeros, as a fractional index. `heightAt(g, k)`: the inverse.
 - `partials(z, T, voices, frequency)`: the zeros within a cosine window around T, 0.79 × `voices` zeros wide on each side (that wide, it spreads like `voices` equal voices). Each partial has its ratio and a weight; a set's weights have unit power. A partial far above the note is quieter (1 / ratio), which only matters at the bottom of the line, where it makes the bell. `sides` are the L-function's zeros between the same two heights. With `frequency` given, the sides lose their bottom under 160 Hz.
+- Down the line a note would be two dozen equal partials over octaves, which is noise. So a partial further from the note than the window reaches at height 1,000 fades steeply, and beyond that only a zero that stands alone (no neighbour within a few semitones) keeps a quiet partial; the zero nearest the note always sounds. From 1,000 up this changes nothing. At the bottom it leaves the note and a few uneven partials, at 1.49, 1.77 and 2.15 times it: struck metal, somewhere between a gong and a detuned church bell.
 - `spreadCents`: how far `voices` zeros in a row reach at this height. About 32 cents for 16 zeros at height 1,009; more than two octaves at the bottom of the line; 5 cents at 5,000.
 
 Why it sounds the way it does:

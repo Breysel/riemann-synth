@@ -68,6 +68,22 @@ int main()
         CHECK("the sides have partials of their own", note.sides.size() >= 20);
         const auto low = zeta::partials(zeros, 30, 16), high = zeta::partials(zeros, 3000, 16);
         CHECK("low on the line the same zeros spread far wider than high on it", low.spreadCents > 20 * high.spreadCents);
+        // the bottom of the line: the note, and a few uneven partials, not two dozen
+        const auto bottom = zeta::partials(zeros, 14.134725, 16);
+        int strong = 0;
+        for (auto &p : bottom.middle)
+            if (p.weight > 0.1)
+                ++strong;
+        CHECK("at the bottom of the line a note is its first zero and a few quieter partials (1.49, 1.77 ...)", bottom.middle.size() > 8 && bottom.middle[0].weight > 0.8 && std::abs(bottom.middle[1].ratio - 1.4877) < 1e-3 && bottom.middle[1].weight > 0.2 && bottom.middle[1].weight < 0.5 && strong >= 3 && strong <= 6);
+        const auto cluster = zeta::partials(zeros, 100, 16);
+        double near = 0, all = 0;
+        for (auto &p : cluster.middle)
+        {
+            all += p.weight * p.weight;
+            if (std::abs(1200 * std::log2(p.ratio)) < 60)
+                near += p.weight * p.weight;
+        }
+        CHECK("at height 100 nearly all of a note sits within 60 cents of it", near / all > 0.85);
         const auto bass = zeta::partials(zeros, 1009, 16, 55);
         double side = 0;
         for (auto &p : bass.sides)

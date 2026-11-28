@@ -1,7 +1,7 @@
 // Renders a preset to a file with the plugin's own sound code, the way the web version's render() does it
 // (web/riemann-synth.js), so the two can be compared sample by sample: tests/parity.mjs.
 //
-//   render <zeros.f32> <out.f32> preset=<id> [bars=<n>] [notes=<file>] [seconds=<s>] [room=0|1] [events=<file>]
+//   render <zeros.f32> <out.f32> preset=<id> [height=<h>] [bars=<n>] [notes=<file>] [seconds=<s>] [room=0|1] [events=<file>]
 //
 // out.f32: the left channel, then the right, as 32-bit floats at 48 kHz. notes: lines "on <id> <hz> <loudness> <at>"
 // and "off <id> <at>". events: what the groove played, one line a message, for comparing the grooves alone.
@@ -56,7 +56,9 @@ int main(int argc, char **argv)
     const double sr = 48000, S16 = 60.0 / 124 / 4, TK = S16 / 3;
     const int bars = arg.count("bars") ? std::atoi(arg["bars"].c_str()) : 0;
     const bool room = !arg.count("room") || arg["room"] != "0";
-    const Patch &p = preset->patch;
+    Patch p = preset->patch;
+    if (arg.count("height")) // a preset somewhere else on the line: the low range has its own rule
+        p.sound.height = std::atof(arg["height"].c_str());
 
     Instrument inst(zeros, sr);
     inst.patch = p;

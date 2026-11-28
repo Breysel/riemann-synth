@@ -10,6 +10,7 @@ A synth detuned by the zeros of the Riemann zeta function: a web version (live o
 - **brumm.club serves its own copy** of the web version (`Breysel/responsive-music`, `toolbox/_pages/play/`). A change to `web/` that visitors should get is copied there by hand, through that repo's checks. The NATIVE parts are inert in a browser.
 - **No mono compatibility** (owner's decision): don't measure a mono sum, don't argue from one, never narrow a sound for it. No dynamics processing beyond the two soft ceilings.
 - **Nobody can listen in the cloud.** Measure, and say what was measured; never claim to have heard.
+- **The low range of Height has its own rule** (owner's ear, 28 Nov: below about 800 it turned to noise, at the bottom it was noise): a voice far from the note fades, turns to sine and dies sooner; a lone zero rings as a quiet partial; the zero nearest the note always sounds (`web/riemann-synth-worklet.js`, REACH; the same in `dsp/synth.cpp` and `zeta/partials.h`). He chose the wide reach over a tight one ("too clean") because it changes nothing from 1,000 up: every preset rendered the same samples before and after. A new preset below 1,000 is shaped by it. Still open: between two zeros at the bottom the main tone is off the key.
 - The window's text is UTF-8 and must be served as such (`plugin/src/Editor.cpp`), or flats turn into letters.
 
 ## Commands

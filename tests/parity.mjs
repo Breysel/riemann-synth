@@ -38,7 +38,16 @@ const webNotes = (id, bars) => page.evaluate(async ({ id, bars }) => {
   window.AudioWorkletNode = real; return seen;
 }, { id, bars });
 
+// and down the line, where a note's voices are far apart and the low range's rule shapes them: a pad, a pluck and a bell
+const low = only.length ? [] : [["pad", 14.2], ["pad", 30], ["pad", 100], ["pad", 400], ["pluck", 20], ["pluck", 200], ["sinebell", 14.2], ["primes", 600]];
 let bad = 0; const rows = [];
+for (const [id, height] of low) {
+  const dry = apart(await web({ preset: id, bars: 2, room: false, set: { height } }), own([`preset=${id}`, `height=${height}`, "bars=2", "room=0"]));
+  const wet = apart(await web({ preset: id, bars: 2, room: true, set: { height } }), own([`preset=${id}`, `height=${height}`, "bars=2", "room=1"]));
+  const ok = dry.rel <= -100 && wet.rel <= -80;
+  if (!ok) bad++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${`${id} at ${height}`.padEnd(16)} dry: ${dry.peak.toExponential(1)} (${dry.rel.toFixed(0)} dB) · with room: ${wet.peak.toExponential(1)} (${wet.rel.toFixed(0)} dB under the sound)`);
+}
 for (const { id, name } of presets) {
   const bars = 2;
   // 1. the groove's notes
@@ -61,5 +70,5 @@ for (const { id, name } of presets) {
 await close(); server.close();
 writeFileSync(join(tmp, "parity.json"), JSON.stringify(rows, null, 1));
 if (errors.length) { console.error(errors.join("\n")); bad++; }
-console.log(bad ? `\n${bad} of ${presets.length} presets differ.` : `\nAll ${presets.length} presets: the same notes, the same samples without the room, and within -80 dB with it.`);
+console.log(bad ? `\n${bad} of ${presets.length + low.length} differ.` : `\nAll ${presets.length} presets: the same notes, the same samples without the room, and within -80 dB with it.${low.length ? ` Down the line (${low.length} sounds at heights from 14 to 600): within -100 dB without the room.` : ""}`);
 process.exit(bad ? 1 : 0);

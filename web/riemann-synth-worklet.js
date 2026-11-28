@@ -27,19 +27,21 @@ function heightAt(g, k) {
   const i = Math.floor(k); return g[i] + (k - i) * (g[i + 1] - g[i]);
 }
 
-// ---------- being tried (28 Nov): the low range of Height. p.low: 0 as it was, 1 wide, 2 tight ----------
+// ---------- the low range of Height ----------
 // Up the line a note's voices sit within cents of each other and fuse. Down the line they spread over semitones and
-// octaves, and two dozen equal voices there are noise. So, by how far a voice is from the played note:
-//   near (within reach): as it was. With every voice near, nothing changes at all.
+// octaves, and two dozen equal voices there are noise (the owner's ear, 28 Nov). So, by how far a voice is from the note:
+//   near (within reach): it sounds as the window says. With every voice near, this rule does nothing at all.
 //   beyond: it fades steeply, turns from saw to sine, and dies sooner.
-//   far off, a zero that stands alone (no neighbour within a few semitones) rings as a quiet partial of its own:
-//   a zero in a crowd stays silent. At the bottom of the line that leaves the note and a few uneven partials: a bell.
+//   far off, a zero that stands alone (no neighbour within a few semitones) rings as a quiet partial of its own;
+//   a zero in a crowd stays silent. At the bottom of the line that leaves the note and a few uneven partials:
+//   struck metal, somewhere between a gong and a detuned church bell.
 // "Near" is counted from the zero nearest the note, which therefore always sounds in full: the note has a main tone
 // even where it falls between two zeros far apart.
-// Reach, in cents. Wide: as far as this many zeros reach at height 1,000 (2.5 cents a zero, with room to spare), so
-// below 1,000 a stack never gets wider than it is there, and from 1,000 up nothing changes. Tight: 12 cents whatever
-// the zeros key says, which also narrows the supersaw.
-const reachOf = (low, W) => (low === 1 ? 2.5 * W : low === 2 ? 12 : 0);
+// Reach: as far as the stack's zeros reach at height 1,000 (2.14 cents a zero there; 2.5 leaves room), so below 1,000 a
+// stack never gets wider than it is there, and from 1,000 up nothing is touched: every preset the owner approved
+// renders as it did before the rule (measured, sample for sample). A tighter reach (12 cents) was tried beside it and
+// sounded too clean to him: the outer voices are what make the supersaw move.
+const REACH = 2.5;                    // cents per zero of the window's half-width
 const PARTIAL = 0.5, BELOW = 0.25;    // a lone zero's level as a partial above the note, and below it
 /** for every zero, the cents to its nearer neighbour */
 function gaps(g) {
@@ -61,7 +63,7 @@ class RiemannSynth extends AudioWorkletProcessor {
     const o = options.processorOptions;
     this.Z = o.zeta; this.L = o.l4;
     this.gapZ = gaps(this.Z); this.gapL = gaps(this.L);
-    this.p = { height: 1000, phase: 0, width: 1, shape: 1, bright: 6000, attack: 0.01, decay: 0, release: 0.3, voices: 16, late: 0, low: 0, ...o.params };
+    this.p = { height: 1000, phase: 0, width: 1, shape: 1, bright: 6000, attack: 0.01, decay: 0, release: 0.3, voices: 16, late: 0, ...o.params };
     this.logH = Math.log(this.p.height); this.fade = null;
     this.width = this.p.width; this.shape = this.p.shape; this.bright = this.p.bright;
     this.notes = []; this.queue = [...(o.events ?? [])]; this.seed = 20261127;      // events: notes known ahead, for a render without a sound card
@@ -84,7 +86,7 @@ class RiemannSynth extends AudioWorkletProcessor {
     else if (m.t === "set") { this.p[m.k] = m.v; if (m.k === "height" && !this.notes.length) this.logH = Math.log(m.v); }
   }
   /** One window of zeros around the height T: for every zero in it, where its voice should be (weight, pitch ratio, decay). */
-  stack(g, map, note, T, W, kc, from, to, side, reach = 0, main = 0) {
+  stack(g, map, note, T, W, kc, from, to, side, reach, main) {
     const p = this.p, fresh = note.fresh, inStep = !side || p.late > 0.5, lo = Math.max(0, Math.ceil(Math.max(from, kc - W) + 1e-9)), hi = Math.min(g.length - 1, Math.floor(Math.min(to, kc + W) - 1e-9));
     let power = 0, most = 0;
     const gap = side ? this.gapL : this.gapZ;
@@ -93,13 +95,11 @@ class RiemannSynth extends AudioWorkletProcessor {
       const ratio = g[k] / T, tilt = ratio > 1 ? 1 / ratio : 1;          // far above the note a voice is quieter and dies sooner: a bell at the bottom, no difference up the line
       let w = Math.cos((Math.PI / 2) * (k - kc) / W) * tilt;
       let saw = 1, quick = 1;
-      if (reach) {
-        const off = Math.abs(1200 * Math.log2(ratio)), c = off - main;       // main: how far the nearest of zeta's zeros is from the note
-        if (w * w > most) most = w * w;
-        if (c > reach) {
-          const near = (reach / c) ** 4, alone = ramp(gap[k], 60, 300) * ramp(off, 150, 450) * (ratio > 1 ? PARTIAL : BELOW);
-          w *= near + alone; saw = (reach / c) ** 2; quick = Math.sqrt(reach / c);
-        }
+      const off = Math.abs(1200 * Math.log2(ratio)), c = off - main;         // main: how far the nearest of zeta's zeros is from the note
+      if (w * w > most) most = w * w;
+      if (c > reach) {
+        const near = (reach / c) ** 4, alone = ramp(gap[k], 60, 300) * ramp(off, 150, 450) * (ratio > 1 ? PARTIAL : BELOW);
+        w *= near + alone; saw = (reach / c) ** 2; quick = Math.sqrt(reach / c);
       }
       power += w * w;
       // the sides lose their bottom, so bass stays in the middle. By level per voice, not by a filter: a filter would turn
@@ -163,8 +163,8 @@ class RiemannSynth extends AudioWorkletProcessor {
     const T = Math.exp(this.logH);
     const kc = place(Z, T), tLo = heightAt(Z, Math.max(0, kc - W)), tHi = heightAt(Z, kc + W);
     const jc = place(Lz, T), jLo = place(Lz, tLo), jHi = place(Lz, tHi), Ws = Math.max(1, jHi - jc, jc - jLo);   // the sides: the sister's zeros in the same stretch of the line
-    const reach = reachOf(p.low | 0, W), k0 = Math.min(Z.length - 1, Math.max(0, Math.floor(kc))), k9 = Math.min(Z.length - 1, k0 + 1);
-    const main = reach ? Math.min(Math.abs(1200 * Math.log2(Z[k0] / T)), Math.abs(1200 * Math.log2(Z[k9] / T))) : 0;
+    const reach = REACH * W, k0 = Math.min(Z.length - 1, Math.max(0, Math.floor(kc))), k9 = Math.min(Z.length - 1, k0 + 1);
+    const main = Math.min(Math.abs(1200 * Math.log2(Z[k0] / T)), Math.abs(1200 * Math.log2(Z[k9] / T)));
     const { M, S, nm, ns, om, os } = this;
     M.fill(0); S.fill(0);
     const n0 = Math.sin((Math.PI / 2) * x0), n1 = Math.sin((Math.PI / 2) * x1), o0 = Math.cos((Math.PI / 2) * x0), o1 = Math.cos((Math.PI / 2) * x1);

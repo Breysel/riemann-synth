@@ -56,7 +56,7 @@ class Synth
   private:
     struct Voice
     {
-        double ph = 0, w = 0, to = 0, ratio = 1, raw = -1, fade = 1;
+        double ph = 0, w = 0, to = 0, ratio = 1, raw = -1, fade = 1, saw = 1; // saw: under 1, a voice far from the note turns to sine
     };
     using Stack = std::map<int, Voice>;             // by zero: the order the web's Map has too, as zeros only ever enter in order
     struct Note
@@ -72,10 +72,11 @@ class Synth
 
     void apply(const Event &e);
     double rand();
-    double stack(const std::vector<float> &g, Stack &map, Note &note, double T, double W, double kc, double from, double to, bool side);
+    double stack(const std::vector<float> &g, Stack &map, Note &note, double T, double W, double kc, double from, double to, bool side, double reach, double main);
     void voicesInto(Stack &map, double f0, float *buf);
 
     const zeta::Zeros &zeros;
+    std::vector<float> gapZ, gapL;                  // for every zero, the cents to its nearer neighbour
     double sr;
     std::vector<Note> live;
     std::vector<Event> queue;

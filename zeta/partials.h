@@ -83,7 +83,7 @@ struct Partial
 {
     int zero;      // which zero, counted from 0
     double ratio;  // its frequency over the note's
-    double weight; // its level; each set's weights have unit power
+    double weight; // its level; a set's weights have unit power (less, where no zero is near the note)
 };
 
 struct Note
@@ -95,7 +95,13 @@ struct Note
 /**
  * The partials of one note at height T. `voices` is how many zeros it spreads like (a cosine window 0.79 * voices
  * wide on each side spreads like that many equal voices). Far above the note a partial is quieter (it only matters
- * at the bottom of the line, where it makes the bell). With `frequency` given, the sides lose their bottom under 160 Hz.
+ * at the bottom of the line). With `frequency` given, the sides lose their bottom under 160 Hz.
+ *
+ * Down the line the zeros are far apart, and two dozen equal partials over octaves are noise, not a note. So a partial
+ * further from the note than the window reaches at height 1,000 (2.5 cents a zero) fades steeply, and from there on only
+ * a zero that stands alone, with no neighbour within a few semitones, keeps a quiet partial of its own. The zero nearest
+ * the note always sounds in full. From 1,000 up this changes nothing; at the bottom it leaves the note and a few uneven
+ * partials (1, 1.49, 1.77, 2.15 ...): struck metal, somewhere between a gong and a detuned church bell.
  */
 inline Note partials(const Zeros &z, double T, int voices, double frequency = 0)
 {
@@ -103,14 +109,25 @@ inline Note partials(const Zeros &z, double T, int voices, double frequency = 0)
     const double W = 0.79 * voices, kc = place(z.zeta, T);
     const double tLo = heightAt(z.zeta, std::max(0.0, kc - W)), tHi = heightAt(z.zeta, kc + W);
     const double jc = place(z.l4, T), jLo = place(z.l4, tLo), jHi = place(z.l4, tHi), Ws = std::max({1.0, jHi - jc, jc - jLo});
+    const int k0 = std::min(int(z.zeta.size()) - 1, std::max(0, int(std::floor(kc)))), k9 = std::min(int(z.zeta.size()) - 1, k0 + 1);
+    const double reach = 2.5 * W, main = std::min(std::abs(1200 * std::log2(z.zeta[size_t(k0)] / T)), std::abs(1200 * std::log2(z.zeta[size_t(k9)] / T)));
+    auto ramp = [](double x, double lo, double hi) { return x <= lo ? 0.0 : x >= hi ? 1.0 : (x - lo) / (hi - lo); };
+    auto gap = [](const std::vector<float> &g, int k) { // the cents from a zero to its nearer neighbour
+        const double up = k + 1 < int(g.size()) ? 1200 * std::log2(double(g[size_t(k) + 1]) / g[size_t(k)]) : 1e9, down = k > 0 ? 1200 * std::log2(double(g[size_t(k)]) / g[size_t(k) - 1]) : 1e9;
+        return std::min(up, down);
+    };
     auto part = [&](const std::vector<float> &g, double c, double w, double from, double to, bool side) {
         std::vector<Partial> out;
-        double power = 0;
+        double power = 0, most = 0;
         const int lo = std::max(0, int(std::ceil(std::max(from, c - w) + 1e-9))), hi = std::min(int(g.size()) - 1, int(std::floor(std::min(to, c + w) - 1e-9)));
         for (int k = lo; k <= hi; ++k)
         {
             const double ratio = g[size_t(k)] / T, tilt = ratio > 1 ? 1 / ratio : 1;
             double weight = std::cos((pi / 2) * (k - c) / w) * tilt;
+            const double off = std::abs(1200 * std::log2(ratio)), far = off - main;
+            most = std::max(most, weight * weight);
+            if (far > reach)
+                weight *= std::pow(reach / far, 4) + ramp(gap(g, k), 60, 300) * ramp(off, 150, 450) * (ratio > 1 ? 0.5 : 0.25);
             power += weight * weight;
             if (side && frequency > 0)
             {
@@ -119,6 +136,7 @@ inline Note partials(const Zeros &z, double T, int voices, double frequency = 0)
             }
             out.push_back({k, ratio, weight});
         }
+        power = std::max(power, most); // a set with nothing near the note stays quiet: it is not made as loud as a full stack
         const double norm = power > 0 ? 1 / std::sqrt(power) : 0;
         for (auto &p : out)
             p.weight *= norm;

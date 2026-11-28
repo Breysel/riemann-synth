@@ -12,6 +12,21 @@ constexpr int TAB = 2048, MIPS = 10;
 constexpr double PI = 3.141592653589793, TWO_PI = 2 * PI;
 constexpr double GLIDE = 4;    // the fastest the window slides along the line, in windows a second; a faster move is a crossfade
 constexpr double FADE = 0.08;  // that crossfade, in seconds
+// The low range of Height (web/riemann-synth-worklet.js says why): a voice further from the note than the stack
+// reaches at height 1,000 fades, turns to sine and dies sooner; a zero that stands alone rings as a quiet partial.
+constexpr double REACH = 2.5;                 // cents per zero of the window's half-width
+constexpr double PARTIAL = 0.5, BELOW = 0.25; // a lone zero's level as a partial above the note, and below it
+inline double ramp(double x, double lo, double hi) { return x <= lo ? 0 : x >= hi ? 1 : (x - lo) / (hi - lo); }
+std::vector<float> gaps(const std::vector<float> &g)
+{
+    std::vector<float> out(g.size());
+    for (size_t k = 0; k < g.size(); ++k)
+    {
+        const double up = k + 1 < g.size() ? 1200 * std::log2(double(g[k + 1]) / g[k]) : 1e9, down = k > 0 ? 1200 * std::log2(double(g[k]) / g[k - 1]) : 1e9;
+        out[k] = float(std::min({up, down, 1e4}));
+    }
+    return out;
+}
 inline double sign(double x) { return x > 0 ? 1.0 : x < 0 ? -1.0 : 0.0; }
 } // namespace
 
@@ -31,6 +46,8 @@ Synth::Synth(const zeta::Zeros &z, double sampleRate) : zeros(z), sr(sampleRate)
         }
         saw.push_back(std::move(t));
     }
+    gapZ = gaps(zeros.zeta);
+    gapL = gaps(zeros.l4);
     sine.resize(TAB + 1);
     for (int i = 0; i <= TAB; ++i)
         sine[size_t(i)] = float(double(saw[MIPS - 1][size_t(i)]) * (PI / 2));
@@ -129,12 +146,13 @@ void Synth::apply(const Event &m)
 }
 
 /** One window of zeros around the height T: for every zero in it, where its voice should be (weight, pitch ratio, decay). */
-double Synth::stack(const std::vector<float> &g, Stack &map, Note &note, double T, double W, double kc, double from, double to, bool side)
+double Synth::stack(const std::vector<float> &g, Stack &map, Note &note, double T, double W, double kc, double from, double to, bool side, double reach, double main)
 {
     const Settings &p = settings;
     const bool fresh = note.fresh, inStep = !side || p.late;
     const int lo = std::max(0, int(std::ceil(std::max(from, kc - W) + 1e-9))), hi = std::min(int(g.size()) - 1, int(std::floor(std::min(to, kc + W) - 1e-9)));
-    double power = 0;
+    double power = 0, most = 0;
+    const std::vector<float> &gap = side ? gapL : gapZ;
     for (auto &kv : map)
     {
         kv.second.to = 0;
@@ -144,6 +162,17 @@ double Synth::stack(const std::vector<float> &g, Stack &map, Note &note, double 
     {
         const double ratio = g[size_t(k)] / T, tilt = ratio > 1 ? 1 / ratio : 1; // far above the note a voice is quieter and dies sooner: a bell at the bottom, no difference up the line
         double w = std::cos((PI / 2) * (k - kc) / W) * tilt;
+        double sawShare = 1, quick = 1;
+        const double off = std::abs(1200 * std::log2(ratio)), c = off - main; // main: how far the nearest of zeta's zeros is from the note
+        if (w * w > most)
+            most = w * w;
+        if (c > reach)
+        {
+            const double near = std::pow(reach / c, 4), alone = ramp(gap[size_t(k)], 60, 300) * ramp(off, 150, 450) * (ratio > 1 ? PARTIAL : BELOW);
+            w *= near + alone;
+            sawShare = std::pow(reach / c, 2);
+            quick = std::sqrt(reach / c);
+        }
         power += w * w;
         // the sides lose their bottom, so bass stays in the middle. By level per voice, not by a filter: a filter would turn
         // the sides' phase against the middle's and the primes would no longer split left and right
@@ -152,7 +181,7 @@ double Synth::stack(const std::vector<float> &g, Stack &map, Note &note, double 
             const double q = std::pow(note.f * ratio / 160, 2);
             w *= q / std::sqrt(1 + q * q);
         }
-        const double fade = p.decay > 0 ? std::exp(-double(note.t) / sr / (p.decay * std::pow(tilt, 0.8))) : 1;
+        const double fade = p.decay > 0 ? std::exp(-double(note.t) / sr / (p.decay * std::pow(tilt, 0.8) * quick)) : 1;
         auto it = map.find(k);
         if (it == map.end())
         {
@@ -165,7 +194,11 @@ double Synth::stack(const std::vector<float> &g, Stack &map, Note &note, double 
         it->second.raw = w < 0 ? 0 : w;
         it->second.fade = fade;
         it->second.ratio = ratio;
+        it->second.saw = sawShare;
     }
+    // a set with no voice near the note (the sides at the bottom of the line) keeps its partials quiet: it is not made as loud as a full stack
+    if (most > power)
+        power = most;
     const double norm = power > 0 ? 1 / std::sqrt(power) : 0;
     double loud = 0;
     for (auto &kv : map)
@@ -186,11 +219,12 @@ double Synth::stack(const std::vector<float> &g, Stack &map, Note &note, double 
 void Synth::voicesInto(Stack &map, double f0, float *buf)
 {
     const int n = block;
-    const double top = 0.45 * sr;
-    const bool mix = shape > 0.001 && shape < 0.999;
+    const double top = 0.45 * sr, all = shape;
     for (auto it = map.begin(); it != map.end();)
     {
         Voice &v = it->second;
+        const double shape = all * v.saw; // a voice far from the note is a sine
+        const bool mix = shape > 0.001 && shape < 0.999;
         const double f = f0 * v.ratio, dw = (v.to - v.w) / n;
         if (f >= top || (v.w < 1e-5 && v.to < 1e-5))
         {
@@ -287,6 +321,8 @@ void Synth::render(float *L, float *R)
     const double T = std::exp(logH);
     const double kc = zeta::place(Z, T), tLo = zeta::heightAt(Z, std::max(0.0, kc - W)), tHi = zeta::heightAt(Z, kc + W);
     const double jc = zeta::place(Lz, T), jLo = zeta::place(Lz, tLo), jHi = zeta::place(Lz, tHi), Ws = std::max({1.0, jHi - jc, jc - jLo}); // the sides: the sister's zeros in the same stretch of the line
+    const int k0 = std::min(int(Z.size()) - 1, std::max(0, int(std::floor(kc)))), k9 = std::min(int(Z.size()) - 1, k0 + 1);
+    const double reach = REACH * W, main = std::min(std::abs(1200 * std::log2(Z[size_t(k0)] / T)), std::abs(1200 * std::log2(Z[size_t(k9)] / T)));
     std::fill(M, M + n, 0.f);
     std::fill(S, S + n, 0.f);
     const double n0 = std::sin((PI / 2) * x0), n1 = std::sin((PI / 2) * x1), o0 = std::cos((PI / 2) * x0), o1 = std::cos((PI / 2) * x1);
@@ -295,8 +331,8 @@ void Synth::render(float *L, float *R)
     {
         std::fill(nm, nm + n, 0.f);
         std::fill(ns, ns + n, 0.f);
-        const double loudM = stack(Z, note.mid, note, T, W, kc, -1e9, 1e9, false);
-        const double loudS = stack(Lz, note.side, note, T, Ws, jc, jLo, jHi, true);
+        const double loudM = stack(Z, note.mid, note, T, W, kc, -1e9, 1e9, false, reach, main);
+        const double loudS = stack(Lz, note.side, note, T, Ws, jc, jLo, jHi, true, reach, main);
         note.fresh = false;
         voicesInto(note.mid, note.f, nm);
         voicesInto(note.side, note.f, ns);
