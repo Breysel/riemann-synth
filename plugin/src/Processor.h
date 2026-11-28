@@ -20,6 +20,8 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     void releaseResources() override {}
     bool isBusesLayoutSupported(const BusesLayout &layouts) const override;
     void processBlock(juce::AudioBuffer<float> &, juce::MidiBuffer &) override;
+    void processBlockBypassed(juce::AudioBuffer<float> &, juce::MidiBuffer &) override;
+    void reset() override;
     using juce::AudioProcessor::processBlock;
 
     juce::AudioProcessorEditor *createEditor() override;
@@ -101,7 +103,10 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     double roomHall = -1, roomTempo = -1;      // what the room's responses were made for
     int roomTime = -1;
     float lastHeight = -1;
-    bool pedal = false;
+    bool pedal = false, bypassed = false, fresh = true;
+    std::atomic<bool> letGo{false};            // the host stopped the plugin: every note ends at the next block
+    void release();                            // every note, the pedal and the wheel
+    void roomNow();
     std::bitset<128> down, sustained;
     std::array<std::atomic<float> *, 19> raw{};
 

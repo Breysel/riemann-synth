@@ -961,6 +961,7 @@ std::vector<float> song(bool realTime, int program, double bpm, bool moveSize)
     // a project reopened: a new instance, its state, prepareToPlay, then the host plays at its tempo from bar 1
     Rig s;
     s.p->setStateInformation(saved.getData(), int(saved.getSize()));
+    s.p->setNonRealtime(!realTime); // an export: a host says so, and the plugin then makes a new hall or echo on the spot
     s.prepare(48000, 512);
     s.head.playing = true;
     s.head.bpm = bpm;
@@ -1012,9 +1013,15 @@ int bounce()
     const double again = compare(fast, fast2, at);
     check(fmt("two offline renders of it: %.1f dB apart", again), again < -90);
     const int pad = presetIndex("wide");
-    const auto liveSize = song(true, pad, 124, true), fastSize = song(false, pad, 124, true);
+    // A knob that changes the hall while the song runs: an export makes the new hall at that very sample, and two
+    // exports are the same. Played in real time the new hall comes about a quarter second later (it is made off the
+    // sound's thread, once the knob has rested), so real time and export differ there by design: shown, not required.
+    const auto fastSize = song(false, pad, 124, true), fastSize2 = song(false, pad, 124, true);
+    const double sizeAgain = compare(fastSize, fastSize2, at);
+    check(fmt("Hall size automated at 4 s (Wide pad): two offline renders: %.1f dB apart", sizeAgain), sizeAgain < -90);
+    const auto liveSize = song(true, pad, 124, true);
     const double sizeApart = compare(liveSize, fastSize, at);
-    check(fmt("Hall size automated at 4 s (Wide pad): offline render against real time: %.1f dB apart%s", sizeApart, at >= 0 ? fmt(" from %.2f s on", at).c_str() : ""), sizeApart < -90);
+    std::cout << fmt("note  the same played in real time against the export: %.1f dB apart%s (the hall arrives later in real time)", sizeApart, at >= 0 ? fmt(" from %.2f s on", at).c_str() : "") << std::endl;
     return failures;
 }
 

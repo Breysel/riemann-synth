@@ -30,6 +30,18 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         for (auto &id : grabbed)
             if (auto *q = synth.params.getParameter(id))
                 q->endChangeGesture();
+        // a key or chord still under a finger when the window closes would sound on with nothing to release it
+        if (!synth.hold)
+        {
+            for (auto &h : synth.faceHeld)
+            {
+                RiemannProcessor::Ask a;
+                a.kind = RiemannProcessor::Ask::noteOff;
+                juce::String(std::get<0>(h)).copyToUTF8(a.id, sizeof(a.id));
+                synth.ask(a);
+            }
+            synth.faceHeld.clear();
+        }
     }
 
     void resized() override { web.setBounds(getLocalBounds()); }
@@ -105,11 +117,14 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             RiemannProcessor::Ask a;
             a.kind = kind;
             m["id"].toString().copyToUTF8(a.id, sizeof(a.id));
-            a.midi = int(m["midi"]);
-            a.v = float(double(m["v"]));
+            const double midi = double(m["midi"]), v = double(m["v"]);
+            a.midi = std::isfinite(midi) ? juce::jlimit(0, 127, juce::roundToInt(midi)) : 69;
+            a.v = std::isfinite(v) ? float(juce::jlimit(0.0, 1.0, v)) : 0.8f;
             synth.ask(a);
         };
         auto change = [&](const juce::String &id, double value) {
+            if (!std::isfinite(value)) // the page never sends this; nothing that is no number goes further
+                return;
             auto *q = synth.params.getParameter(id);
             if (!q) // what a preset says without a knob: Follow, and the octave of Play's chords
             {
@@ -188,8 +203,19 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             if (!steps.empty())
                 synth.setChords(steps);
         }
-        if (t == "set" || t == "groove")
-            shown = synth.positions(); // the face already shows these
+        // The face already shows what it just set: only those count as shown. (Taking everything as shown here
+        // swallowed what the host had moved meanwhile, and the face kept the old value.)
+        auto seen = [&](const juce::String &id) {
+            const auto now = synth.positions();
+            for (size_t i = 0; i < now.size(); ++i)
+                if (id == RiemannProcessor::parameterId(int(i)))
+                    shown[i] = now[i];
+        };
+        if (t == "set")
+            seen(k);
+        else if (t == "groove")
+            for (auto *name : {"groove", "order", "rhythm", "rate", "oct", "up"})
+                seen(name);
     }
 
     /** thirty times a second: the notes that started, and anything the host changed */

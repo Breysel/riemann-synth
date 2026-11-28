@@ -35,7 +35,12 @@ const int VOICES[] = {16, 32, 64};
 const juce::StringArray GROOVES{"held", "stabs", "pulse", "arp", "one"}, ORDERS{"up", "down", "updown", "converge", "diverge", "pedal", "random"},
     RHYTHMS{"straight", "primes", "332", "gallop"}, RATES{"1/4", "1/8.", "1/8", "1/8T", "1/16", "1/16T"};
 
-float position(const Knob &k, double value) { return float(juce::jlimit(0.0, 1.0, k.from(value))); }
+/** a value as a knob's position. Not a number (a host's automation, a typed "nan", a broken project): the middle */
+float position(const Knob &k, double value)
+{
+    const double x = std::isfinite(value) ? k.from(value) : 0.5;
+    return std::isfinite(x) ? float(juce::jlimit(0.0, 1.0, x)) : 0.5f;
+}
 const Knob *knobNamed(const juce::String &id)
 {
     for (auto &k : KNOBS)
@@ -91,6 +96,8 @@ static float fromText(const juce::String &id, const juce::String &typed)
     if (s == "saw" || s == "in phase" || s == "holds")
         return 1;
     double v = s.getDoubleValue();
+    if (!std::isfinite(v))
+        return 0.5f;
     if (id == "bright" && s.contains("k"))
         v *= 1000;
     else if ((id == "attack" || id == "decay" || id == "release") && s.contains("ms"))
@@ -155,11 +162,14 @@ Patch RiemannProcessor::patch() const
     const Patch *exact = pr >= 0 && pr < int(presets().size()) ? &presets()[size_t(pr)].patch : nullptr;
     for (int i = 0; i < NK; ++i)
     {
-        const float x = raw[size_t(i)]->load();
+        float x = raw[size_t(i)]->load();
+        if (!std::isfinite(x)) // a host may send anything: not a number would read outside the zeros
+            x = 0.5f;
+        x = juce::jlimit(0.f, 1.f, x);
         Patch e = exact ? *exact : Patch{};
         KNOBS[i].ref(p) = exact && position(KNOBS[i], KNOBS[i].ref(e)) == x ? KNOBS[i].ref(e) : KNOBS[i].to(x);
     }
-    auto choice = [&](int c) { return juce::roundToInt(raw[size_t(c)]->load()); };
+    auto choice = [&](int c) { const float v = raw[size_t(c)]->load(); return std::isfinite(v) ? juce::roundToInt(v) : 0; };
     p.etime = choice(cTime) + 1;
     p.sound.voices = VOICES[juce::jlimit(0, 2, choice(cVoices))];
     p.sound.late = raw[cLate]->load() > 0.5f;
@@ -293,6 +303,10 @@ void RiemannProcessor::setStateInformation(const void *data, int size)
     if (!next.empty())
         setChords(next);
     params.replaceState(state);
+    // a project with something that is no number in it: that parameter goes back to where it starts
+    for (auto *q : getParameters())
+        if (!std::isfinite(q->getValue()))
+            q->setValueNotifyingHost(q->getDefaultValue());
 }
 
 void RiemannProcessor::setChords(const std::vector<int> &steps)
@@ -324,9 +338,29 @@ void RiemannProcessor::prepareToPlay(double sampleRate, int)
     next->room.setEcho(roomTime, 60.0 / roomTempo / 4);
     inst = std::move(next);
     lastHeight = raw[0]->load();
+    fresh = true; // the first block knows the song's tempo: the echo is made for it there, before anything sounds
     down.reset();
     sustained.reset();
     pedal = false;
+}
+
+/** the hall and the echo the settings ask for, made at once if they are not the ones playing (the caller is not in a hurry) */
+void RiemannProcessor::roomNow()
+{
+    std::lock_guard<std::mutex> lock(roomLock);
+    const Patch p = patch();
+    const double hall = hallSeconds(p.size), bpm = tempo.load();
+    if (std::abs(hall - roomHall) > 1e-6)
+    {
+        inst->room.setHall(hall);
+        roomHall = hall;
+    }
+    if (p.etime != roomTime || std::abs(bpm - roomTempo) > 0.005)
+    {
+        inst->room.setEcho(p.etime, 60.0 / bpm / 4);
+        roomTime = p.etime;
+        roomTempo = bpm;
+    }
 }
 
 /** The room's responses are long: a new hall size, echo time or tempo is worked out here, off the sound's thread,
@@ -397,13 +431,48 @@ void RiemannProcessor::midi(const juce::MidiMessage &m)
                 inst->noteOff(id(n));
         sustained.reset();
     }
-    else if (m.isAllNotesOff() || m.isAllSoundOff())
+    else if (m.isAllNotesOff() || m.isAllSoundOff() || m.isResetAllControllers())
     {
+        // A host's panic or stop: every note ends, and the pedal comes up (left down, every later note would hold
+        // for good). "Reset all controllers" counts too: hosts send it when they stop, often without the note-offs.
         inst->allOff();
+        pedal = false;
         down.reset();
         sustained.reset();
+        if (m.isResetAllControllers())
+        {
+            inst->wheel = -1;
+            wheelHeight = -1;
+        }
     }
 }
+
+void RiemannProcessor::release()
+{
+    if (inst)
+        inst->allOff();
+    pedal = false;
+    down.reset();
+    sustained.reset();
+}
+
+/** Bypassed, a host hands the notes over but wants no sound. A note-off that falls in the bypass must not be lost, or
+    its note plays on for good afterwards: so everything is let go when the bypass starts, and nothing is taken in. */
+void RiemannProcessor::processBlockBypassed(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midiMessages)
+{
+    buffer.clear();
+    midiMessages.clear();
+    if (!bypassed)
+    {
+        bypassed = true;
+        release();
+        if (inst)
+            inst->stop();
+    }
+}
+
+/** A host that stops the plugin (VST3's setProcessing off) may never send the note-offs: every note ends. */
+void RiemannProcessor::reset() { letGo = true; }
 
 void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midiMessages)
 {
@@ -412,6 +481,13 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
     buffer.clear();
     if (!inst || buffer.getNumChannels() < 2)
         return;
+    if (bypassed) // back from a bypass: no tail of what rang when it began
+    {
+        bypassed = false;
+        inst->reset();
+    }
+    if (letGo.exchange(false))
+        release();
 
     inst->patch = patch();
     const float h = raw[0]->load();
@@ -434,6 +510,11 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
             }
         }
     tempo = float(t.tempo);
+    // an export runs faster than the clock: a new hall, echo time or tempo is worked out here and now, so the song
+    // sounds the same exported as played, and the same on every export
+    if (isNonRealtime() || fresh)
+        roomNow();
+    fresh = false;
     inst->at(t);
 
     Ask a;

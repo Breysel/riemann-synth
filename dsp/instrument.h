@@ -123,6 +123,7 @@ class Instrument
         synth.reset();
         room.clear();
         avail = 0;
+        hosted = false;
     }
 
   private:
@@ -147,12 +148,27 @@ class Instrument
         const double t0 = synth.seconds(), t1 = t0 + Synth::block / sr;
         if (transport.playing)
         {
-            // in step with the host's bars: 12 ticks a quarter note
-            const double q = transport.quarters + since * player.tempo / 60 / sr;
-            const long long next = (long long)std::ceil(q * 12 - 1e-9);
-            player.alignTo(next, t0 + (double(next) / 12 - q) * 60 / player.tempo);
+            // In step with the host's song, 12 ticks a quarter note: this block plays the ticks between where the last
+            // block ended and where this one ends. A start within half a tick of that end is the host's own rounding
+            // (or a position that stands still) and is carried on from; anything further is a jump, taken as it is.
+            const double perSample = player.tempo / 60 / sr, q = transport.quarters + since * perSample, end = q + Synth::block * perSample;
+            const double from = hosted && std::abs(q - hostEnd) < 1.0 / 24 ? hostEnd : q;
+            hosted = true;
+            if (end > from)
+            {
+                player.host(from, end, q, t0);
+                hostEnd = end;
+            }
         }
-        player.advance(t0, t1);
+        else
+        {
+            if (hosted)
+            {
+                hosted = false;
+                player.leaveHost((long long)std::ceil(hostEnd * 12 - 1e-9), t0);
+            }
+            player.advance(t0, t1);
+        }
         synth.render(bl, br);
         room.reverb = patch.reverb;
         room.echo = patch.echo;
@@ -164,6 +180,8 @@ class Instrument
     double sr;
     Transport transport;
     long long since = 0;
+    bool hosted = false;  // the host's song is running, and its position drives the grooves
+    double hostEnd = 0;   // where in the song, in quarter notes, the last block ended
     float bl[Synth::block], br[Synth::block];
     int avail = 0;
 };

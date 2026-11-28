@@ -97,7 +97,11 @@ class Player
                 shown({id, midi, now, 0, v});
         }
         else if (!clock)
+        {
+            if (held.size() == 1)
+                arpI = 0;    // a first note starts the arp over
             starting = true; // the groove starts on its first hit, once a chord's notes are all in (see advance)
+        }
         else if (set.groove != GrooveKind::arp && !starting)
         {
             // the groove is already running: this note sounds now, then joins the groove
@@ -154,13 +158,41 @@ class Player
             restart(now);
     }
 
-    /** line the clock up with the host's bar: the tick that comes next, and when */
-    void alignTo(long long nextTick, double at)
+    /**
+     * With a host running, the ticks are the host's: every tick whose place in the song (12 a quarter note) lies in
+     * [from, to) is played, once. `ref` is the place of the block's first sample and `t0` its time, to say when in the
+     * block a tick falls. The caller carries `to` over as the next `from`, so no tick is played twice or left out
+     * whatever the tempo does. (An earlier version guessed the next tick and re-aligned: a tick on a block's edge
+     * played twice, and a changing tempo dropped notes.)
+     */
+    void host(double from, double to, double ref, double t0)
     {
-        if (clock && (nextTick != n || std::abs(at - next) > 0.001))
+        const bool hand = !held.empty() && !direct();
+        const long long first = (long long)std::ceil(from * 12 - 1e-9), last = (long long)std::ceil(to * 12 - 1e-9);
+        if (play || hand)
+            for (long long k = first; k < last; ++k)
+            {
+                std::vector<int> src;
+                if (hand)
+                    for (auto &h : held)
+                        src.push_back(h.midi);
+                else
+                    src = chord(progression[size_t(mod((k - mod(k, 48)) / 48, (long long)progression.size()))]);
+                step(k, src, hand, play, std::max(t0, t0 + (double(k) / 12 - ref) * 60 / tempo));
+            }
+        n = last;
+        clock = false;
+        starting = false;
+    }
+    /** the host stopped: the own clock takes over at the tick that was next */
+    void leaveHost(long long nextTick, double now)
+    {
+        const bool hand = !held.empty() && !direct();
+        if (play || hand)
         {
+            clock = true;
             n = nextTick;
-            next = at;
+            next = now;
         }
     }
 
