@@ -203,7 +203,7 @@
   const P = {};                                         // the sound's settings, as the worklet has them, plus the effects
   const S = { preset: "", last: "", base: {}, groove: "held", arp: { ...D.arp }, prog: PROGRESSIONS[0], playing: false, clock: false,
     n: 0, next: 0, timer: 0, hits: 0, arpI: 0, arpLast: -1, auto: 0, ready: false, booting: null, held: new Map(), latched: new Set(), hold: false,
-    octave: 60, height: 1009, notes: 0, ring: [], ringLen: 0, onsets: [], lit: [], show: { midi: 69, at: -1e9 }, tab: "zeros", explain: false };
+    octave: 60, height: 1009, low: 0, notes: 0, ring: [], ringLen: 0, onsets: [], lit: [], show: { midi: 69, at: -1e9 }, tab: "zeros", explain: false };
   let ctx = null, node = null, zeros = null, fx = null, sizing = 0, echoing = 0, dirty = true;
 
   // ---------- the window of zeros: the same arithmetic as the sound (riemann-synth-worklet.js) ----------
@@ -225,14 +225,22 @@
     const Z = zeros.zeta, L = zeros.l4, W = 0.79 * voices, kc = place(Z, T);
     const tLo = heightAt(Z, Math.max(0, kc - W)), tHi = heightAt(Z, kc + W);
     const jc = place(L, T), jLo = place(L, tLo), jHi = place(L, tHi), Ws = Math.max(1, jHi - jc, jc - jLo);
+    // being tried: the low range of Height, as the sound does it (riemann-synth-worklet.js, reachOf)
+    const reach = S.low === 1 ? 2.5 * W : S.low === 2 ? 12 : 0, ramp = (x, lo, hi) => (x <= lo ? 0 : x >= hi ? 1 : (x - lo) / (hi - lo));
+    const gapOf = (g, k) => Math.min(k + 1 < g.length ? 1200 * Math.log2(g[k + 1] / g[k]) : 1e9, k > 0 ? 1200 * Math.log2(g[k] / g[k - 1]) : 1e9);
+    const k0 = Math.min(Z.length - 1, Math.max(0, Math.floor(kc))), k9 = Math.min(Z.length - 1, k0 + 1), main = Math.min(Math.abs(1200 * Math.log2(Z[k0] / T)), Math.abs(1200 * Math.log2(Z[k9] / T)));
     const part = (g, c, w, from, to, side) => {
-      const out = []; let power = 0;
+      const out = []; let power = 0, most = 0;
       for (let k = Math.max(0, Math.ceil(Math.max(from, c - w) + 1e-9)); k <= Math.min(g.length - 1, Math.floor(Math.min(to, c + w) - 1e-9)); k++) {
         const r = g[k] / T, tilt = r > 1 ? 1 / r : 1; let w0 = Math.cos((Math.PI / 2) * (k - c) / w) * tilt;
+        const off = Math.abs(1200 * Math.log2(r)), far = off - main;
+        if (reach) most = Math.max(most, w0 * w0);
+        if (reach && far > reach) w0 *= (reach / far) ** 4 + ramp(gapOf(g, k), 60, 300) * ramp(off, 150, 450) * (r > 1 ? 0.5 : 0.25);
         power += w0 * w0;
         if (side && f) { const q = (f * r / 160) ** 2; w0 *= q / Math.sqrt(1 + q * q); }
         out.push({ r, w: w0, tilt, c: 1200 * Math.log2(r) });
       }
+      if (most > power) power = most;
       const n = power > 0 ? 1 / Math.sqrt(power) : 0; for (const v of out) v.w *= n;
       return out;
     };
@@ -533,7 +541,7 @@
       try {
         if (!zeros) await load();
         await addWorklet();
-        const params = Object.fromEntries(SOUND.map((k) => [k, k === "height" ? S.height : P[k]]));
+        const params = { ...Object.fromEntries(SOUND.map((k) => [k, k === "height" ? S.height : P[k]])), low: S.low };
         node = new AudioWorkletNode(ctx, "riemann-synth", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { zeta: zeros.zeta, l4: zeros.l4, params } });
         node.port.onmessage = (e) => heard(e.data);
         fx = wire(ctx, node, P);
@@ -1086,14 +1094,16 @@
     const length = seconds || bars * 48 * TK + Math.min(4, p.release + (room ? hall(p.size) * 0.6 : 0)) + 0.3;
     const off = new OfflineAudioContext(2, Math.round(length * 48000), 48000);
     await off.audioWorklet.addModule(`${BASE}riemann-synth-worklet.js`);
-    const params = Object.fromEntries(SOUND.map((k) => [k, p[k]]));
+    const params = { ...Object.fromEntries(SOUND.map((k) => [k, p[k]])), low: more.low ?? 0 };
     const voice = new AudioWorkletNode(off, "riemann-synth", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { zeta: zeros.zeta, l4: zeros.l4, params, events } });
     let s = 20261127;
     if (room) wire(off, voice, p, () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296)); else voice.connect(off.destination);
     const buf = await off.startRendering();
     return [buf.getChannelData(0), buf.getChannelData(1)];
   }
-  root.synth = { state: S, params: P, presets: PRESETS, stack: (T, v) => stack(T, v), wav, render, boot, allOff, stop };
+  /** being tried: the low range of Height. 0 as it was, 1 wide, 2 tight */
+  const low = (n) => { S.low = n; post({ t: "set", k: "low", v: n }); allKnobs(); dirty = true; };
+  root.synth = { state: S, params: P, presets: PRESETS, stack: (T, v) => stack(T, v), wav, render, boot, allOff, stop, low };
 
   // ---------- NATIVE: what the plugin says ----------
   /** is the face still exactly this preset? */

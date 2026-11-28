@@ -27,6 +27,31 @@ function heightAt(g, k) {
   const i = Math.floor(k); return g[i] + (k - i) * (g[i + 1] - g[i]);
 }
 
+// ---------- being tried (28 Nov): the low range of Height. p.low: 0 as it was, 1 wide, 2 tight ----------
+// Up the line a note's voices sit within cents of each other and fuse. Down the line they spread over semitones and
+// octaves, and two dozen equal voices there are noise. So, by how far a voice is from the played note:
+//   near (within reach): as it was. With every voice near, nothing changes at all.
+//   beyond: it fades steeply, turns from saw to sine, and dies sooner.
+//   far off, a zero that stands alone (no neighbour within a few semitones) rings as a quiet partial of its own:
+//   a zero in a crowd stays silent. At the bottom of the line that leaves the note and a few uneven partials: a bell.
+// "Near" is counted from the zero nearest the note, which therefore always sounds in full: the note has a main tone
+// even where it falls between two zeros far apart.
+// Reach, in cents. Wide: as far as this many zeros reach at height 1,000 (2.5 cents a zero, with room to spare), so
+// below 1,000 a stack never gets wider than it is there, and from 1,000 up nothing changes. Tight: 12 cents whatever
+// the zeros key says, which also narrows the supersaw.
+const reachOf = (low, W) => (low === 1 ? 2.5 * W : low === 2 ? 12 : 0);
+const PARTIAL = 0.5, BELOW = 0.25;    // a lone zero's level as a partial above the note, and below it
+/** for every zero, the cents to its nearer neighbour */
+function gaps(g) {
+  const out = new Float32Array(g.length);
+  for (let k = 0; k < g.length; k++) {
+    const up = k + 1 < g.length ? 1200 * Math.log2(g[k + 1] / g[k]) : 1e9, down = k > 0 ? 1200 * Math.log2(g[k] / g[k - 1]) : 1e9;
+    out[k] = Math.min(up, down, 1e4);
+  }
+  return out;
+}
+const ramp = (x, lo, hi) => (x <= lo ? 0 : x >= hi ? 1 : (x - lo) / (hi - lo));
+
 const GLIDE = 4;                      // the fastest the window slides along the line, in windows a second (a voice then lives a quarter second); a faster move is a crossfade
 const FADE = 0.08;                    // that crossfade, in seconds
 
@@ -35,7 +60,8 @@ class RiemannSynth extends AudioWorkletProcessor {
     super();
     const o = options.processorOptions;
     this.Z = o.zeta; this.L = o.l4;
-    this.p = { height: 1000, phase: 0, width: 1, shape: 1, bright: 6000, attack: 0.01, decay: 0, release: 0.3, voices: 16, late: 0, ...o.params };
+    this.gapZ = gaps(this.Z); this.gapL = gaps(this.L);
+    this.p = { height: 1000, phase: 0, width: 1, shape: 1, bright: 6000, attack: 0.01, decay: 0, release: 0.3, voices: 16, late: 0, low: 0, ...o.params };
     this.logH = Math.log(this.p.height); this.fade = null;
     this.width = this.p.width; this.shape = this.p.shape; this.bright = this.p.bright;
     this.notes = []; this.queue = [...(o.events ?? [])]; this.seed = 20261127;      // events: notes known ahead, for a render without a sound card
@@ -58,18 +84,28 @@ class RiemannSynth extends AudioWorkletProcessor {
     else if (m.t === "set") { this.p[m.k] = m.v; if (m.k === "height" && !this.notes.length) this.logH = Math.log(m.v); }
   }
   /** One window of zeros around the height T: for every zero in it, where its voice should be (weight, pitch ratio, decay). */
-  stack(g, map, note, T, W, kc, from, to, side) {
+  stack(g, map, note, T, W, kc, from, to, side, reach = 0, main = 0) {
     const p = this.p, fresh = note.fresh, inStep = !side || p.late > 0.5, lo = Math.max(0, Math.ceil(Math.max(from, kc - W) + 1e-9)), hi = Math.min(g.length - 1, Math.floor(Math.min(to, kc + W) - 1e-9));
-    let power = 0;
+    let power = 0, most = 0;
+    const gap = side ? this.gapL : this.gapZ;
     for (const v of map.values()) v.to = 0;
     for (let k = lo; k <= hi; k++) {
       const ratio = g[k] / T, tilt = ratio > 1 ? 1 / ratio : 1;          // far above the note a voice is quieter and dies sooner: a bell at the bottom, no difference up the line
       let w = Math.cos((Math.PI / 2) * (k - kc) / W) * tilt;
+      let saw = 1, quick = 1;
+      if (reach) {
+        const off = Math.abs(1200 * Math.log2(ratio)), c = off - main;       // main: how far the nearest of zeta's zeros is from the note
+        if (w * w > most) most = w * w;
+        if (c > reach) {
+          const near = (reach / c) ** 4, alone = ramp(gap[k], 60, 300) * ramp(off, 150, 450) * (ratio > 1 ? PARTIAL : BELOW);
+          w *= near + alone; saw = (reach / c) ** 2; quick = Math.sqrt(reach / c);
+        }
+      }
       power += w * w;
       // the sides lose their bottom, so bass stays in the middle. By level per voice, not by a filter: a filter would turn
       // the sides' phase against the middle's and the primes would no longer split left and right
       if (side) { const q = (note.f * ratio / 160) ** 2; w *= q / Math.sqrt(1 + q * q); }
-      const fade = p.decay > 0 ? Math.exp(-note.t / sampleRate / (p.decay * Math.pow(tilt, 0.8))) : 1;
+      const fade = p.decay > 0 ? Math.exp(-note.t / sampleRate / (p.decay * Math.pow(tilt, 0.8) * quick)) : 1;
       let v = map.get(k);
       if (!v) {
         // a note's first voices start in step as far as Phase says; the sides only if asked (in step on both, the pluck sits left)
@@ -77,16 +113,19 @@ class RiemannSynth extends AudioWorkletProcessor {
         v = { ph: this.rand() * scatter * TAB, w: 0, to: 0, ratio: 1 };
         map.set(k, v);
       }
-      v.raw = w; v.fade = fade; v.ratio = ratio;
+      v.raw = w; v.fade = fade; v.ratio = ratio; v.saw = saw;
     }
+    // a set with no voice near the note (the sides at the bottom of the line) keeps its partials quiet: it is not made as loud as a full stack
+    if (most > power) power = most;
     const norm = power > 0 ? 1 / Math.sqrt(power) : 0;
     let loud = 0;
     for (const v of map.values()) if (v.raw !== undefined) { v.to = v.raw * norm * v.fade; v.raw = undefined; if (fresh) v.w = v.to; if (v.to > loud) loud = v.to; }
     return loud;
   }
   render(map, f0, buf, n) {
-    const shape = this.shape, top = 0.45 * sampleRate, mix = shape > 0.001 && shape < 0.999;
+    const all = this.shape, top = 0.45 * sampleRate;
     for (const [k, v] of map) {
+      const shape = all * (v.saw ?? 1), mix = shape > 0.001 && shape < 0.999;       // a voice far from the note is a sine (v.saw under 1)
       const f = f0 * v.ratio, dw = (v.to - v.w) / n;
       if (f >= top || (v.w < 1e-5 && v.to < 1e-5)) { if (v.to === 0) map.delete(k); v.w = v.to; v.ph = (v.ph + (f * TAB / sampleRate) * n) % TAB; continue; }
       const saw = SAW[Math.min(MIPS - 1, Math.max(0, MIPS - 1 - Math.floor(Math.log2(top / f))))], one = shape > 0.999 ? saw : SINE;
@@ -124,14 +163,16 @@ class RiemannSynth extends AudioWorkletProcessor {
     const T = Math.exp(this.logH);
     const kc = place(Z, T), tLo = heightAt(Z, Math.max(0, kc - W)), tHi = heightAt(Z, kc + W);
     const jc = place(Lz, T), jLo = place(Lz, tLo), jHi = place(Lz, tHi), Ws = Math.max(1, jHi - jc, jc - jLo);   // the sides: the sister's zeros in the same stretch of the line
+    const reach = reachOf(p.low | 0, W), k0 = Math.min(Z.length - 1, Math.max(0, Math.floor(kc))), k9 = Math.min(Z.length - 1, k0 + 1);
+    const main = reach ? Math.min(Math.abs(1200 * Math.log2(Z[k0] / T)), Math.abs(1200 * Math.log2(Z[k9] / T))) : 0;
     const { M, S, nm, ns, om, os } = this;
     M.fill(0); S.fill(0);
     const n0 = Math.sin((Math.PI / 2) * x0), n1 = Math.sin((Math.PI / 2) * x1), o0 = Math.cos((Math.PI / 2) * x0), o1 = Math.cos((Math.PI / 2) * x1);
     let voices = 0;
     for (const note of this.notes) {
       nm.fill(0); ns.fill(0);
-      const loudM = this.stack(Z, note.mid, note, T, W, kc, -1e9, 1e9, false);
-      const loudS = this.stack(Lz, note.side, note, T, Ws, jc, jLo, jHi, true);
+      const loudM = this.stack(Z, note.mid, note, T, W, kc, -1e9, 1e9, false, reach, main);
+      const loudS = this.stack(Lz, note.side, note, T, Ws, jc, jLo, jHi, true, reach, main);
       note.fresh = false;
       this.render(note.mid, note.f, nm, n); this.render(note.side, note.f, ns, n);
       voices += note.mid.size + note.side.size;
