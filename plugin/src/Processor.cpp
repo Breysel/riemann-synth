@@ -118,7 +118,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout RiemannProcessor::layout()
     const auto &g = first.groove;
     out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"etime", 1}, "Echo time", juce::StringArray{"1/16", "1/8", "3/16", "1/4"}, first.etime - 1));
     out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"voices", 1}, "Zeros a note", juce::StringArray{"16", "32", "64"}, indexOf(VOICES, 3, first.sound.voices)));
-    out.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"late", 1}, "Sides in step", first.sound.late));
+    // two choices, not a switch: a host's switch keeps whatever fraction it was sent, and a saved state then fails to put it back
+    out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"late", 1}, "Sides start", juce::StringArray{"Scattered", "In step, late"}, first.sound.late ? 1 : 0));
     out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"groove", 1}, "Groove", juce::StringArray{"Held", "Stabs", "Pulse", "Arp", "One A"}, int(g.groove)));
     out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"order", 1}, "Arp order", juce::StringArray{"Up", "Down", "Up-down", "Converge", "Diverge", "Pedal", "Random"}, int(g.order)));
     out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"rhythm", 1}, "Arp rhythm", juce::StringArray{"Straight", "Primes", "3-3-2", "Gallop"}, int(g.rhythm)));
@@ -203,7 +204,7 @@ void RiemannProcessor::setByName(const juce::String &name, double value)
     else if (name == "voices")
         pick("voices", indexOf(VOICES, 3, juce::roundToInt(value)));
     else if (name == "late")
-        set("late", value > 0.5 ? 1.f : 0.f);
+        pick("late", value > 0.5 ? 1 : 0);
     else if (name == "oct")
         pick("oct", juce::roundToInt(value) - 1);
     else if (name == "groove" || name == "order" || name == "rhythm" || name == "rate")

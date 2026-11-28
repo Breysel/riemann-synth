@@ -1149,7 +1149,9 @@
     $("#midi").hidden = true; $("#wav").hidden = true;
     NATIVE.addEventListener("rs", fromPlugin);
     S.ready = true;
-    NATIVE.emitEvent("rs", { t: "hello" });
+    // hello, until the plugin has answered: a web view that is still coming up may not carry the first one
+    const hello = () => { if (!linked) { NATIVE.emitEvent("rs", { t: "hello" }); setTimeout(hello, 400); } };
+    hello();
   }
   keysView();
   new ResizeObserver(resize).observe(cv);

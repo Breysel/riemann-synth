@@ -42,9 +42,10 @@ class Window : public juce::DocumentWindow
   public:
     explicit Window(juce::AudioProcessorEditor *e) : DocumentWindow("Riemann Synth", juce::Colours::black, closeButton)
     {
-        setUsingNativeTitleBar(true);
+        setUsingNativeTitleBar(false);
+        setTitleBarHeight(0);
         setContentOwned(e, true);
-        centreWithSize(getWidth(), getHeight());
+        setTopLeftPosition(0, 0);
         setVisible(true);
     }
     void closeButtonPressed() override { juce::JUCEApplication::quit(); }
@@ -62,7 +63,7 @@ class App : public juce::JUCEApplication, private juce::Timer
         window = std::make_unique<Window>(synth->createEditor());
         // "--host": after 12 seconds, what a host does: another program, and a note
         if (args.contains("--host"))
-            startTimer(12000);
+            startTimer(15000);
     }
     void shutdown() override
     {

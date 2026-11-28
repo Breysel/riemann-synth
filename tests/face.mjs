@@ -27,7 +27,9 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
   const S = () => page.evaluate(() => { const s = document.querySelector("[data-synth]").synth; return { preset: s.state.preset, last: s.state.last, groove: s.state.groove, playing: s.state.playing, height: s.state.height, held: [...s.state.held.keys()], notes: s.state.notes, arp: s.state.arp, p: { ...s.params } }; });
 
   let t = await told();
-  check("on opening it says hello and nothing else", t.length === 1 && t[0].t === "hello", JSON.stringify(t));
+  check("on opening it says hello and nothing else", t.length >= 1 && t.every((m) => m.t === "hello"), JSON.stringify(t));
+  await page.waitForTimeout(900);
+  check("and keeps saying it until the plugin answers", (await told()).filter((m) => m.t === "hello").length >= 2);
   check("no MIDI and no WAV button in the plugin", await page.evaluate(() => document.querySelector("#rs-midi").hidden && document.querySelector("#rs-wav").hidden));
 
   // the plugin answers with how it is set: a pad, changed by hand
@@ -36,7 +38,8 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
   check("it shows the plugin's settings", s.height === 1500 && s.p.voices === 32 && s.groove === "arp" && s.arp.order === "down" && s.arp.rate === "1/8");
   check("and that the preset was changed by hand", s.preset === "" && s.last === "pad" && await page.evaluate(() => document.querySelector("#rs-pTitle").textContent === "Supersaw pad" && !document.querySelector("#rs-pMod").hidden));
   check("the chords are the plugin's", await page.evaluate(() => [...document.querySelectorAll("[data-chord]")].map((b) => b.textContent).join(" ") === "Fm7 B♭m7"));
-  check("putting that on the face told the plugin nothing", (await told()).length === 0);
+  await page.waitForTimeout(900);
+  check("putting that on the face told the plugin nothing, and the hellos stop", (await told()).length === 0);
 
   // a preset picked on the face
   await page.click("#rs-next");

@@ -18,6 +18,10 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         setSize(988, 681);
         web.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
         shown = synth.positions();
+        riemann::Shown old;
+        while (synth.hits.pop(old)) // notes from before this window opened
+        {
+        }
         startTimerHz(30);
     }
     ~Face() override
@@ -29,6 +33,12 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     }
 
     void resized() override { web.setBounds(getLocalBounds()); }
+    /** a window that was hidden missed what changed meanwhile: say it all again */
+    void visibilityChanged() override
+    {
+        if (isVisible() && ready)
+            hello();
+    }
     void paint(juce::Graphics &g) override { g.fillAll(juce::Colour(0xff0b0e0c)); }
 
     static juce::WebBrowserComponent::Options options()
