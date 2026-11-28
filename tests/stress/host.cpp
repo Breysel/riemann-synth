@@ -1707,7 +1707,7 @@ int main(int argc, char **argv)
     }
     else
     {
-        std::cout << "modes: fuzz threads state playhead bounce tail cap memory nasty bench long (see the top of tests/stress/host.cpp)\n";
+        std::cout << "modes: fuzz threads state notes playhead bounce clicks tail cap memory nasty room sweep bench long (see the top of tests/stress/host.cpp)\n";
         return 2;
     }
     if (mode != "bench" && mode != "sweep" && mode != "room")
