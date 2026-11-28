@@ -38,7 +38,17 @@
 
 namespace
 {
-constexpr int REF = 18; // Supersaw pad: groove Held, decay "holds", release 0.251 s: a note sounds until it is let go
+/** a preset by its id: the list's order is the owner's and may change, the ids don't */
+int presetAt(const char *id)
+{
+    for (size_t i = 0; i < riemann::presets().size(); ++i)
+        if (std::string(riemann::presets()[i].id) == id)
+            return int(i);
+    return 0;
+}
+const int REF = presetAt("pad");      // Supersaw pad: groove Held, decay "holds", release 0.251 s: a note sounds until it is let go
+const int OTHER = presetAt("trance"); // Trance arp: another groove, for the second instance and a host's program change
+const int BELL = presetAt("glass");   // Glass bell
 
 double ms() { return juce::Time::getMillisecondCounterHiRes(); }
 void sleepMs(double t)
@@ -1208,7 +1218,7 @@ void checkNeverShown(Plugin &c, Plugin &d)
         sleepMs(1500);
         const auto t = jsJson(d, READ_TAP);
         say("       hidden editor after " + num(idleFor, 0) + " s: page " + (loaded ? "loaded" : "not loaded (no answer to evaluateJavascript)") + (t.isObject() ? "; in 1.5 s it said hello " + juce::String(int(t["out"]["hello"])) + " times and heard " + juce::String(int(t["in"]["now"])) + " 'now' with " + t["hits"].toString() + " hits" : juce::String()));
-        onMsg([&] { d.proc->applyPreset(24); }); // the host picks a program while the window is still hidden
+        onMsg([&] { d.proc->applyPreset(OTHER); }); // the host picks a program while the window is still hidden
         sleepMs(200);
         const double t0 = ms();
         onMsg([&] { showEditor(d, 0); });
@@ -1227,7 +1237,7 @@ void checkNeverShown(Plugin &c, Plugin &d)
                "linked " + juce::String(l.linked ? "yes" : "no") + " " + num(l.stateMs, 0) + " ms after the window opened; differs from the plugin in " + juce::String(bad.size()) + (bad.isEmpty() ? juce::String() : " (" + bad.joinIntoString(", ") + ")") + ", after a host change " + juce::String(bad2.size()) + (bad2.isEmpty() ? juce::String() : " (" + bad2.joinIntoString(", ") + ")") + "; first 'now' after 'state' carried " + tp["firstNowHits"].toString() + " hits; " + h.text());
         // the host hides its window (not the editor) and changes things meanwhile
         onMsg([&] { d.window->setVisible(false); });
-        onMsg([&] { d.proc->applyPreset(9); });
+        onMsg([&] { d.proc->applyPreset(BELL); });
         setParam(d, "reverb", 0.9f);
         sleepMs(1000);
         onMsg([&] { d.window->setVisible(true); });
@@ -1385,7 +1395,7 @@ void checkTwo(Plugin &p1, Plugin &p2)
     step("5. two instances");
     onMsg([&] {
         p1.proc->applyPreset(REF);
-        p2.proc->applyPreset(24);
+        p2.proc->applyPreset(OTHER);
     });
     int linkFails = 0, crossNotes = 0, crossKnobs = 0, wrongPreset = 0, mism = 0;
     const double t0 = ms();
