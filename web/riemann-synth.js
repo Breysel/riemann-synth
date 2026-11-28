@@ -146,7 +146,6 @@
     dotted: "The echo's repeat of 2 lands on a dotted eighth. 3, 5 and 7 keep their places at log 3, log 5 and log 7 of it.",
     pcascade: "Every note is answered twice: by its own primes, and by the echo's repeat at the log of every prime power. Both put the 2 an eighth later. The arp starts in the middle and works outwards.",
     ppad: "The slow attack hides the hit. What is left is the chord coming back at the log of 2, 3, 4, 5, 7: the 2 a beat after it, the 4 on the next beat.",
-    ppadhi: "The slow attack hides the hit. Higher on the line the primes take longer: the 2 comes a dotted quarter after the chord, the 4 three beats after it.",
     parptop: "High notes bring their primes back fast: up here the 2, 3, 5 and 7 fit inside one note of the arp.",
     prain: "Short high notes in step. Each one flickers at its own primes, left and right.",
     ptop: "One high A in step: the 2 an eighth after the hit, the 4 on the quarter, the 8 a dotted quarter. 5 on the left, 3 and 7 on the right.",
@@ -155,16 +154,18 @@
   // the sides (measured 8 dB), so at 100% they come out narrower than the pads. Pads, bells and the two Primes presets stay
   // where the design put them (Claude's judgement, 27 Nov, on Daniel's "wherever you think it makes sense"; not yet heard by him).
   const PRESETS = [
-    // the primes first: they are why this synth exists. Daniel's order and verdicts, 28 Nov (cand: 1 marks the ones new that day).
+    // The primes first: they are why this synth exists. The list, its order and its names are the owner's, by ear (28 Nov);
+    // five of the primes are new from that day (cascade, ladder, rain, pad, chime). up: the octave Play's chords sit in.
+    // follow: a note takes its zeros higher up the line the higher it is, so every note's primes return at the same moments
+    // (at height 965 the 2 an eighth after the note at 124, at 1,930 a quarter).
     ["primecho", "primes", "Primes as an echo", "@echo", { height: 1009, phase: 1, width: 1.51, bright: 7100, decay: 0.157, release: 0.083, reverb: 0.11, echo: 1 }],
-    ["pcascade", "primes", "Prime cascade", "@pcascade", { height: 965, follow: 1, phase: 1, shape: 0.53, bright: 7100, decay: 0.701, release: 0.601, voices: 32, late: 1, reverb: 0.13, size: sz(1.3), echo: 0.31, up: 1, groove: "arp", arp: { order: "diverge" }, cand: 1 }],
-    ["parptop", "primes", "Prime ladder", "@parptop", { height: 1999, phase: 1, shape: 0, bright: 13000, decay: 1.1, release: 0.701, voices: 32, late: 1, reverb: 0.23, echo: 0.07, up: 2, groove: "arp", arp: { order: "updown", rate: "1/8", oct: 1 }, cand: 1 }],
-    ["prain", "primes", "Prime rain", "@prain", { height: 2999, phase: 1, shape: 0, bright: 16000, decay: 0.503, release: 0.601, voices: 32, late: 1, reverb: 0.31, size: sz(3.1), echo: 0.07, up: 2, groove: "arp", arp: { order: "random", rate: "1/16", oct: 2 }, cand: 1 }],
+    ["pcascade", "primes", "Prime cascade", "@pcascade", { height: 965, follow: 1, phase: 1, shape: 0.53, bright: 7100, decay: 0.701, release: 0.601, voices: 32, late: 1, reverb: 0.13, size: sz(1.3), echo: 0.31, up: 1, groove: "arp", arp: { order: "diverge" } }],
+    ["parptop", "primes", "Prime ladder", "@parptop", { height: 1999, phase: 1, shape: 0, bright: 13000, decay: 1.1, release: 0.701, voices: 32, late: 1, reverb: 0.23, echo: 0.07, up: 2, groove: "arp", arp: { order: "updown", rate: "1/8", oct: 1 } }],
+    ["prain", "primes", "Prime rain", "@prain", { height: 2999, phase: 1, shape: 0, bright: 16000, decay: 0.503, release: 0.601, voices: 32, late: 1, reverb: 0.31, size: sz(3.1), echo: 0.07, up: 2, groove: "arp", arp: { order: "random", rate: "1/16", oct: 2 } }],
     ["plucklr", "primes", "Prime pluck", "@lr", { height: 1009, phase: 1, width: 1.31, bright: 7100, decay: 0.157, release: 0.083, late: 1, reverb: 0.13, size: sz(1.3), echo: 0.23, groove: "stabs" }],
     ["primearp", "primes", "Prime arp", "@primearp", { height: 1999, phase: 1, width: 1.51, shape: 0.53, bright: 7300, decay: 0.307, release: 0.199, voices: 32, reverb: 0.19, echo: 0.29, groove: "arp", arp: { rhythm: "primes" } }],
-    ["ppad", "primes", "Prime pad", "@ppad", { height: 1930, follow: 1, phase: 1, shape: 0.13, bright: 1300, attack: 0.199, release: 1.3, voices: 32, late: 1, reverb: 0.29, size: sz(3.1), echo: 0, cand: 1 }],
-    ["ppadhi", "primes", "Prime pad, higher", "@ppadhi", { height: 2895, follow: 1, phase: 1, shape: 0.13, bright: 1300, attack: 0.199, release: 1.3, voices: 32, late: 1, reverb: 0.29, size: sz(3.1), echo: 0, cand: 1 }],
-    ["ptop", "primes", "Prime chime", "@ptop", { height: 3860, phase: 1, shape: 0, bright: 16000, release: 1.1, voices: 64, late: 1, reverb: 0, echo: 0, up: 2, groove: "one", cand: 1 }],
+    ["ppad", "primes", "Prime pad", "@ppad", { height: 1930, follow: 1, phase: 1, shape: 0.13, bright: 1300, attack: 0.199, release: 1.3, voices: 32, late: 1, reverb: 0.29, size: sz(3.1), echo: 0 }],
+    ["ptop", "primes", "Prime chime", "@ptop", { height: 3860, phase: 1, shape: 0, bright: 16000, release: 1.1, voices: 64, late: 1, reverb: 0, echo: 0, up: 2, groove: "one" }],
     ["primes", "primes", "Listen to the primes", "@primes", { height: 1999, phase: 1, shape: 0, bright: 11300, release: 1.1, voices: 64, late: 1, reverb: 0, echo: 0.07, groove: "one" }],
     ["glass", "bells", "Glass bell", "@bloom", { height: 2999, phase: 1, width: 0.79, shape: 0.47, bright: 13000, decay: 2.3, release: 1.7, voices: 32, reverb: 0.31, echo: 0.13, groove: "arp", arp: { rate: "1/8." } }],
     ["sinebell", "bells", "Sine bell, high", "@bloom", { height: 2999, phase: 1, width: 0.79, shape: 0, bright: 16000, decay: 2.3, release: 1.7, voices: 32, reverb: 0.31, echo: 0.13, groove: "arp", arp: { rate: "1/8." } }],
@@ -468,7 +469,7 @@
     $("#aOct span").textContent = String(S.arp.oct);
     $("#aOrder").disabled = $("#aRhythm").disabled = $("#aOct").disabled = !on;
     $("#aRate").disabled = !on || !straight;
-    tell({ t: "groove", groove: S.groove, order: S.arp.order, rhythm: S.arp.rhythm, rate: S.arp.rate, oct: S.arp.oct });
+    tell({ t: "groove", groove: S.groove, order: S.arp.order, rhythm: S.arp.rhythm, rate: S.arp.rate, oct: S.arp.oct, up: S.up });
     dirty = true;
   }
   function allKnobs() { for (const k of Object.keys(knobs)) knobView(k); }
@@ -481,7 +482,6 @@
     if (S.groove !== p.groove) { allOff(); S.arpI = 0; }
     S.groove = p.groove; S.arp = { ...p.arp }; S.up = p.up;
     presetView(); grooveView(); allKnobs(); dirty = true;
-    root.dispatchEvent(new CustomEvent("rs-preset", { detail: id }));
     status(pr.say, S.ready ? "ok" : "", true);
     tell({ t: "preset", id });
     if (NATIVE) return;                                   // a host decides when something plays
@@ -1117,14 +1117,14 @@
     const buf = await off.startRendering();
     return [buf.getChannelData(0), buf.getChannelData(1)];
   }
-  root.synth = { state: S, params: P, presets: PRESETS, stack: (T, v) => stack(T, v), wav, render, boot, allOff, stop, pick: (id) => preset(id) };
+  root.synth = { state: S, params: P, presets: PRESETS, stack: (T, v) => stack(T, v), wav, render, boot, allOff, stop };
 
   // ---------- NATIVE: what the plugin says ----------
   /** is the face still exactly this preset? */
   function isPreset(pr) {
     if (!pr) return false;
     const near = (a, b) => Math.abs(a - b) <= 1e-4 * Math.max(1, Math.abs(a), Math.abs(b));
-    return [...SOUND, ...FX].every((k) => near(+P[k], +pr.p[k])) && S.groove === pr.p.groove && Object.keys(pr.p.arp).every((k) => S.arp[k] === pr.p.arp[k]);
+    return [...SOUND, ...FX].every((k) => near(+P[k], +pr.p[k])) && S.up === pr.p.up && S.groove === pr.p.groove && Object.keys(pr.p.arp).every((k) => S.arp[k] === pr.p.arp[k]);
   }
   function fromPlugin(m) {
     applying = true;
@@ -1134,6 +1134,7 @@
         for (const [k, v] of Object.entries(m.p ?? {})) {
           if (k === "groove") { if (S.groove !== v) { S.held.clear(); S.latched.clear(); S.groove = v; S.arpI = 0; } }
           else if (k === "order" || k === "rhythm" || k === "rate" || k === "oct") S.arp[k] = v;
+          else if (k === "up") S.up = v;
           else { P[k] = v; if (k === "height") S.height = v; }
         }
         if (m.t === "state") {

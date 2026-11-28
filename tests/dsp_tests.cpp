@@ -159,7 +159,10 @@ int main()
     }
 
     // ---------- the instrument ----------
-    const Patch pluck = presets()[0].patch;
+    Patch pluck;
+    for (auto &pr : presets())
+        if (std::string(pr.id) == "pluck")
+            pluck = pr.patch;
     auto make = [&](double sr) {
         auto inst = std::make_unique<Instrument>(zeros, sr);
         inst->patch = pluck;
@@ -258,7 +261,7 @@ int main()
             }
             fine = fine && peak > 0.01f && peak <= 1.0f;
         }
-        CHECK("all 28 presets play, none over full scale", fine && presets().size() == 28);
+        CHECK("all 33 presets play, none over full scale", fine && presets().size() == 33);
     }
 
     std::cout << (failures ? "\nFAILED: " + std::to_string(failures) : std::string("\nAll passed.")) << "\n";

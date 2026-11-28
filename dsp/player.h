@@ -27,6 +27,7 @@ struct GrooveSettings
     ArpRhythm rhythm = ArpRhythm::straight;
     int rateTicks = 3; // 1/4: 12, 1/8.: 9, 1/8: 6, 1/8T: 4, 1/16: 3, 1/16T: 2
     int octaves = 2;
+    int up = 0; // the octave Play's chords sit in, above where they are written: a preset's, without a control
 };
 
 /** The chords, by step of the scale in F minor (1 = Fm7): root, fifth, third, seventh, bass. */
@@ -59,6 +60,15 @@ class Player
     std::function<void(const Hit &)> shown;        // every note that starts, for the picture
 
     double tick() const { return 60.0 / tempo / 12.0; }
+    /** a chord of the scale, in the octave the preset says */
+    std::vector<int> chord(int step) const
+    {
+        const auto &c = chordNotes(step);
+        std::vector<int> out(c.begin(), c.end());
+        for (int &m : out)
+            m += 12 * set.up;
+        return out;
+    }
     bool direct() const { return set.groove == GrooveKind::held || set.groove == GrooveKind::one; }
     bool playing() const { return play; }
     bool running() const { return clock; }
@@ -184,8 +194,7 @@ class Player
                     src.push_back(h.midi);
             else
             {
-                const auto &c = chordNotes(progression[size_t(mod((n - mod(n, 48)) / 48, (long long)progression.size()))]);
-                src.assign(c.begin(), c.end());
+                src = chord(progression[size_t(mod((n - mod(n, 48)) / 48, (long long)progression.size()))]);
             }
             step(n, src, hand, play, next);
             ++n;
@@ -237,7 +246,7 @@ class Player
             break;
         case GrooveKind::one:
             if (isPlaying && mod(at, 48 * 4) == 0)
-                hit("p-one", 69, 6.6 * scale, 1);
+                hit("p-one", 69 + 12 * set.up, 6.6 * scale, 1);
             break;
         }
     }

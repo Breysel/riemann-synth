@@ -49,7 +49,7 @@ int main()
     juce::ScopedJuceInitialiser_GUI gui;
     {
         RiemannProcessor p;
-        check("28 programs, the first is Pluck", p.getNumPrograms() == 28 && p.getProgramName(0) == "Pluck");
+        check("33 programs, the first is Primes as an echo", p.getNumPrograms() == 33 && p.getProgramName(0) == "Primes as an echo");
 
         // every knob says something, and reads its own words back
         bool texts = true;
@@ -72,7 +72,8 @@ int main()
             p.getStateInformation(saved);
             RiemannProcessor other;
             other.setStateInformation(saved.getData(), int(saved.getSize()));
-            same = same && other.getCurrentProgram() == i;
+            same = same && other.getCurrentProgram() == i && other.follow.load() == p.follow.load() && other.up.load() == p.up.load();
+            same = same && (p.follow.load() != 0) == presets()[size_t(i)].patch.sound.follow && p.up.load() == presets()[size_t(i)].patch.groove.up;
             for (int k = 0; k < p.getParameters().size(); ++k)
                 same = same && p.getParameters()[k]->getValue() == other.getParameters()[k]->getValue();
         }
@@ -83,14 +84,18 @@ int main()
         const double sr = 48000;
         const std::vector<int> chord{53, 56, 60, 63};
         RiemannProcessor p;
-        p.setCurrentProgram(2);
+        int padAt = 0;
+        for (size_t i = 0; i < presets().size(); ++i)
+            if (std::string(presets()[i].id) == "pad")
+                padAt = int(i);
+        p.setCurrentProgram(padAt);
         const auto got = play(p, sr, 512, 3, chord, 1000, 49000);
 
         std::ifstream f(ZEROS_FILE, std::ios::binary);
         std::vector<char> bytes{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
         const auto zeros = zeta::Zeros::fromBytes(bytes.data(), bytes.size());
         Instrument inst(zeros, sr);
-        const Patch pad = presets()[2].patch;
+        const Patch pad = presets()[size_t(padAt)].patch;
         inst.patch = pad;
         inst.synth.settings = pad.sound;
         inst.synth.reset();
@@ -119,7 +124,7 @@ int main()
             for (int size : {64, 1024})
             {
                 RiemannProcessor q;
-                q.setCurrentProgram(0);
+                q.setCurrentProgram(12); // Pluck
                 const auto out = play(q, rate, size, 6, chord, 300, int(rate));
                 float top = 0, tail = 0;
                 for (size_t i = 0; i < out.size(); ++i)

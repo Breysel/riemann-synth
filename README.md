@@ -59,7 +59,7 @@ node tests/face.mjs                     # the face as the plugin's window, and a
 
 - MIDI notes play it. A groove (Stabs, Pulse, Arp) plays the notes you hold in the host's tempo, on the host's bars.
 - The modulation wheel moves Height. The sustain pedal holds.
-- Every knob is a parameter a host can automate; the 28 presets are the plugin's programs.
+- Every knob is a parameter a host can automate; the 33 presets are the plugin's programs.
 - Play on the face runs the preset's groove over a chord progression, for trying a sound without a clip.
 
 ## Licence

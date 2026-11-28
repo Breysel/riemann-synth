@@ -319,10 +319,28 @@ void Synth::render(float *L, float *R)
     shape += (p.shape - shape) * k1;
     bright += (p.bright - bright) * k1;
     const double T = std::exp(logH);
-    const double kc = zeta::place(Z, T), tLo = zeta::heightAt(Z, std::max(0.0, kc - W)), tHi = zeta::heightAt(Z, kc + W);
-    const double jc = zeta::place(Lz, T), jLo = zeta::place(Lz, tLo), jHi = zeta::place(Lz, tHi), Ws = std::max({1.0, jHi - jc, jc - jLo}); // the sides: the sister's zeros in the same stretch of the line
-    const int k0 = std::min(int(Z.size()) - 1, std::max(0, int(std::floor(kc)))), k9 = std::min(int(Z.size()) - 1, k0 + 1);
-    const double reach = REACH * W, main = std::min(std::abs(1200 * std::log2(Z[size_t(k0)] / T)), std::abs(1200 * std::log2(Z[size_t(k9)] / T)));
+    /** the window of zeros around a height: where it sits among zeta's zeros and the sister's, and how far "near" reaches */
+    struct Frame
+    {
+        double T, kc, tLo, tHi, jc, jLo, jHi, Ws, reach, main;
+    };
+    auto frame = [&](double T) {
+        Frame f;
+        f.T = T;
+        f.kc = zeta::place(Z, T);
+        f.tLo = zeta::heightAt(Z, std::max(0.0, f.kc - W));
+        f.tHi = zeta::heightAt(Z, f.kc + W);
+        f.jc = zeta::place(Lz, T);
+        f.jLo = zeta::place(Lz, f.tLo);
+        f.jHi = zeta::place(Lz, f.tHi);
+        f.Ws = std::max({1.0, f.jHi - f.jc, f.jc - f.jLo}); // the sides: the sister's zeros in the same stretch of the line
+        const int k0 = std::min(int(Z.size()) - 1, std::max(0, int(std::floor(f.kc)))), k9 = std::min(int(Z.size()) - 1, k0 + 1);
+        f.reach = REACH * W;
+        f.main = std::min(std::abs(1200 * std::log2(Z[size_t(k0)] / T)), std::abs(1200 * std::log2(Z[size_t(k9)] / T)));
+        return f;
+    };
+    const Frame one = frame(T);
+    const double top = double(Z.back()) - 100;
     std::fill(M, M + n, 0.f);
     std::fill(S, S + n, 0.f);
     const double n0 = std::sin((PI / 2) * x0), n1 = std::sin((PI / 2) * x1), o0 = std::cos((PI / 2) * x0), o1 = std::cos((PI / 2) * x1);
@@ -331,8 +349,10 @@ void Synth::render(float *L, float *R)
     {
         std::fill(nm, nm + n, 0.f);
         std::fill(ns, ns + n, 0.f);
-        const double loudM = stack(Z, note.mid, note, T, W, kc, -1e9, 1e9, false, reach, main);
-        const double loudS = stack(Lz, note.side, note, T, Ws, jc, jLo, jHi, true, reach, main);
+        // Follow: the note's own height rises with its pitch, so the primes come back at the same moments on every key
+        const Frame w = p.follow ? frame(std::min(top, std::max(double(Z[0]), T * note.f / 440))) : one;
+        const double loudM = stack(Z, note.mid, note, w.T, W, w.kc, -1e9, 1e9, false, w.reach, w.main);
+        const double loudS = stack(Lz, note.side, note, w.T, w.Ws, w.jc, w.jLo, w.jHi, true, w.reach, w.main);
         note.fresh = false;
         voicesInto(note.mid, note.f, nm);
         voicesInto(note.side, note.f, ns);
@@ -356,7 +376,7 @@ void Synth::render(float *L, float *R)
             }
         }
         // with the sides in step they come in once the pluck is over, so the pluck stays in the middle
-        const double span = note.f * (tHi - tLo) / T / 2, late = p.late ? p.phase : 0;
+        const double span = note.f * (w.tHi - w.tLo) / w.T / 2, late = p.late ? p.phase : 0;
         const double up = 1 / (std::max(0.002, p.attack) * sr), down = std::exp(-6.9 / (std::max(0.02, note.gone ? 0.02 : p.release) * sr));
         double env = note.env;
         long long t = note.t;

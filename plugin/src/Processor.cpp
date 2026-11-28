@@ -137,6 +137,8 @@ RiemannProcessor::RiemannProcessor()
         raw[size_t(i++)] = params.getRawParameterValue(k.id);
     for (auto *id : ids::choices)
         raw[size_t(i++)] = params.getRawParameterValue(id);
+    follow = presets()[0].patch.sound.follow ? 1 : 0;
+    up = presets()[0].patch.groove.up;
     startThread();
 }
 
@@ -166,6 +168,8 @@ Patch RiemannProcessor::patch() const
     p.groove.rhythm = ArpRhythm(juce::jlimit(0, 3, choice(cRhythm)));
     p.groove.rateTicks = RATE_TICKS[juce::jlimit(0, 5, choice(cRate))];
     p.groove.octaves = juce::jlimit(1, 3, choice(cOct) + 1);
+    p.sound.follow = follow.load() != 0;
+    p.groove.up = up.load();
     return p;
 }
 
@@ -183,6 +187,8 @@ juce::var RiemannProcessor::settings() const
     o->setProperty("rhythm", RHYTHMS[int(p.groove.rhythm)]);
     o->setProperty("rate", RATES[indexOf(RATE_TICKS, 6, p.groove.rateTicks)]);
     o->setProperty("oct", p.groove.octaves);
+    o->setProperty("follow", p.sound.follow ? 1 : 0);
+    o->setProperty("up", p.groove.up);
     return juce::var(o);
 }
 
@@ -207,11 +213,15 @@ void RiemannProcessor::setByName(const juce::String &name, double value)
         pick("late", value > 0.5 ? 1 : 0);
     else if (name == "oct")
         pick("oct", juce::roundToInt(value) - 1);
+    else if (name == "follow")
+        follow = value > 0.5 ? 1 : 0;
+    else if (name == "up")
+        up = juce::jlimit(-2, 3, juce::roundToInt(value));
     else if (name == "groove" || name == "order" || name == "rhythm" || name == "rate")
         pick(name.toRawUTF8(), juce::roundToInt(value));
 }
 
-const char *RiemannProcessor::parameterId(int index) { return index < NK ? KNOBS[index].id : ids::choices[index - NK]; }
+const char *RiemannProcessor::parameterId(int index) { return index < NK ? KNOBS[index].id : index < NK + 8 ? ids::choices[index - NK] : index == NK + 8 ? "follow" : "up"; }
 
 int RiemannProcessor::choiceIndex(const juce::String &name, const juce::String &id)
 {
@@ -235,6 +245,8 @@ void RiemannProcessor::applyPreset(int index)
     setByName("rhythm", int(p.groove.rhythm));
     setByName("rate", indexOf(RATE_TICKS, 6, p.groove.rateTicks));
     setByName("oct", p.groove.octaves);
+    setByName("follow", p.sound.follow ? 1 : 0);
+    setByName("up", p.groove.up);
 }
 
 void RiemannProcessor::setCurrentProgram(int index)
@@ -253,6 +265,8 @@ void RiemannProcessor::getStateInformation(juce::MemoryBlock &to)
 {
     auto state = params.copyState();
     state.setProperty("program", program.load(), nullptr);
+    state.setProperty("follow", follow.load(), nullptr);
+    state.setProperty("up", up.load(), nullptr);
     juce::StringArray steps;
     for (int s : progression)
         steps.add(juce::String(s));
@@ -268,6 +282,8 @@ void RiemannProcessor::setStateInformation(const void *data, int size)
         return;
     auto state = juce::ValueTree::fromXml(*xml);
     program = juce::jlimit(0, int(presets().size()) - 1, int(state.getProperty("program", 0)));
+    follow = int(state.getProperty("follow", 0)) != 0 ? 1 : 0;
+    up = juce::jlimit(-2, 3, int(state.getProperty("up", 0)));
     juce::StringArray steps;
     steps.addTokens(state.getProperty("chords", "1,6,3,7").toString(), ",", "");
     std::vector<int> next;

@@ -24,6 +24,7 @@ struct Settings
     double attack = 0.01, decay = 0, release = 0.3;
     int voices = 16;        // zeros a note: 16, 32 or 64
     bool late = false;      // the sides start in step too, a moment after the pluck (the Primes presets)
+    bool follow = false;    // a note's own height rises with its pitch (the knob's is A4's): every note's primes return at the same moments
 };
 
 /** Something for the sound to do at a time: a note on or off by its id, or everything off. */

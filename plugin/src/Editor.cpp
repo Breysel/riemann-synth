@@ -111,8 +111,11 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         };
         auto change = [&](const juce::String &id, double value) {
             auto *q = synth.params.getParameter(id);
-            if (!q)
+            if (!q) // what a preset says without a knob: Follow, and the octave of Play's chords
+            {
+                synth.setByName(id, value);
                 return;
+            }
             const bool loose = !grabbed.contains(id);
             if (loose)
                 q->beginChangeGesture();
@@ -145,6 +148,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             for (auto *name : {"groove", "order", "rhythm", "rate"})
                 change(name, RiemannProcessor::choiceIndex(name, m[name].toString()));
             change("oct", double(m["oct"]));
+            change("up", double(m["up"]));
         }
         else if (t == "preset")
         {
@@ -240,7 +244,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
 
     RiemannProcessor &synth;
     juce::WebBrowserComponent web;
-    std::array<float, 19> shown{};
+    std::array<float, 21> shown{};
     juce::StringArray grabbed;
     bool ready = false;
     int lastNotes = -1, lastPlaying = -1, program = -1;

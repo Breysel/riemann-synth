@@ -63,11 +63,13 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     /** the chords Play runs through, by step of the scale */
     void setChords(const std::vector<int> &steps);
     /** the positions of all the host's parameters, to see which one moved */
-    std::array<float, 19> positions() const
+    std::array<float, 21> positions() const
     {
-        std::array<float, 19> out{};
-        for (size_t i = 0; i < out.size(); ++i)
+        std::array<float, 21> out{};
+        for (size_t i = 0; i < raw.size(); ++i)
             out[i] = raw[i]->load();
+        out[19] = float(follow.load());
+        out[20] = float(up.load());
         return out;
     }
     static const char *parameterId(int index);
@@ -77,6 +79,8 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     std::atomic<long long> tick{0};
     std::atomic<float> wheelHeight{-1};      // the modulation wheel's height, while it is the one that counts
     std::atomic<int> program{0};
+    // two things a preset says that are no knobs: a note's height follows its pitch, and the octave Play's chords sit in
+    std::atomic<int> follow{0}, up{0};
     std::vector<int> progression{1, 6, 3, 7}; // the face's thread only; the sound has its own copy
     bool hold = false;
     std::vector<std::tuple<std::string, int, float>> faceHeld; // what the face holds, to give back when its window reopens

@@ -45,7 +45,7 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
   await page.click("#rs-next");
   t = await told();
   const sets = t.filter((m) => m.t === "set"), last = t[t.length - 1];
-  check("the next preset: every setting, the groove, then its name", sets.length === 14 && t.some((m) => m.t === "groove" && m.groove === "held") && last.t === "preset" && last.id === "trackpad", JSON.stringify(t.slice(-3)));
+  check("the next preset: every setting, the groove, then its name", sets.length === 15 && t.some((m) => m.t === "groove" && m.groove === "held") && last.t === "preset" && last.id === "trackpad", JSON.stringify(t.slice(-3)));
   check("and nothing starts playing by itself", !(await S()).playing && !t.some((m) => m.t === "play"));
 
   // Play and Stop
@@ -84,10 +84,15 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
   // a host moves a knob, and switches the program
   await say({ t: "params", p: { bright: 9000 } });
   check("a knob the host moves moves on the face, silently", Math.abs((await S()).p.bright - 9000) < 1e-9 && (await told()).length === 0);
-  const pluck = await page.evaluate(() => { const p = document.querySelector("[data-synth]").synth.presets[0].p; return { height: p.height, phase: p.phase, width: p.width, shape: p.shape, bright: p.bright, attack: p.attack, decay: p.decay, release: p.release, voices: p.voices, late: p.late, reverb: p.reverb, size: p.size, echo: p.echo, etime: p.etime, groove: p.groove, order: p.arp.order, rhythm: p.arp.rhythm, rate: p.arp.rate, oct: p.arp.oct }; });
-  await say({ t: "params", p: pluck, preset: "pluck" });
+  const first = await page.evaluate(() => { const pr = document.querySelector("[data-synth]").synth.presets[4], p = pr.p; return { id: pr.id, name: pr.name, p: { height: p.height, phase: p.phase, width: p.width, shape: p.shape, bright: p.bright, attack: p.attack, decay: p.decay, release: p.release, voices: p.voices, late: p.late, follow: p.follow, reverb: p.reverb, size: p.size, echo: p.echo, etime: p.etime, groove: p.groove, order: p.arp.order, rhythm: p.arp.rhythm, rate: p.arp.rate, oct: p.arp.oct, up: p.up } }; });
+  await say({ t: "params", p: first.p, preset: first.id });
   s = await S();
-  check("a program the host picks shows as that preset, unchanged", s.preset === "pluck" && await page.evaluate(() => document.querySelector("#rs-pTitle").textContent === "Pluck" && document.querySelector("#rs-pMod").hidden));
+  check("a program the host picks shows as that preset, unchanged", s.preset === first.id && await page.evaluate((name) => document.querySelector("#rs-pTitle").textContent === name && document.querySelector("#rs-pMod").hidden, first.name));
+  const cascade = await page.evaluate(() => { const pr = document.querySelector("[data-synth]").synth.presets.find((x) => x.id === "pcascade"), p = pr.p; return { height: p.height, phase: p.phase, width: p.width, shape: p.shape, bright: p.bright, attack: p.attack, decay: p.decay, release: p.release, voices: p.voices, late: p.late, follow: p.follow, reverb: p.reverb, size: p.size, echo: p.echo, etime: p.etime, groove: p.groove, order: p.arp.order, rhythm: p.arp.rhythm, rate: p.arp.rate, oct: p.arp.oct, up: p.up }; });
+  await say({ t: "params", p: cascade, preset: "pcascade" });
+  check("a preset's octave and Follow arrive from the plugin too", await page.evaluate(() => { const y = document.querySelector("[data-synth]").synth; return y.state.preset === "pcascade" && y.state.up === 1 && y.params.follow === 1; }));
+  await page.click("#rs-next"); t = await told();
+  check("and go to the plugin when a preset is picked on the face", t.some((m) => m.t === "set" && m.k === "follow" && m.v === 0) && t.some((m) => m.t === "groove" && m.up === 2), JSON.stringify(t.filter((m) => m.t === "groove" || m.k === "follow")));
   await say({ t: "now", hits: [], notes: 0, playing: false, tick: 0, wheel: 2500 });
   check("the modulation wheel moves Height on the face", Math.abs((await S()).height - 2500) < 1e-6 && (await told()).length === 0);
 
@@ -107,7 +112,7 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
   const s = await page.evaluate(() => { const st = document.querySelector("[data-synth]").synth.state; return { playing: st.playing, hits: st.hits, notes: st.notes }; });
   check("the web page plays by itself: Play starts the groove", s.playing && s.hits > 0, JSON.stringify(s));
   await page.click("#rs-next"); await page.click("#rs-next");
-  check("the next arrow goes forward through the presets", await page.evaluate(() => document.querySelector("[data-synth]").synth.state.preset === "pad"));
+  check("the next arrow goes forward through the presets", await page.evaluate(() => document.querySelector("[data-synth]").synth.state.preset === document.querySelector("[data-synth]").synth.presets[2].id));
   const oct = await page.evaluate(() => document.querySelector("[data-synth]").synth.state.octave); await page.click("#rs-octUp");
   check("octave up goes up", await page.evaluate((o) => document.querySelector("[data-synth]").synth.state.octave === o + 12, oct));
   check("its MIDI and WAV buttons are there", await page.evaluate(() => !document.querySelector("#rs-midi").hidden && !document.querySelector("#rs-wav").hidden));

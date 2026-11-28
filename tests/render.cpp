@@ -104,8 +104,7 @@ int main(int argc, char **argv)
         groove.post = [&](const Event &e) { events.push_back(e); };
         for (long long n = 0; n < bars * 48; ++n)
         {
-            const auto &c = chordNotes(groove.progression[size_t((n / 48) % (long long)groove.progression.size())]);
-            groove.step(n, {c.begin(), c.end()}, false, true, 0.05 + double(n) * TK);
+            groove.step(n, groove.chord(groove.progression[size_t((n / 48) % (long long)groove.progression.size())]), false, true, 0.05 + double(n) * TK);
         }
     }
     if (arg.count("events"))
