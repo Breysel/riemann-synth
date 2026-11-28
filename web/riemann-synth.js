@@ -173,6 +173,7 @@
     ["plucklr", "primes", "Pluck, primes left and right", "@lr", { height: 1009, phase: 1, width: 1.31, bright: 7100, decay: 0.157, release: 0.083, late: 1, reverb: 0.13, size: sz(1.3), echo: 0.23, groove: "stabs" }],
     ["primearp", "primes", "Prime arp", "@primearp", { height: 1999, phase: 1, width: 1.51, shape: 0.53, bright: 7300, decay: 0.307, release: 0.199, voices: 32, reverb: 0.19, echo: 0.29, groove: "arp", arp: { rhythm: "primes" } }],
     ["pchords", "primes", "Prime chords", "@pchords", { height: 1999, phase: 1, shape: 0, bright: 11300, release: 1.1, voices: 32, late: 1, reverb: 0.11, echo: 0.07, up: 1, cand: 1 }],
+    ["pchordstop", "primes", "Prime chords, up top", "@pchords", { height: 1999, phase: 1, shape: 0, bright: 13000, release: 1.1, voices: 64, late: 1, reverb: 0.11, echo: 0.07, up: 2, cand: 1 }],
     ["ptime", "primes", "Prime chords, in time", "@ptime", { height: 1930, follow: 1, phase: 1, shape: 0, bright: 11300, release: 1.1, voices: 32, late: 1, reverb: 0.11, echo: 0, up: 1, cand: 1 }],
     ["phit", "primes", "Prime hit", "@ptime", { height: 1930, follow: 1, phase: 1, shape: 0.29, bright: 7100, attack: 0.003, decay: 1.3, release: 1.1, voices: 32, late: 1, reverb: 0.19, echo: 0, up: 1, cand: 1 }],
     ["ppad", "primes", "Prime pad", "@ppad", { height: 1930, follow: 1, phase: 1, shape: 0.31, bright: 4300, attack: 0.199, release: 1.3, voices: 32, late: 1, reverb: 0.29, size: sz(3.1), echo: 0, cand: 1 }],
