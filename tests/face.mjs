@@ -91,8 +91,8 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
   const cascade = await page.evaluate(() => { const pr = document.querySelector("[data-synth]").synth.presets.find((x) => x.id === "pcascade"), p = pr.p; return { height: p.height, phase: p.phase, width: p.width, shape: p.shape, bright: p.bright, attack: p.attack, decay: p.decay, release: p.release, voices: p.voices, late: p.late, follow: p.follow, reverb: p.reverb, size: p.size, echo: p.echo, etime: p.etime, groove: p.groove, order: p.arp.order, rhythm: p.arp.rhythm, rate: p.arp.rate, oct: p.arp.oct, up: p.up }; });
   await say({ t: "params", p: cascade, preset: "pcascade" });
   check("a preset's octave and Follow arrive from the plugin too", await page.evaluate(() => { const y = document.querySelector("[data-synth]").synth; return y.state.preset === "pcascade" && y.state.up === 1 && y.params.follow === 1; }));
-  await page.click("#rs-next"); t = await told();
-  check("and go to the plugin when a preset is picked on the face", t.some((m) => m.t === "set" && m.k === "follow" && m.v === 0) && t.some((m) => m.t === "groove" && m.up === 2), JSON.stringify(t.filter((m) => m.t === "groove" || m.k === "follow")));
+  await page.click("#rs-next"); await told(); await page.click("#rs-prev"); t = await told();
+  check("and go to the plugin when a preset is picked on the face", t.some((m) => m.t === "set" && m.k === "follow" && m.v === 1) && t.some((m) => m.t === "groove" && m.up === 1) && t[t.length - 1].id === "pcascade", JSON.stringify(t.filter((m) => m.t === "groove" || m.k === "follow")));
   await say({ t: "now", hits: [], notes: 0, playing: false, tick: 0, wheel: 2500 });
   check("the modulation wheel moves Height on the face", Math.abs((await S()).height - 2500) < 1e-6 && (await told()).length === 0);
 

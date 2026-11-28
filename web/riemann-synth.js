@@ -132,7 +132,7 @@
   // dummy's database, unsquare research/riemann-synth/design/BRIEF.md; none judged when this was ported) ----------
   const D = { width: 1.51, late: 0, reverb: 0.23, size: sz(2.3), echo: 0.11, etime: 2, attack: 0.002, decay: 0, release: 0.503, bright: 5300, shape: 1, phase: 0, voices: 16, follow: 0, up: 0, groove: "held", arp: { order: "up", rhythm: "straight", rate: "1/16", oct: 2 } };
   const P0 = (o) => ({ ...D, ...o, arp: { ...D.arp, ...(o.arp ?? {}) } });
-  const CATS = [["primes", "The primes"], ["bells", "Bells"], ["plucks", "Plucks and stabs"], ["pads", "Pads"], ["arps", "Arps"]];
+  const CATS = [["primes", "The primes"], ["bells", "Bells"], ["plucks", "Plucks and stabs"], ["arps", "Arps"], ["pads", "Pads"]];
   const WHY = {
     instep: "In step: the zeros agree for an instant, that's the hit. Then they drift apart, and the primes come through.",
     scattered: "Scattered: the zeros never line up. They repel each other, so no two voices beat slowly, as random detune would.",
@@ -158,8 +158,8 @@
     // five of the primes are new from that day (cascade, ladder, rain, pad, chime). up: the octave Play's chords sit in.
     // follow: a note takes its zeros higher up the line the higher it is, so every note's primes return at the same moments
     // (at height 965 the 2 an eighth after the note at 124, at 1,930 a quarter).
-    ["primecho", "primes", "Primes as an echo", "@echo", { height: 1009, phase: 1, width: 1.51, bright: 7100, decay: 0.157, release: 0.083, reverb: 0.11, echo: 1 }],
     ["pcascade", "primes", "Prime cascade", "@pcascade", { height: 965, follow: 1, phase: 1, shape: 0.53, bright: 7100, decay: 0.701, release: 0.601, voices: 32, late: 1, reverb: 0.13, size: sz(1.3), echo: 0.31, up: 1, groove: "arp", arp: { order: "diverge" } }],
+    ["primecho", "primes", "Primes as an echo", "@echo", { height: 1009, phase: 1, width: 1.51, bright: 7100, decay: 0.157, release: 0.083, reverb: 0.11, echo: 1 }],
     ["parptop", "primes", "Prime ladder", "@parptop", { height: 1999, phase: 1, shape: 0, bright: 13000, decay: 1.1, release: 0.701, voices: 32, late: 1, reverb: 0.23, echo: 0.07, up: 2, groove: "arp", arp: { order: "updown", rate: "1/8", oct: 1 } }],
     ["prain", "primes", "Prime rain", "@prain", { height: 2999, phase: 1, shape: 0, bright: 16000, decay: 0.503, release: 0.601, voices: 32, late: 1, reverb: 0.31, size: sz(3.1), echo: 0.07, up: 2, groove: "arp", arp: { order: "random", rate: "1/16", oct: 2 } }],
     ["plucklr", "primes", "Prime pluck", "@lr", { height: 1009, phase: 1, width: 1.31, bright: 7100, decay: 0.157, release: 0.083, late: 1, reverb: 0.13, size: sz(1.3), echo: 0.23, groove: "stabs" }],
@@ -176,12 +176,6 @@
     ["pulse", "plucks", "Pulse", "@instep", { height: 2003, phase: 1, shape: 0.71, bright: 6100, decay: 0.101, release: 0.101, reverb: 0.17, size: sz(1.3), echo: 0.41, etime: 1, groove: "pulse" }],
     ["keller", "plucks", "Keller pulse", "@instep", { height: 1009, phase: 0.89, width: 1.51, bright: 1300, decay: 0.149, release: 0.113, reverb: 0.13, echo: 0.23, groove: "pulse" }],
     ["stabs", "plucks", "Stabs, scattered", "@scattered", { height: 1009, bright: 7100, decay: 0.157, release: 0.083, reverb: 0.13, size: sz(1.3), echo: 0.19, groove: "stabs" }],
-    ["pad", "pads", "Supersaw pad", "@supersaw", { height: 1009, bright: 3700, attack: 0.029, release: 0.251, reverb: 0.17 }],
-    ["trackpad", "pads", "Track pad", "@scattered", { height: 1009, bright: 1300, attack: 0.199, release: 0.307, reverb: 0.11, echo: 0.07 }],
-    ["hit", "pads", "Track hit", "@instep", { height: 1009, phase: 1, width: 1.79, bright: 5300, attack: 0.003, decay: 0.701, release: 1.1, reverb: 0.23, echo: 0.17 }],
-    ["wide", "pads", "Wide pad", "@wide", { height: 1201, width: 1.97, bright: 4300, attack: 0.307, release: 1.3, voices: 32, reverb: 0.41, size: sz(4.3) }],
-    ["sinepad", "pads", "Sine pad", "@scattered", { height: 1301, width: 1.13, shape: 0, bright: 6100, attack: 0.503, release: 1.7, voices: 32, reverb: 0.37, size: sz(3.1), echo: 0.13 }],
-    ["dark", "pads", "Dark pad", "@scattered", { height: 1601, width: 1.31, bright: 1100, attack: 0.701, release: 2.3, voices: 32, reverb: 0.43, size: sz(5.3) }],
     ["trance", "arps", "Trance arp", "@instep", { height: 1103, phase: 1, width: 1.51, bright: 5300, decay: 0.229, release: 0.199, voices: 32, reverb: 0.23, size: sz(1.7), echo: 0.37, groove: "arp" }],
     ["arp332", "arps", "3-3-2 arp", "@instep", { height: 1201, phase: 1, width: 1.51, bright: 4300, decay: 0.199, release: 0.151, voices: 32, reverb: 0.19, echo: 0.29, groove: "arp", arp: { order: "converge", rhythm: "332" } }],
     ["gallop", "arps", "Gallop", "@instep", { height: 2003, phase: 0.97, shape: 0.71, decay: 0.149, release: 0.113, voices: 32, reverb: 0.17, echo: 0.23, etime: 1, groove: "arp", arp: { order: "pedal", rhythm: "gallop", oct: 1 } }],
@@ -191,6 +185,12 @@
     ["bloom", "arps", "Bloom arp", "@bloom", { height: 3001, phase: 1, shape: 0, bright: 13000, release: 1.3, voices: 64, reverb: 0.29, size: sz(3.1), groove: "arp", arp: { order: "updown", rate: "1/4", oct: 1 } }],
     ["triplet", "arps", "Triplet pluck", "@instep", { height: 1301, phase: 1, width: 1.51, bright: 6100, decay: 0.199, release: 0.151, voices: 32, reverb: 0.17, echo: 0.23, etime: 1, groove: "arp", arp: { order: "down", rate: "1/8T" } }],
     ["dotted", "arps", "Dotted", "@dotted", { height: 1499, phase: 0.89, width: 1.51, shape: 0.71, decay: 0.307, release: 0.211, voices: 32, reverb: 0.23, echo: 0.43, etime: 3, groove: "arp", arp: { rate: "1/8." } }],
+    ["pad", "pads", "Supersaw pad", "@supersaw", { height: 1009, bright: 3700, attack: 0.029, release: 0.251, reverb: 0.17 }],
+    ["trackpad", "pads", "Track pad", "@scattered", { height: 1009, bright: 1300, attack: 0.199, release: 0.307, reverb: 0.11, echo: 0.07 }],
+    ["hit", "pads", "Track hit", "@instep", { height: 1009, phase: 1, width: 1.79, bright: 5300, attack: 0.003, decay: 0.701, release: 1.1, reverb: 0.23, echo: 0.17 }],
+    ["wide", "pads", "Wide pad", "@wide", { height: 1201, width: 1.97, bright: 4300, attack: 0.307, release: 1.3, voices: 32, reverb: 0.41, size: sz(4.3) }],
+    ["sinepad", "pads", "Sine pad", "@scattered", { height: 1301, width: 1.13, shape: 0, bright: 6100, attack: 0.503, release: 1.7, voices: 32, reverb: 0.37, size: sz(3.1), echo: 0.13 }],
+    ["dark", "pads", "Dark pad", "@scattered", { height: 1601, width: 1.31, bright: 1100, attack: 0.701, release: 2.3, voices: 32, reverb: 0.43, size: sz(5.3) }],
   ].map(([id, cat, name, why, o]) => ({ id, cat, name, say: WHY[why.slice(1)], p: P0(o) }));
   const list = () => PRESETS;
   const byId = (id) => list().find((x) => x.id === id);

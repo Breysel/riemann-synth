@@ -49,7 +49,7 @@ int main()
     juce::ScopedJuceInitialiser_GUI gui;
     {
         RiemannProcessor p;
-        check("33 programs, the first is Primes as an echo", p.getNumPrograms() == 33 && p.getProgramName(0) == "Primes as an echo");
+        check("33 programs, the first is Prime cascade", p.getNumPrograms() == 33 && p.getProgramName(0) == "Prime cascade");
 
         // every knob says something, and reads its own words back
         bool texts = true;
