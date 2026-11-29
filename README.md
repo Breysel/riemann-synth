@@ -2,7 +2,7 @@
 
 A unison synth whose detune comes from the zeros of the Riemann zeta function.
 
-A note is a stack of voices, one per zero in a window on the critical line. Voice *k* sounds at the note's pitch times γₖ / T, where γₖ is the height of a zero and T the height the window is centred on, so the window's centre is the note. Low on the line the zeros are far apart and a note is a bell. They crowd together as you climb, about 2π / ln(T / 2π) apart, so the same sixteen zeros span less and less: a cluster, then, around height 1,000, the 30-odd cents of a supersaw. The zeros repel each other, so no two voices sit much closer than the average gap (the closest two of sixteen are typically 0.4 of it apart), while random detune keeps putting a pair a twentieth of the gap apart, beating about eight times more slowly.
+A note is a stack of voices, one per zero in a window on the critical line. Voice *k* sounds at the note's pitch times γₖ / T, where γₖ is the height of a zero and T the height the window is centred on, so the window's centre is the note. Low on the line the zeros are far apart and a note rings like struck metal, somewhere between a gong and a detuned church bell. They crowd together as you climb, about 2π / ln(T / 2π) apart, so the same sixteen zeros span less and less: metallic, then, around height 1,000, the 30-odd cents of a supersaw. The zeros repel each other, so no two voices sit much closer than the average gap (the closest two of sixteen are typically 0.4 of it apart), while random detune keeps putting a pair a twentieth of the gap apart, beating about eight times more slowly.
 
 Two more things come from the same mathematics:
 

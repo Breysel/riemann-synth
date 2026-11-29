@@ -8,7 +8,7 @@
 // The idea: a window of consecutive zeros around a height T on the critical line. Zero gamma_k becomes a partial at
 // (note's frequency) * gamma_k / T, so the window's centre is the note. Low on the line the zeros are far apart (a
 // bell); they crowd together as T grows, about 2 pi / ln(T / 2 pi) apart, so the same number of zeros spans less and
-// less (a cluster, then a unison). The zeros repel each other, so no two partials sit close enough to beat slowly.
+// less (struck metal, then a unison). The zeros repel each other: two partials almost never sit as close as random detune puts them.
 // The sister function's zeros in the same stretch make a second set of partials with the same habits in other places.
 #pragma once
 

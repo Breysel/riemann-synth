@@ -196,7 +196,7 @@
   const list = () => PRESETS;
   const byId = (id) => list().find((x) => x.id === id);
 
-  const ZONES = [[H_MIN, 28, "bell"], [28, 300, "cluster"], [300, 2500, "supersaw"], [2500, H_MAX, "one note"]];
+  const ZONES = [[H_MIN, 28, "bell"], [28, 300, "metallic"], [300, 2500, "supersaw"], [2500, H_MAX, "one note"]];
   const zone = (h) => ZONES.find(([lo, hi]) => h >= lo && h < hi + 1e-9)?.[2] ?? "one note";
   const wide = (c) => (c >= 150 ? `${(c / 100).toFixed(c >= 1000 ? 0 : 1)} semitones wide` : `${c >= 10 ? Math.round(c) : c.toFixed(1)} cents wide`);
   const KN = {
@@ -1031,7 +1031,7 @@
     if (y < rB + 4) {
       const h = hAt(x);
       if (h < 28) return "Bell: the first zeros are far apart, so one note's voices spread over octaves, like a bell's overtones.";
-      if (h < 300) return "Cluster: higher up the zeros crowd together, about 2π / ln(t / 2π) apart. Sixteen still span semitones.";
+      if (h < 300) return "Metallic: the zeros sit a quarter tone to semitones apart here. The note keeps the nearest, and a zero standing alone rings as a quiet partial.";
       if (h < 2500) return "Supersaw: here sixteen zeros sit cents apart. The detune of a supersaw, set by zeta instead of by hand.";
       return "One note: so dense here that the voices barely differ. Every tick on the line is a zero of zeta.";
     }
