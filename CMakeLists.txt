@@ -79,7 +79,7 @@ endif()
 
 juce_add_plugin(RiemannSynth
   PRODUCT_NAME "Riemann Synth"
-  COMPANY_NAME "Breysel"
+  COMPANY_NAME "Daniel Breyer"
   COMPANY_WEBSITE "https://brumm.club"
   COMPANY_COPYRIGHT "Copyright (C) 2026 Daniel Breyer. GPL-3.0-or-later, with JUCE under AGPL-3.0"
   BUNDLE_ID "club.brumm.riemann-synth"

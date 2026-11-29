@@ -77,4 +77,4 @@ Copyright © 2026 Daniel Breyer. GPL-3.0-or-later, see [LICENSE](LICENSE); no wa
 
 VST® is a registered trademark of Steinberg Media Technologies GmbH.
 
-Made by [Brumm](https://brumm.club) in Berlin.
+Idea and sound by Daniel Breyer, Berlin; code written with Claude. Part of [Brumm](https://brumm.club).
