@@ -1,10 +1,11 @@
 // Renders a preset to a file with the plugin's own sound code, the way the web version's render() does it
 // (web/riemann-synth.js), so the two can be compared sample by sample: tests/parity.mjs.
 //
-//   render <zeros.f32> <out.f32> preset=<id> [height=<h>] [bars=<n>] [notes=<file>] [seconds=<s>] [room=0|1] [events=<file>]
+//   render <zeros.f32> <out.f32> preset=<id> [height=<h>] [bars=<n>] [notes=<file>] [seconds=<s>] [room=0|1] [events=<file>] [rate=<hz>]
 //
-// out.f32: the left channel, then the right, as 32-bit floats at 48 kHz. notes: lines "on <id> <hz> <loudness> <at>"
-// and "off <id> <at>". events: what the groove played, one line a message, for comparing the grooves alone.
+// out.f32: the left channel, then the right, as 32-bit floats at 48 kHz, or at `rate` (for the room at other rates).
+// notes: lines "on <id> <hz> <loudness> <at>" and "off <id> <at>". events: what the groove played, one line a message,
+// for comparing the grooves alone.
 #include "../dsp/instrument.h"
 #include "../dsp/presets.h"
 
@@ -53,7 +54,7 @@ int main(int argc, char **argv)
         std::cerr << "no preset " << arg["preset"] << "\n";
         return 2;
     }
-    const double sr = 48000, S16 = 60.0 / 124 / 4, TK = S16 / 3;
+    const double sr = arg.count("rate") ? std::atof(arg["rate"].c_str()) : 48000, S16 = 60.0 / 124 / 4, TK = S16 / 3;
     const int bars = arg.count("bars") ? std::atoi(arg["bars"].c_str()) : 0;
     const bool room = !arg.count("room") || arg["room"] != "0";
     Patch p = preset->patch;

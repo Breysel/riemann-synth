@@ -29,26 +29,39 @@ Impulse hallSound(double seconds, double sampleRate);
 Impulse echoSound(double sixteenths, double secondsPerSixteenth, double sampleRate);
 inline double hallSeconds(double size) { return 0.6 * std::pow(10.0, size); } // the Size knob, 0 to 1: 0.6 to 6 seconds
 
+/** The partition for a rate: a fixed length in time, not in samples (512 samples up to 50 kHz, 1,024 up to 100, 2,048
+    up to 200, 4,096 above), so the cost per second grows with the rate, not with its square. */
+int partitionFor(double sampleRate);
+
 /**
- * One channel of convolution with a long response, in equal partitions of 512 samples. It answers 512 samples late,
- * and both responses start with more silence than that, so the silence is cut and nothing arrives late.
- * The work for a partition is spread over the samples before it is due.
+ * One channel of convolution with a long response, in equal partitions of B samples (the FFT is twice that). It answers
+ * B samples late, and the responses start with more silence than that, so the silence is cut and nothing arrives late.
+ * A response whose silent start is shorter than the partition asked for gets a smaller one, down to 512 (and only below
+ * that, at rates under 44.1 kHz, does it arrive late). The work for a partition is spread over the samples before it is due.
  */
 class Convolver
 {
   public:
-    static constexpr int B = 512, N = 2 * B;
+    static constexpr int SMALLEST = 512;
 
-    /** `response` without its first B samples (they must be silent) */
-    explicit Convolver(const std::vector<float> &response);
+    /** `response` without its first B samples (they must be silent); B is `wanted`, or smaller if the silence is shorter */
+    explicit Convolver(const std::vector<float> &response, int wanted = SMALLEST);
     void clear();
     void process(const float *in, float *out, int count);
+    int partition() const { return B; }
+    /** samples the answer comes late: none, unless even 512 is longer than the response's silent start */
+    int late() const { return cut ? 0 : B; }
     static int lead(const std::vector<float> &response); // silent samples at the start
+    /** the partition a response gets when `wanted` is asked for */
+    static int fit(const std::vector<float> &response, int wanted);
 
   private:
+    struct Fft;
     void boundary();
     void accumulate(int upTo);
 
+    int B = SMALLEST, N = 2 * SMALLEST, cut = 0;
+    const Fft *fft = nullptr;
     int K = 0;                    // partitions
     std::vector<float> Hr, Hi;    // the response's partitions, as spectra: K * (B + 1)
     std::vector<float> Xr, Xi;    // the last K input spectra, a ring
@@ -78,13 +91,16 @@ class Room
   private:
     struct Stereo
     {
-        Stereo(const Impulse &i) : l(i.left), r(i.right) {}
+        Stereo(const Impulse &i, int partition) : l(i.left, partition), r(i.right, partition) {}
         Convolver l, r;
     };
     static bool take(std::atomic<Stereo *> &next, std::unique_ptr<Stereo> &now, std::atomic<Stereo *> &old, float &duck, bool smooth);
     static void hand(std::atomic<Stereo *> &slot, Stereo *s);
 
+    static constexpr int CHUNK = 512; // samples the room works through at a time
+
     double sr;
+    int part;                          // the partition for this rate
     std::unique_ptr<Stereo> hall, echoes;
     std::atomic<Stereo *> hallNext{nullptr}, echoNext{nullptr}, hallOld{nullptr}, echoOld{nullptr};
     double hallLevel = -1, echoLevel = -1;

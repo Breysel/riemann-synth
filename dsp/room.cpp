@@ -10,14 +10,15 @@ namespace
 {
 constexpr double PI = 3.141592653589793;
 constexpr double ECHO = 1.3, HALL = 2.5; // at 100% the hall is about as loud as the note
+} // namespace
 
-// ---------- a small FFT of 1,024 points, on separate real and imaginary arrays ----------
-struct Fft
+// ---------- a small FFT of 1,024 to 8,192 points, on separate real and imaginary arrays ----------
+struct Convolver::Fft
 {
-    static constexpr int N = Convolver::N;
-    int rev[N];
-    float cosT[N / 2], sinT[N / 2];
-    Fft()
+    const int N;
+    std::vector<int> rev;
+    std::vector<float> cosT, sinT;
+    explicit Fft(int size) : N(size), rev(size_t(size)), cosT(size_t(size / 2)), sinT(size_t(size / 2))
     {
         int bits = 0;
         while ((1 << bits) < N)
@@ -62,13 +63,16 @@ struct Fft
     }
     /** not scaled: the caller divides by N */
     void inverse(float *re, float *im) const { forward(im, re); }
+
+    /** one table per size, made once, before any sound needs it (a Convolver is made off the sound's thread) */
+    static const Fft &of(int size)
+    {
+        static const Fft f1(1024), f2(2048), f3(4096), f4(8192);
+        return size <= 1024 ? f1 : size <= 2048 ? f2 : size <= 4096 ? f3 : f4;
+    }
 };
-const Fft &fft()
-{
-    static const Fft f;
-    return f;
-}
-} // namespace
+
+int partitionFor(double sampleRate) { return sampleRate <= 50000 ? 512 : sampleRate <= 100000 ? 1024 : sampleRate <= 200000 ? 2048 : 4096; }
 
 // ---------- the two responses, as the web version makes them ----------
 
@@ -146,11 +150,21 @@ int Convolver::lead(const std::vector<float> &r)
     return i;
 }
 
-Convolver::Convolver(const std::vector<float> &response)
+int Convolver::fit(const std::vector<float> &r, int wanted)
+{
+    int b = std::max(SMALLEST, wanted);
+    const int silent = lead(r);
+    while (b > SMALLEST && silent < b)
+        b /= 2;
+    return b;
+}
+
+Convolver::Convolver(const std::vector<float> &response, int wanted) : B(fit(response, wanted)), N(2 * B), fft(&Fft::of(N))
 {
     // the first B samples are silent in every response the room makes at 44.1 kHz and up: cut, they pay for the
-    // partition this answers late. (Below that rate the hall's 12 ms are shorter than B, and it arrives that much late.)
-    const int cut = lead(response) >= B ? B : 0, len = std::max(1, int(response.size()) - cut);
+    // partition this answers late. (Below that rate the hall's 12 ms are shorter than 512 samples, and it arrives that much late.)
+    cut = lead(response) >= B ? B : 0;
+    const int len = std::max(1, int(response.size()) - cut);
     K = (len + B - 1) / B;
     Hr.assign(size_t(K) * (B + 1), 0.f);
     Hi.assign(size_t(K) * (B + 1), 0.f);
@@ -173,7 +187,7 @@ Convolver::Convolver(const std::vector<float> &response)
             if (at < response.size())
                 re[size_t(i)] = response[at];
         }
-        fft().forward(re.data(), im.data());
+        fft->forward(re.data(), im.data());
         std::memcpy(&Hr[size_t(k) * (B + 1)], re.data(), sizeof(float) * (B + 1));
         std::memcpy(&Hi[size_t(k) * (B + 1)], im.data(), sizeof(float) * (B + 1));
     }
@@ -217,7 +231,7 @@ void Convolver::boundary()
     std::memcpy(re.data(), last.data(), sizeof(float) * B);
     std::memcpy(re.data() + B, next.data(), sizeof(float) * B);
     std::fill(im.begin(), im.end(), 0.f);
-    fft().forward(re.data(), im.data());
+    fft->forward(re.data(), im.data());
     head = (head + 1) % K;
     float *xr = &Xr[size_t(head) * bins], *xi = &Xi[size_t(head) * bins];
     std::memcpy(xr, re.data(), sizeof(float) * bins);
@@ -234,7 +248,7 @@ void Convolver::boundary()
         re[size_t(N - b)] = re[size_t(b)];
         im[size_t(N - b)] = -im[size_t(b)];
     }
-    fft().inverse(re.data(), im.data());
+    fft->inverse(re.data(), im.data());
     for (int i = 0; i < B; ++i)
         outBuf[size_t(i)] = re[size_t(B + i)] * (1.f / N);
     std::swap(last, next);
@@ -268,12 +282,12 @@ void Convolver::process(const float *in, float *out, int count)
 
 // ---------- the room ----------
 
-Room::Room(double sampleRate) : sr(sampleRate)
+Room::Room(double sampleRate) : sr(sampleRate), part(partitionFor(sampleRate))
 {
-    el.resize(Convolver::B);
-    er.resize(Convolver::B);
-    hl.resize(Convolver::B);
-    hr.resize(Convolver::B);
+    el.resize(CHUNK);
+    er.resize(CHUNK);
+    hl.resize(CHUNK);
+    hr.resize(CHUNK);
 }
 
 Room::~Room()
@@ -287,13 +301,13 @@ void Room::hand(std::atomic<Stereo *> &slot, Stereo *s) { delete slot.exchange(s
 void Room::setHall(double seconds)
 {
     delete hallOld.exchange(nullptr);
-    hand(hallNext, new Stereo(hallSound(seconds, sr)));
+    hand(hallNext, new Stereo(hallSound(seconds, sr), part));
 }
 
 void Room::setEcho(double sixteenths, double secondsPerSixteenth)
 {
     delete echoOld.exchange(nullptr);
-    hand(echoNext, new Stereo(echoSound(sixteenths, secondsPerSixteenth, sr)));
+    hand(echoNext, new Stereo(echoSound(sixteenths, secondsPerSixteenth, sr), part));
 }
 
 void Room::clear()
@@ -336,7 +350,7 @@ void Room::process(float *left, float *right, int count, bool smooth)
     }
     while (count > 0)
     {
-        const int n = std::min(count, Convolver::B);
+        const int n = std::min(count, CHUNK);
         const bool echoDown = take(echoNext, echoes, echoOld, echoDuck, smooth), hallDown = take(hallNext, hall, hallOld, hallDuck, smooth);
         const double echoTo = ECHO * echo, hallTo = HALL * reverb;
 

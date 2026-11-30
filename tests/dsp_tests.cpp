@@ -95,32 +95,47 @@ int main()
     {
         std::mt19937 rng(1);
         std::uniform_real_distribution<float> u(-1, 1);
-        std::vector<float> h(3000, 0.f), x(6000), want(6000, 0.f), got(6000);
-        for (size_t i = 600; i < h.size(); ++i)
-            h[i] = u(rng) * std::exp(-float(i) / 800);
+        // a response that starts with 4,200 silent samples, longer than the largest partition
+        const size_t silent = 4200;
+        std::vector<float> h(silent + 3000, 0.f), x(20000), want(20000, 0.f);
+        for (size_t i = silent; i < h.size(); ++i)
+            h[i] = u(rng) * std::exp(-float(i - silent) / 800);
         for (auto &v : x)
             v = u(rng);
         for (size_t n = 0; n < x.size(); ++n)
         {
             double sum = 0;
-            for (size_t m = 600; m < h.size() && m <= n; ++m)
+            for (size_t m = silent; m < h.size() && m <= n; ++m)
                 sum += double(x[n - m]) * h[m];
             want[n] = float(sum);
         }
-        Convolver c(h);
-        // in pieces of odd sizes, as a host may ask
-        size_t at = 0;
-        const int sizes[] = {1, 127, 128, 500, 64, 333, 1000};
-        for (int i = 0; at < x.size(); ++i)
+        auto run = [&](Convolver &c) {
+            // in pieces of odd sizes, as a host may ask
+            std::vector<float> got(x.size());
+            size_t at = 0;
+            const int sizes[] = {1, 127, 128, 500, 64, 333, 1000};
+            for (int i = 0; at < x.size(); ++i)
+            {
+                const size_t n = std::min(x.size() - at, size_t(sizes[i % 7]));
+                c.process(&x[at], &got[at], int(n));
+                at += n;
+            }
+            float worst = 0;
+            for (size_t n = 0; n < x.size(); ++n)
+                worst = std::max(worst, std::abs(want[n] - got[n]));
+            return worst;
+        };
+        for (int b : {512, 1024, 2048, 4096})
         {
-            const size_t n = std::min(x.size() - at, size_t(sizes[i % 7]));
-            c.process(&x[at], &got[at], int(n));
-            at += n;
+            Convolver c(h, b);
+            const float worst = run(c);
+            CHECK("in partitions of " + std::to_string(b) + " the fast convolution is the slow sum, with nothing arriving late", c.partition() == b && c.late() == 0 && worst < 2e-4f);
         }
-        float worst = 0;
-        for (size_t n = 0; n < x.size(); ++n)
-            worst = std::max(worst, std::abs(want[n] - got[n]));
-        CHECK("the fast convolution is the slow sum, with nothing arriving late", worst < 2e-4f);
+        // a silent start shorter than the partition asked for: a smaller one, still on time
+        std::vector<float> shorter(h.begin() + 3000, h.end());
+        CHECK("a response with 1,200 silent samples asked for 2,048 gets 1,024 and is not late", Convolver(shorter, 2048).partition() == 1024 && Convolver(shorter, 2048).late() == 0);
+        std::vector<float> least(h.begin() + 3900, h.end());
+        CHECK("with 300 silent samples it gets 512 and comes that much late (only below 44.1 kHz)", Convolver(least, 4096).partition() == 512 && Convolver(least, 4096).late() == 512);
     }
 
     // ---------- the prime echo ----------
@@ -131,7 +146,102 @@ int main()
         CHECK("the repeat of 2 lands an eighth after the note, in the middle", std::abs(level(e.left, 2) - std::log(2.0) / 4) < 1e-6 && std::abs(level(e.right, 2) - std::log(2.0) / 4) < 1e-6);
         CHECK("5 answers left, 3 and 7 answer right", level(e.left, 5) > 0.3 && level(e.right, 5) == 0 && level(e.right, 3) > 0.3 && level(e.left, 3) == 0 && level(e.right, 7) > 0.2 && level(e.left, 7) == 0);
         CHECK("6 is no prime power: no repeat", level(e.left, 6) == 0 && level(e.right, 6) == 0);
-        CHECK("both responses start with the silence the convolution cuts", Convolver::lead(e.left) >= Convolver::B && Convolver::lead(hallSound(2.3, 44100).left) >= Convolver::B);
+        CHECK("both responses start with the silence the convolution cuts", Convolver::lead(e.left) >= 512 && Convolver::lead(hallSound(2.3, 44100).left) >= 512);
+    }
+
+    // ---------- the room at every rate: a partition of fixed length in time, and nothing late ----------
+    {
+        const double rates[] = {44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000};
+        const int parts[] = {512, 512, 1024, 1024, 2048, 2048, 4096, 4096};
+        bool right = true, fits = true;
+        std::string tight;
+        int tightest = 1 << 30;
+        for (int i = 0; i < 8; ++i)
+        {
+            const double sr = rates[i];
+            const int b = partitionFor(sr);
+            right = right && b == parts[i];
+            auto take = [&](const Impulse &r, const std::string &what) {
+                const int lead = std::min(Convolver::lead(r.left), Convolver::lead(r.right));
+                fits = fits && Convolver::fit(r.left, b) == b && Convolver::fit(r.right, b) == b && lead >= b;
+                if (lead - b < tightest)
+                {
+                    tightest = lead - b;
+                    tight = what + " at " + std::to_string(int(sr)) + " Hz: " + std::to_string(lead) + " silent samples, partition " + std::to_string(b);
+                }
+            };
+            take(hallSound(hallSeconds(0), sr), "the smallest hall");
+            for (int et = 1; et <= 4; ++et)
+                for (double bpm : {20.0, 60.0, 124.0, 300.0, 600.0, 998.99, 999.0})
+                    take(echoSound(et, 60.0 / bpm / 4, sr), "the echo at " + std::to_string(et) + "/16 and " + std::to_string(bpm).substr(0, 6) + " bpm");
+        }
+        CHECK("the partition is 512 samples up to 50 kHz, 1,024 up to 100, 2,048 up to 200, 4,096 above", right);
+        CHECK("from 44.1 to 384 kHz, every echo time from 20 to 999 bpm and the smallest hall start with more silence than their partition (tightest: " + tight + ")", fits);
+
+        // an impulse through the room: its answer starts exactly where its response does, and the echo's repeats land
+        // at the same moments at every rate
+        auto answer = [&](double sr, bool hall, double et, double bpm, double seconds) {
+            Room room(sr);
+            room.reverb = hall ? 1 : 0;
+            room.echo = hall ? 0 : 1;
+            if (hall)
+                room.setHall(hallSeconds(0));
+            else
+                room.setEcho(et, 60.0 / bpm / 4);
+            std::vector<float> l(size_t(seconds * sr) + 128, 0.f), r(l.size(), 0.f);
+            l[0] = r[0] = 0.5f;
+            for (size_t at = 0; at + 128 <= l.size(); at += 128)
+                room.process(&l[at], &r[at], 128, false);
+            l[0] = r[0] = 0;
+            return std::make_pair(l, r);
+        };
+        bool onTime = true;
+        for (double sr : {44100.0, 48000.0, 96000.0, 192000.0, 384000.0})
+        {
+            const Impulse e = echoSound(1, 60.0 / 999 / 4, sr), h = hallSound(hallSeconds(0), sr);
+            const auto [el, er] = answer(sr, false, 1, 999, 0.05);
+            const auto [hl, hr] = answer(sr, true, 0, 0, 0.05);
+            float top = 0, off = 0, hallTop = 0, hallOff = 0;
+            for (size_t i = 1; i < size_t(0.045 * sr); ++i)
+            {
+                top = std::max(top, std::abs(e.left[i]));
+                off = std::max({off, std::abs(el[i] - 0.5f * 1.3f * e.left[i]), std::abs(er[i] - 0.5f * 1.3f * e.right[i])});
+                hallTop = std::max(hallTop, std::abs(h.left[i]));
+                hallOff = std::max({hallOff, std::abs(hl[i] - 0.5f * 2.5f * h.left[i]), std::abs(hr[i] - 0.5f * 2.5f * h.right[i])});
+            }
+            onTime = onTime && off < 1e-4f * top && hallOff < 1e-3f * 2.5f * 0.5f * hallTop;
+        }
+        CHECK("an impulse through the room: the echo at 1/16 and 999 bpm and the smallest hall answer exactly on time at 44.1 to 384 kHz", onTime);
+
+        // the first 25 prime powers' repeats, at 124 bpm and an eighth: found at each rate, against 48 kHz
+        auto repeats = [&](double sr) {
+            const auto [l, r] = answer(sr, false, 2, 124, 2.0);
+            const double tau = 2 * 60.0 / 124 / 4 / std::log(2.0);
+            std::vector<double> at;
+            for (int q : {2, 3, 4, 5, 7, 8, 9, 11, 13, 16, 17, 19, 23, 25, 27, 29, 31, 32, 37, 41, 43, 47, 49, 53, 59})
+            {
+                const double t = tau * std::log(double(q));
+                size_t best = 0;
+                float most = 0;
+                for (size_t i = size_t((t - 0.003) * sr); i < size_t((t + 0.003) * sr); ++i)
+                    if (std::abs(l[i]) + std::abs(r[i]) > most)
+                    {
+                        most = std::abs(l[i]) + std::abs(r[i]);
+                        best = i;
+                    }
+                at.push_back(double(best) / sr);
+            }
+            return at;
+        };
+        const auto at48 = repeats(48000);
+        double apart = 0;
+        for (double sr : {44100.0, 88200.0, 96000.0, 176400.0, 192000.0})
+        {
+            const auto at = repeats(sr);
+            for (size_t i = 0; i < at.size(); ++i)
+                apart = std::max(apart, std::abs(at[i] - at48[i]));
+        }
+        CHECK("the echo's first 25 repeats land within a millisecond of their moments at 48 kHz, at 44.1 to 192 kHz (" + std::to_string(apart * 1000).substr(0, 5) + " ms at most)", apart < 0.001);
     }
 
     // ---------- the grooves ----------
