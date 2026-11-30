@@ -24,3 +24,7 @@ juce_add_console_app(stress PRODUCT_NAME "stress")
 target_sources(stress PRIVATE host.cpp)
 target_link_libraries(stress PRIVATE RiemannSynth riemann-dsp juce::juce_audio_utils juce::juce_gui_extra)
 target_compile_definitions(stress PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+
+add_executable(clip-timing clip_timing.cpp)
+target_link_libraries(clip-timing PRIVATE riemann-dsp)
+target_compile_definitions(clip-timing PRIVATE ZEROS_FILE="${CMAKE_CURRENT_SOURCE_DIR}/../../zeta/zeros.f32")
