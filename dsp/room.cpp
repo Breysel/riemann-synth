@@ -301,13 +301,17 @@ void Room::hand(std::atomic<Stereo *> &slot, Stereo *s) { delete slot.exchange(s
 void Room::setHall(double seconds)
 {
     delete hallOld.exchange(nullptr);
-    hand(hallNext, new Stereo(hallSound(seconds, sr), part));
+    const int id = ++made;
+    hand(hallNext, new Stereo(hallSound(seconds, sr), part, id));
+    lastHall = id;
 }
 
 void Room::setEcho(double sixteenths, double secondsPerSixteenth)
 {
     delete echoOld.exchange(nullptr);
-    hand(echoNext, new Stereo(echoSound(sixteenths, secondsPerSixteenth, sr), part));
+    const int id = ++made;
+    hand(echoNext, new Stereo(echoSound(sixteenths, secondsPerSixteenth, sr), part, id));
+    lastEcho = id;
 }
 
 void Room::clear()
@@ -353,9 +357,16 @@ void Room::process(float *left, float *right, int count, bool smooth)
         const int n = std::min(count, CHUNK);
         const bool echoDown = take(echoNext, echoes, echoOld, echoDuck, smooth), hallDown = take(hallNext, hall, hallOld, hallDuck, smooth);
         const double echoTo = ECHO * echo, hallTo = HALL * reverb;
+        // one held silent (`hold`) neither sounds nor listens until the next is taken, which then fades in from nothing
+        int eh = echoHeld.load(), hh = hallHeld.load();
+        if (eh && echoes && echoes->id != eh && echoHeld.compare_exchange_strong(eh, 0))
+            eh = 0;
+        if (hh && hall && hall->id != hh && hallHeld.compare_exchange_strong(hh, 0))
+            hh = 0;
+        const bool echoWait = eh != 0, hallWait = hh != 0;
 
         // the echo: skipped while its level is at nothing, and then it starts from silence
-        const bool echoOn = echoes && (echoTo > 0 || echoLevel > 1e-5);
+        const bool echoOn = echoes && !echoWait && (echoTo > 0 || echoLevel > 1e-5);
         if (echoOn)
         {
             if (echoIdle)
@@ -370,14 +381,14 @@ void Room::process(float *left, float *right, int count, bool smooth)
         for (int i = 0; i < n; ++i)
         {
             echoLevel += a * (echoTo - echoLevel);
-            echoDuck = std::clamp(echoDuck + (echoDown ? -fade : fade), 0.f, 1.f);
+            echoDuck = echoWait ? 0.f : std::clamp(echoDuck + (echoDown ? -fade : fade), 0.f, 1.f);
             const float g = echoOn ? float(echoLevel) * echoDuck : 0.f;
             el[size_t(i)] = echoOn ? el[size_t(i)] * g : 0.f;
             er[size_t(i)] = echoOn ? er[size_t(i)] * g : 0.f;
             hl[size_t(i)] = left[i] + el[size_t(i)]; // the echoes ring in the hall too
             hr[size_t(i)] = right[i] + er[size_t(i)];
         }
-        const bool hallOn = hall && (hallTo > 0 || hallLevel > 1e-5);
+        const bool hallOn = hall && !hallWait && (hallTo > 0 || hallLevel > 1e-5);
         if (hallOn)
         {
             if (hallIdle)
@@ -392,7 +403,7 @@ void Room::process(float *left, float *right, int count, bool smooth)
         for (int i = 0; i < n; ++i)
         {
             hallLevel += a * (hallTo - hallLevel);
-            hallDuck = std::clamp(hallDuck + (hallDown ? -fade : fade), 0.f, 1.f);
+            hallDuck = hallWait ? 0.f : std::clamp(hallDuck + (hallDown ? -fade : fade), 0.f, 1.f);
             const float g = hallOn ? float(hallLevel) * hallDuck : 0.f;
             double l = left[i] + el[size_t(i)] + (hallOn ? hl[size_t(i)] * g : 0.f), r = right[i] + er[size_t(i)] + (hallOn ? hr[size_t(i)] * g : 0.f);
             // the soft ceiling at the very end

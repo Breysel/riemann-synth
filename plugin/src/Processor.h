@@ -103,17 +103,22 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
 
     zeta::Zeros zeros;
     std::unique_ptr<riemann::Instrument> inst;
-    std::mutex roomLock;                       // the room's thread against prepareToPlay; never the sound's thread
+    std::mutex roomLock;                       // the room's thread against prepareToPlay and an export's blocks
     riemann::Ring<Ask, 512> asks;
     std::atomic<float> tempo{124};
     double roomHall = -1, roomTempo = -1;      // what the room's responses were made for
     int roomTime = -1;
+    // the sound's thread only: what prepareToPlay made (and their numbers in the room), and what it last asked for
+    double madeHall = -1, madeTempo = -1, askedHall = -1, askedTempo = -1;
+    int madeTime = -1, madeHallId = 0, madeEchoId = 0, askedTime = -1;
+    std::atomic<bool> hallNow{false}, echoNow{false}; // make these at once: nothing right to play, or a project restored
     float lastHeight = -1;
     bool pedal = false, bypassed = false, fresh = true;
     std::atomic<bool> missed{false};           // a request from the face did not fit the queue
     std::atomic<bool> letGo{false};            // the host stopped the plugin: every note ends at the next block
     void release();                            // every note, the pedal and the wheel
     void roomNow();
+    void roomAsk(bool first);
     std::bitset<128> down, sustained;
     std::array<std::atomic<float> *, 19> raw{};
 

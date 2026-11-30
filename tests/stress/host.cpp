@@ -9,6 +9,7 @@
 //   stress playhead                    what the grooves do with a stuck playhead, loops, jumps and tempo ramps
 //   stress notes                       ways a host can leave a note sounding: bypass, reset, panic with the pedal down
 //   stress bounce                      an offline render (faster than real time) against one at the speed of sound
+//   stress insert                      a new instance inserted while the song plays at 90 bpm: the worst block, the echo
 //   stress clicks                      a chord held while Hall size, echo time, tempo, program or Zeros change: dips, jumps
 //   stress tail                        how long each preset rings after the last note, against the tail it reports
 //   stress cap                         how many notes sound at once when notes come fast with a long release
@@ -950,7 +951,39 @@ int notes()
 
 // ---------------------------------------------------------------------------------------------------------------
 // bounce: an offline render runs faster than real time. The room's thread polls every 120 ms of the clock on the wall,
-// so a new echo or hall lands at a different place in the song than when the song plays.
+// so a new echo or hall lands at a different place in the song than when the song plays. Played equals exported once
+// the echo is there: a new instance knows 124 bpm, and in real time the echo for the song's tempo is made off the
+// sound's thread (silent until it arrives), so what is played in the plugin's first 50 ms doesn't count.
+
+/** the host plays a note every 2 s for 12 s, from `lead` samples on (before that it plays, but no notes): the song,
+    without the lead */
+std::vector<float> playSong(Rig &s, bool realTime, long long lead, bool moveSize)
+{
+    std::vector<float> out;
+    const double t0 = ms();
+    const long long total = lead + 12 * 48000;
+    for (long long at = 0; at < total; at += 512)
+    {
+        const long long t = at - lead; // the song's own time
+        juce::MidiBuffer m;
+        if (t >= 0 && t % (48000 * 2) < 512)
+            m.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(110)), 0);
+        if (t >= 0 && (t + 24000) % (48000 * 2) < 512)
+            m.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+        if (moveSize && t == 4 * 48000)
+            s.automate(s.param("size"), 0.95f);
+        s.run(512, m);
+        if (t >= 0)
+            out.insert(out.end(), s.buf.getReadPointer(0), s.buf.getReadPointer(0) + 512);
+        if (realTime)
+        {
+            const double due = t0 + (at + 512) / 48.0;
+            while (ms() < due)
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+    }
+    return out;
+}
 
 std::vector<float> song(bool realTime, int program, double bpm, bool moveSize)
 {
@@ -965,28 +998,24 @@ std::vector<float> song(bool realTime, int program, double bpm, bool moveSize)
     s.prepare(48000, 512);
     s.head.playing = true;
     s.head.bpm = bpm;
-    std::vector<float> out;
-    const double t0 = ms();
-    const long long total = 12 * 48000;
-    for (long long at = 0; at < total; at += 512)
-    {
-        juce::MidiBuffer m;
-        if (at % (48000 * 2) < 512)
-            m.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(110)), 0);
-        if ((at + 24000) % (48000 * 2) < 512)
-            m.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
-        if (moveSize && at == 4 * 48000)
-            s.automate(s.param("size"), 0.95f);
-        s.run(512, m);
-        out.insert(out.end(), s.buf.getReadPointer(0), s.buf.getReadPointer(0) + 512);
-        if (realTime)
-        {
-            const double due = t0 + (at + 512) / 48.0;
-            while (ms() < due)
-                std::this_thread::sleep_for(std::chrono::microseconds(200));
-        }
-    }
-    return out;
+    return playSong(s, realTime, 5 * 512, moveSize); // the plugin's first 50 ms (to the block) don't count
+}
+
+/** A project saved at 90 bpm, reopened: its state restored before or after prepareToPlay, and 200 ms later the host
+    plays at 90 with a note on the very first sample. The state carries the tempo, so the echo is there. */
+std::vector<float> reopened(bool realTime, bool prepareFirst, const juce::MemoryBlock &saved)
+{
+    Rig s;
+    s.p->setNonRealtime(!realTime);
+    if (prepareFirst)
+        s.prepare(48000, 512);
+    s.p->setStateInformation(saved.getData(), int(saved.getSize()));
+    if (!prepareFirst)
+        s.prepare(48000, 512);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    s.head.playing = true;
+    s.head.bpm = 90;
+    return playSong(s, realTime, 0, false);
 }
 
 int bounce()
@@ -1008,7 +1037,7 @@ int bounce()
     double at = 0;
     const auto live = song(true, primecho, 90, false), fast = song(false, primecho, 90, false);
     const double apart = compare(live, fast, at);
-    check(fmt("a project at 90 bpm, Primes as an echo: an offline render against the same song played in real time: %.1f dB apart%s", apart, at >= 0 ? fmt(" from %.2f s on", at).c_str() : ""), apart < -90);
+    check(fmt("a project at 90 bpm, Primes as an echo: an offline render against the same song played in real time, after the plugin's first 50 ms: %.1f dB apart%s", apart, at >= 0 ? fmt(" from %.2f s on", at).c_str() : ""), apart < -90);
     const auto fast2 = song(false, primecho, 90, false);
     const double again = compare(fast, fast2, at);
     check(fmt("two offline renders of it: %.1f dB apart", again), again < -90);
@@ -1022,6 +1051,127 @@ int bounce()
     const auto liveSize = song(true, pad, 124, true);
     const double sizeApart = compare(liveSize, fastSize, at);
     std::cout << fmt("note  the same played in real time against the export: %.1f dB apart%s (the hall arrives later in real time)", sizeApart, at >= 0 ? fmt(" from %.2f s on", at).c_str() : "") << std::endl;
+
+    // a project saved at 90 bpm and reopened: the tempo is in its state, so the echo is ready before the first note
+    Rig r;
+    r.p->setCurrentProgram(primecho);
+    r.prepare(48000, 512);
+    r.head.bpm = 90;
+    r.run(512); // the instance hears the song's tempo
+    juce::MemoryBlock saved;
+    r.p->getStateInformation(saved);
+    for (bool prepareFirst : {false, true})
+    {
+        const auto played = reopened(true, prepareFirst, saved), exported = reopened(false, prepareFirst, saved);
+        const double d = compare(played, exported, at);
+        check(fmt("a project saved at 90 bpm, restored %s prepareToPlay, played 200 ms later at 90 bpm with a note on the very first sample, against the same exported: %.1f dB apart%s", prepareFirst ? "after" : "before", d, at >= 0 ? fmt(" from %.2f s on", at).c_str() : ""), d < -90);
+    }
+    // a project saved before the tempo was in the state loads as before: every setting, and the tempo the instance knew
+    {
+        auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), int(saved.getSize()));
+        const bool had = xml && std::abs(xml->getDoubleAttribute("tempo") - 90) < 1e-3;
+        juce::MemoryBlock old, again;
+        if (xml)
+        {
+            xml->removeAttribute("tempo");
+            juce::AudioProcessor::copyXmlToBinary(*xml, old);
+        }
+        Rig s;
+        s.p->setStateInformation(old.getData(), int(old.getSize()));
+        bool same = s.p->getCurrentProgram() == r.p->getCurrentProgram();
+        for (int i = 0; i < r.p->getParameters().size(); ++i)
+            same = same && s.p->getParameters()[i]->getValue() == r.p->getParameters()[i]->getValue();
+        s.p->getStateInformation(again);
+        auto back = juce::AudioProcessor::getXmlFromBinary(again.getData(), int(again.getSize()));
+        const double knew = back ? back->getDoubleAttribute("tempo", -1) : -1;
+        s.prepare(48000, 512);
+        s.head.bpm = 90;
+        s.head.playing = true;
+        juce::MidiBuffer m;
+        m.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(110)), 0);
+        s.run(512, m);
+        const float peak = s.render(1);
+        check(fmt("a project saved without the tempo: every setting back, the tempo the instance knew kept (%.0f bpm), and it plays (peak %.2f)", knew, peak), had && same && std::abs(knew - 124) < 1e-3 && peak > 0.01f && s.bad == 0);
+    }
+    return failures;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// insert: the plugin put on a track while the song plays (audit 2026-11-30). A new instance knows 124 bpm; the song
+// runs at 90 with the echo at 1/4. After prepareToPlay at 48 kHz in blocks of 512, at the speed of sound: no block may
+// take longer than its own time, on the clock in the first half second (the insert, the echo coming in and after it)
+// and in the plugin's own CPU time over 1.5 s (later on the clock a block carries only the preset's own load and this
+// VM's pauses, finding 5), and the echo must be there within 200 ms.
+
+struct Inserted
+{
+    std::vector<float> out;
+    double worst = 0, worstCpu = 0; // on the clock in the first half second; CPU time over all of it
+    int worstBlock = 0, worstCpuBlock = 0;
+};
+
+Inserted insertWhilePlaying(bool realTime, bool hall)
+{
+    Inserted r;
+    Rig s;
+    s.p->setNonRealtime(!realTime);
+    s.automate(s.param("etime"), 1.f); // 1/4
+    if (!hall)
+        s.automate(s.param("reverb"), 0.f);
+    s.prepare(48000, 512);
+    s.head.playing = true;
+    s.head.bpm = 90;
+    s.head.ppq = 32; // in the middle of the song, on a bar line
+    const double t0 = ms();
+    int k = 0;
+    for (long long at = 0; at < 3 * 48000 / 2; at += 512, ++k)
+    {
+        juce::MidiBuffer m;
+        if (at == 0) // the chord a clip holds
+            for (int n : {53, 56, 60, 63})
+                m.addEvent(juce::MidiMessage::noteOn(1, n, juce::uint8(100)), 0);
+        const double b0 = ms(), c0 = cpuMs();
+        s.run(512, m);
+        const double took = ms() - b0, cpu = cpuMs() - c0;
+        if (at < 48000 / 2 && took > r.worst)
+        {
+            r.worst = took;
+            r.worstBlock = k;
+        }
+        if (cpu > r.worstCpu)
+        {
+            r.worstCpu = cpu;
+            r.worstCpuBlock = k;
+        }
+        r.out.insert(r.out.end(), s.buf.getReadPointer(0), s.buf.getReadPointer(0) + 512);
+        if (realTime)
+        {
+            const double due = t0 + (at + 512) / 48.0;
+            while (ms() < due)
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+    }
+    return r;
+}
+
+int insert()
+{
+    const double budget = 512 / 48.0;
+    const auto live = insertWhilePlaying(true, true);
+    check(fmt("inserted while the song plays at 90 bpm, echo at 1/4, 48 kHz in blocks of 512 (%.2f ms each): the worst block of the first half second takes %.2f ms (block %d), the most CPU in 1.5 s %.2f ms (block %d)", budget, live.worst, live.worstBlock, live.worstCpu, live.worstCpuBlock), live.worst < budget && live.worstCpu < budget);
+    // The echo, with the hall off: played against exported (which makes the echo on the spot). Its first repeat (of 2)
+    // lands a quarter after what it repeats, the next (of 3) a quarter times log2(3) after it: in between, the echo is
+    // the repeat of 2 alone. The last moment there that the two differ, less a quarter, is when the echo began.
+    const auto played = insertWhilePlaying(true, false), exported = insertWhilePlaying(false, false);
+    const double quarter = 60.0 / 90, third = quarter * std::log2(3.0);
+    float top = 0;
+    for (float x : exported.out)
+        top = std::max(top, std::abs(x));
+    double from = 0;
+    for (size_t i = size_t(quarter * 48000); i < size_t(third * 48000); ++i)
+        if (std::abs(played.out[i] - exported.out[i]) > 1e-4f * top)
+            from = double(i + 1) / 48000 - quarter;
+    check(fmt("the echo is there within 200 ms: played and exported agree on the echo of everything from %.0f ms on", from * 1000), from <= 0.2);
     return failures;
 }
 
@@ -1684,6 +1834,8 @@ int main(int argc, char **argv)
         r = notes();
     else if (mode == "bounce")
         r = bounce();
+    else if (mode == "insert")
+        r = insert();
     else if (mode == "clicks")
         r = clicks();
     else if (mode == "tail")
@@ -1714,7 +1866,7 @@ int main(int argc, char **argv)
     }
     else
     {
-        std::cout << "modes: fuzz threads state notes playhead bounce clicks tail cap memory nasty room sweep bench long (see the top of tests/stress/host.cpp)\n";
+        std::cout << "modes: fuzz threads state notes playhead bounce insert clicks tail cap memory nasty room sweep bench long (see the top of tests/stress/host.cpp)\n";
         return 2;
     }
     if (mode != "bench" && mode != "sweep" && mode != "room")

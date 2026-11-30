@@ -61,6 +61,9 @@ jobs:
       - name: Offline render against real time
         if: success() || failure()
         run: $S bounce
+      - name: Inserted while the song plays at 90 bpm (the worst block, the echo within 200 ms)
+        if: success() || failure()
+        run: $S insert
       - name: Notes at once with fast notes and a long release
         if: success() || failure()
         run: $S cap
