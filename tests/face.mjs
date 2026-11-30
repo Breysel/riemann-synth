@@ -98,8 +98,19 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
 
   const size = await page.evaluate(() => { const r = document.querySelector(".syn").getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight }; });
   check(`the face fits the plugin's window of 988 by 681 (it is ${size.w} by ${size.h})`, size.w <= 980 && size.h <= 680 && size.sw <= 988 && size.sh <= 681, JSON.stringify(size));
+  check("the keys show no computer-keyboard letters in the plugin (typing there belongs to the host)", await page.evaluate(() => [...document.querySelectorAll(".rs .wk .lt")].every((x) => getComputedStyle(x).display === "none")));
   await page.screenshot({ path: join(shots, "plugin-window.png") });
   check("no script error", errors.length === 0, errors.join(" | "));
+  await close();
+}
+
+// ---------- a window shorter than the face: a small laptop screen (plugin/src/Editor.cpp picks the height) ----------
+for (const h of [672, 640, 628, 596]) {
+  const init = () => { window.__JUCE__ = { backend: { emitEvent() {}, addEventListener: () => [0, 0], removeEventListener() {} } }; };
+  const { page, errors, close } = await open(`${server.url}plugin/ui/index.html`, { width: 988, height: h, init });
+  await page.waitForTimeout(500);
+  const m = await page.evaluate(() => { const r = document.querySelector(".syn").getBoundingClientRect(), all = [...document.querySelectorAll(".rs .knob, .rs .wk, .rs .seg button, .rs .chord, .rs .play")].filter((e) => e.offsetParent); return { bottom: Math.round(r.bottom), screen: Math.round(document.querySelector(".rs .screen canvas").getBoundingClientRect().height), lowest: Math.round(Math.max(...all.map((e) => e.getBoundingClientRect().bottom))), n: all.length }; });
+  check(`at ${h} high everything is inside the window and the screen keeps ${m.screen} px`, m.bottom + 8 <= h && m.lowest <= h - 8 && m.screen >= 132 && m.n > 30 && errors.length === 0, JSON.stringify(m) + errors.join(" | "));
   await close();
 }
 

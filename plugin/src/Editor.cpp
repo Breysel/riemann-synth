@@ -15,7 +15,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     explicit Face(RiemannProcessor &p, const juce::WebBrowserComponent::Options &options) : AudioProcessorEditor(p), synth(p), web(options.withEventListener("rs", [this](const juce::var &m) { heard(m); }))
     {
         addAndMakeVisible(web);
-        setSize(988, 681);
+        setSize(988, height());
         web.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
         shown = synth.positions();
         riemann::Shown old;
@@ -42,6 +42,17 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             }
             synth.faceHeld.clear();
         }
+    }
+
+    /** The face is 681 high. A laptop's screen can be shorter than that (1920 by 1080 at 150% leaves 672, less the
+        host's own frame), and what hangs below the screen can't be reached: the window is then as high as the
+        shortest screen allows, and the page gives the difference up (plugin/ui/index.html). */
+    static int height()
+    {
+        int h = 681;
+        for (auto &d : juce::Desktop::getInstance().getDisplays().displays)
+            h = juce::jmin(h, d.userArea.getHeight() - 44);
+        return juce::jmax(596, h);
     }
 
     void resized() override { web.setBounds(getLocalBounds()); }
@@ -198,8 +209,9 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         {
             std::vector<int> steps;
             if (auto *list = m["steps"].getArray())
-                for (auto &s : *list)
-                    steps.push_back(int(s));
+                for (auto &s : *list) // a chord is a step of the scale, 1 to 7, and there are at most eight
+                    if ((s.isInt() || s.isInt64() || s.isDouble()) && double(s) >= 1 && double(s) <= 7 && steps.size() < 8)
+                        steps.push_back(int(s));
             if (!steps.empty())
                 synth.setChords(steps);
         }

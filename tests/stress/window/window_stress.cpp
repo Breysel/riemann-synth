@@ -1316,7 +1316,8 @@ void checkHeldOnClose(Plugin &e)
         result("4a.note-while-closed", whileClosed == 0, "a key held on the face, then the window closed: for 2.5 s after, " + juce::String(whileClosed) + " note(s) still sounding (peak " + num(w.peak, 3) + "), " + juce::String(heldClosed) + " held by the player, " + juce::String(int(fh)) + " kept for the face (" + juce::String(n0) + " sounding before the close)");
         reopen(l);
         juce::var page = jsJson(e, PAGE);
-        const bool back = page["held"].size() == 1 && page["keyOn"];
+        // closing the window let the key go (4a.note-while-closed), so the reopened face shows nothing held
+        const bool back = page["held"].size() == 0 && !bool(page["keyOn"]);
         shot("4a-reopened-key-held");
         // the user clicks the key that shows as held: press and lift
         js(e, PRESS);

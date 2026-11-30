@@ -531,6 +531,8 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
                 inst->player.progression.assign(a.steps, a.steps + a.count);
             break;
         }
+    if (missed.exchange(false)) // something the face asked for was lost: nothing may be left ringing
+        release();
 
     float *left = buffer.getWritePointer(0), *right = buffer.getWritePointer(1);
     int at = 0;

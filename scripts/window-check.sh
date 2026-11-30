@@ -3,6 +3,7 @@
 # -DRIEMANN_LINUX_WEB=ON): pictures of it at rest, after a click on Play, and after a host switched the program
 # and sent a note. For looking at: .tmp/window/.
 #   scripts/window-check.sh build-web/window-check_artefacts/Release/window-check
+# SCREEN=1280x672 (a 1920 by 1080 laptop at 150%) shows the shorter window of a small screen; the clicks then miss.
 set -e
 OUT="$(cd "$(dirname "$0")/.." && pwd)/.tmp/window"
 mkdir -p "$OUT"
@@ -29,5 +30,5 @@ kill $APP
 wait $APP 2>/dev/null || true
 INNER
 chmod +x "$OUT/run.sh"
-WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 xvfb-run -a -s "-screen 0 988x681x24" "$OUT/run.sh" "$1" "$OUT"
+WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 xvfb-run -a -s "-screen 0 ${SCREEN:-1280x800}x24" "$OUT/run.sh" "$1" "$OUT"
 ls "$OUT"

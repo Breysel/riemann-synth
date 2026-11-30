@@ -138,6 +138,36 @@ int main()
             }
         check("at 44.1 and 96 kHz, in blocks of 64 and 1,024: sound, then silence", fine);
     }
+    {
+        // The face played a few hundred times while the host does not run the sound: the queue fills and a note-off
+        // is lost. Nothing may ring on once the sound runs again.
+        RiemannProcessor p;
+        p.setCurrentProgram(27); // a pad: a held note rings as long as it is held
+        p.prepareToPlay(48000, 512);
+        auto say = [&](RiemannProcessor::Ask::Kind kind, const char *id, int midi) {
+            RiemannProcessor::Ask a;
+            a.kind = kind;
+            std::snprintf(a.id, sizeof(a.id), "%s", id);
+            a.midi = midi;
+            p.ask(a);
+        };
+        say(RiemannProcessor::Ask::noteOn, "k60", 60);
+        for (int i = 0; i < 400; ++i)
+        {
+            say(RiemannProcessor::Ask::noteOn, "k64", 64);
+            say(RiemannProcessor::Ask::noteOff, "k64", 64);
+        }
+        say(RiemannProcessor::Ask::noteOff, "k60", 60); // does not fit any more
+        juce::AudioBuffer<float> buffer(2, 512);
+        juce::MidiBuffer none;
+        for (int i = 0; i < 4; ++i)
+            p.processBlock(buffer, none);
+        const int held = p.held.load();
+        for (int i = 0; i < 48000 * 12 / 512; ++i)
+            p.processBlock(buffer, none);
+        check("a note-off lost in a full queue leaves nothing held or ringing (held " + juce::String(held) + ", notes after 12 s " + juce::String(p.notes.load()) + ", level " + juce::String(buffer.getMagnitude(0, 512), 5) + ")",
+              held == 0 && p.notes.load() == 0 && buffer.getMagnitude(0, 512) < 1e-3f);
+    }
     std::cout << (failures ? "\nFAILED: " + std::to_string(failures) : std::string("\nAll passed.")) << std::endl;
     return failures ? 1 : 0;
 }

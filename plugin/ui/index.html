@@ -9,9 +9,22 @@
 @font-face { font-family: Figtree; font-style: normal; font-weight: 300 900; src: url(fonts/figtree-latin.woff2) format("woff2"); }
 html, body { margin: 0; height: 100%; background: #0b0e0c; overflow: hidden; -webkit-user-select: none; user-select: none; cursor: default; }
 [data-synth] { width: 980px; }
-.rs .wk .lt { display: none; }   /* the letters on the keys are the web page's computer keyboard: a host has its own */
 </style>
 <link rel="stylesheet" href="riemann-synth.css">
+<style>
+/* the letters on the keys are the web page's computer keyboard: in a host that keyboard is the host's */
+html .rs .wk .lt { display: none; }
+/* A window shorter than the face (plugin/src/Editor.cpp, a small laptop screen): the screen gives up height first,
+   then the rows move closer. Nothing is left out. */
+@media (max-height: 680px) { html .rs .screen canvas { height: clamp(140px, calc(100vh - 501px), 180px); } }
+@media (max-height: 640px) {
+  html .rs .screen canvas { height: clamp(132px, calc(100vh - 461px), 180px); }
+  html .rs .face { gap: 6px; }
+  html .rs .pd { padding: 8px 12px; gap: 6px; }
+  html .rs .keys { height: 38px; }
+  html .rs .knobs { padding: 14px 10px 6px; }
+}
+</style>
 </head>
 <body>
 <div data-synth></div>

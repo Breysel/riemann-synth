@@ -53,7 +53,13 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
         int steps[8] = {};
         int count = 0;
     };
-    void ask(const Ask &a) { asks.push(a); }
+    /** A request that finds the queue full (the host is not running the sound, and the face was played a few hundred
+        times) is lost; a lost note-off would ring for good, so then everything is let go once the sound runs again. */
+    void ask(const Ask &a)
+    {
+        if (!asks.push(a))
+            missed = true;
+    }
     /** the preset whose settings these are; under zero once something was changed by hand */
     void applyPreset(int index);
     /** a knob, by the web version's name and value ("height", 1009): sets the host's parameter */
@@ -104,6 +110,7 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     int roomTime = -1;
     float lastHeight = -1;
     bool pedal = false, bypassed = false, fresh = true;
+    std::atomic<bool> missed{false};           // a request from the face did not fit the queue
     std::atomic<bool> letGo{false};            // the host stopped the plugin: every note ends at the next block
     void release();                            // every note, the pedal and the wheel
     void roomNow();
