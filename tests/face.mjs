@@ -115,6 +115,18 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
   check("the next arrow goes forward through the presets", await page.evaluate(() => document.querySelector("[data-synth]").synth.state.preset === document.querySelector("[data-synth]").synth.presets[2].id));
   const oct = await page.evaluate(() => document.querySelector("[data-synth]").synth.state.octave); await page.click("#rs-octUp");
   check("octave up goes up", await page.evaluate((o) => document.querySelector("[data-synth]").synth.state.octave === o + 12, oct));
+  // the page's pictures move Height and pick a preset through the hook, while it plays
+  const hook = await page.evaluate(() => {
+    const y = document.querySelector("[data-synth]").synth;
+    y.preset("primecho", false);
+    const kept = y.state.playing && y.state.preset === "primecho";
+    y.setHeight(20);
+    const low = { h: y.state.height, p: y.params.height, preset: y.state.preset, title: document.querySelector("#rs-pMod").hidden, knob: document.querySelector('[data-knob="height"] .kval, #rs-k-height .kval')?.textContent };
+    y.setHeight(1e9); const top = y.state.height;
+    y.setHeight(NaN);
+    return { kept, low, top, still: y.state.height, zeros: y.zeros?.zeta?.length > 1000, playing: y.state.playing };
+  });
+  check("the hook picks a preset and sets Height as a hand on the knob would, and the groove plays on", hook.kept && Math.abs(hook.low.h - 20) < 1e-9 && Math.abs(hook.low.p - 20) < 1e-9 && hook.low.preset === "" && !hook.low.title && hook.top === 6000 && hook.still === 6000 && hook.zeros && hook.playing, JSON.stringify(hook));
   check("its MIDI and WAV buttons are there", await page.evaluate(() => !document.querySelector("#rs-midi").hidden && !document.querySelector("#rs-wav").hidden));
   check("the ? panel's links lead to brumm.club", await page.evaluate(() => [...document.querySelectorAll(".rs a")].every((a) => a.href.startsWith("https://brumm.club/learn/riemann-synth#"))));
   await page.screenshot({ path: join(shots, "web.png") });

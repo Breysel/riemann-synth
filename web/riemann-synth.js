@@ -196,7 +196,7 @@
   const list = () => PRESETS;
   const byId = (id) => list().find((x) => x.id === id);
 
-  const ZONES = [[H_MIN, 28, "bell"], [28, 300, "metallic"], [300, 2500, "supersaw"], [2500, H_MAX, "one note"]];
+  const ZONES = [[H_MIN, 28, "detuned bell"], [28, 300, "metallic"], [300, 2500, "supersaw"], [2500, H_MAX, "one note"]];
   const zone = (h) => ZONES.find(([lo, hi]) => h >= lo && h < hi + 1e-9)?.[2] ?? "one note";
   const wide = (c) => (c >= 150 ? `${(c / 100).toFixed(c >= 1000 ? 0 : 1)} semitones wide` : `${c >= 10 ? Math.round(c) : c.toFixed(1)} cents wide`);
   const KN = {
@@ -409,6 +409,11 @@
     if (v === valOf(k)) return;
     if (k === "height") tip(v > valOf(k) ? 1 : -1);
     set(k, v); S.preset = ""; presetView(); knobView(k); readout(k); dirty = true;
+  }
+  /** Height from outside the face (the page's pictures): as a hand on the knob, also while something plays */
+  function setHeight(v) {
+    v = clamp(+v, H_MIN, H_MAX);
+    if (v === v) { turn("height", posOf("height", v)); readoutOff(); }
   }
   function wireKnob(k) {
     let drag = null, lastTap = 0;
@@ -921,15 +926,23 @@
     }
     g.fillStyle = "rgba(216,246,151,.07)"; g.beginPath(); g.moveTo(mx - 3, rT + 22); g.lineTo(mx + 3, rT + 22); g.lineTo(W - pad, zT); g.lineTo(pad, zT); g.closePath(); g.fill();
     g.strokeStyle = "rgba(216,246,151,.28)"; g.lineWidth = 1; g.beginPath(); g.moveTo(mx - 3, rT + 22); g.lineTo(pad, zT); g.moveTo(mx + 3, rT + 22); g.lineTo(W - pad, zT); g.stroke();
-    g.font = `800 9.5px ${FD}`; g.textBaseline = "alphabetic";
-    for (const [lo, hi, name] of ZONES) {
-      const a = rx(lo), b = rx(hi), inZone = h >= lo && h < hi + 1e-9;
-      const label = name.toUpperCase(), lw = g.measureText(label).width;
-      g.fillStyle = C.glass; g.fillRect((a + b) / 2 - lw / 2 - 4, rB - 13, lw + 8, 12);
-      g.fillStyle = inZone ? C.pear : C.mute; g.textAlign = "center";
-      g.fillText(label, (a + b) / 2, rB - 4);
-      if (lo > H_MIN) { g.fillStyle = C.line; g.fillRect(Math.round(a), rT + 24, 1, 8); }
+    // the stretches' names, each over its own stretch where there is room; on a phone the bottom's name is wider than
+    // its stretch, so the names move apart (and shrink a little) rather than cover each other
+    const names = ZONES.map((z) => z[2].toUpperCase()), GAP = 10;
+    let ws;
+    for (const px of [9.5, 8.5]) {
+      g.font = `800 ${px}px ${FD}`; ws = names.map((n) => g.measureText(n).width);
+      if (ws.reduce((a, b) => a + b, 0) + GAP * (names.length - 1) <= W - 2 * pad) break;
     }
+    g.textBaseline = "alphabetic"; g.textAlign = "center";
+    const at = ZONES.map(([lo, hi]) => (rx(lo) + rx(hi)) / 2);
+    for (let i = 0; i < at.length; i++) at[i] = Math.max(at[i], (i ? at[i - 1] + ws[i - 1] / 2 + GAP : pad) + ws[i] / 2);
+    for (let i = at.length - 1; i >= 0; i--) at[i] = Math.min(at[i], (i < at.length - 1 ? at[i + 1] - ws[i + 1] / 2 - GAP : W - pad) - ws[i] / 2);
+    g.fillStyle = C.line; for (const [lo] of ZONES) if (lo > H_MIN) g.fillRect(Math.round(rx(lo)), rT + 24, 1, 8);
+    ZONES.forEach(([lo, hi], i) => {
+      g.fillStyle = C.glass; g.fillRect(at[i] - ws[i] / 2 - 4, rB - 13, ws[i] + 8, 12);
+      g.fillStyle = h >= lo && h < hi + 1e-9 ? C.pear : C.mute; g.fillText(names[i], at[i], rB - 4);
+    });
     g.globalAlpha = 1;
     const auto = performance.now() < S.auto;
     g.fillStyle = "#000"; rr(mx - 5, rT - 3, 13, 30, 4); g.fill();
@@ -1139,7 +1152,7 @@
     const buf = await off.startRendering();
     return [buf.getChannelData(0), buf.getChannelData(1)];
   }
-  root.synth = { state: S, params: P, presets: PRESETS, stack: (T, v) => stack(T, v), wav, render, boot, allOff, stop };
+  root.synth = { state: S, params: P, presets: PRESETS, stack: (T, v) => stack(T, v), wav, render, boot, allOff, stop, setHeight, preset, get zeros() { return zeros; } };
 
   // ---------- NATIVE: what the plugin says ----------
   /** is the face still exactly this preset? */
