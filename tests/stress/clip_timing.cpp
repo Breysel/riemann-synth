@@ -13,11 +13,10 @@
 //   target_link_libraries(clip-timing PRIVATE riemann-dsp)
 //   target_compile_definitions(clip-timing PRIVATE ZEROS_FILE="${CMAKE_CURRENT_SOURCE_DIR}/../../zeta/zeros.f32")
 //
-// Why it goes wrong today: dsp/instrument.h makes its sound in blocks of 128 and works out a block's groove ticks when
-// the block starts (Instrument::block, Player::host). A note-on that arrives inside an already-made block is too late
-// for a tick in the rest of that block, so the tick plays what was held before (legato clip) or nothing (a clip whose
-// notes end before the bar line). Only when the bar line falls exactly on a block of 128 is it right: at 120 bpm and
-// 48 kHz with host blocks of 512 every bar line does, so a test at those numbers passes.
+// Why it went wrong until 30 Nov: dsp/instrument.h makes its sound in blocks of 128 and worked out a block's groove
+// ticks when the block started. A note-on that arrived inside an already-made block was too late for a tick in the rest
+// of that block, so the tick played what was held before (legato clip) or nothing (a clip whose notes end before the
+// bar line). Since then a block plays the ticks up to its own first sample (Instrument::block).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

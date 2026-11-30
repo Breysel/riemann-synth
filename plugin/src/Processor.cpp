@@ -204,6 +204,7 @@ juce::var RiemannProcessor::settings() const
 
 void RiemannProcessor::setByName(const juce::String &name, double value)
 {
+    value = juce::jlimit(-1.0e6, 1.0e6, value); // nothing a page could send makes the whole numbers below overflow
     auto set = [&](const char *id, float x) {
         if (auto *p = params.getParameter(id))
             if (p->getValue() != x)

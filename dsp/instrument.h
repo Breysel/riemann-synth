@@ -148,17 +148,37 @@ class Instrument
         const double t0 = synth.seconds(), t1 = t0 + Synth::block / sr;
         if (transport.playing)
         {
-            // In step with the host's song, 12 ticks a quarter note: this block plays the ticks between where the last
-            // block ended and where this one ends. A start within half a tick of that end is the host's own rounding
-            // (or a position that stands still) and is carried on from; anything further is a jump, taken as it is.
-            const double perSample = player.tempo / 60 / sr, q = transport.quarters + since * perSample, end = q + Synth::block * perSample;
-            const double from = hosted && std::abs(q - hostEnd) < 1.0 / 24 ? hostEnd : q;
-            hosted = true;
-            if (end > from)
+            // In step with the host's song, 12 ticks a quarter note. A block plays the ticks up to and including its own
+            // first sample, and they sound there. Not the ticks ahead inside the block: a chord a clip starts on a bar
+            // line arrives at its own sample, after the block around it was made, and the bar line's tick would play
+            // what was held before it (the last chord, or nothing). So every tick waits for the block that begins at
+            // or after it; by then every note the host sent for that moment is in.
+            const double perSample = player.tempo / 60 / sr, half = perSample / 2;
+            const double q = transport.quarters + since * perSample, to = q + half;
+            if (hosted && std::abs(to - (hostEnd + Synth::block * perSample)) < 1.0 / 24)
             {
-                player.host(from, end, q, t0);
-                hostEnd = end;
+                // the song ran on (a host's own rounding, or a position that stands still, is carried on from)
+                if (to > hostEnd)
+                {
+                    player.host(hostEnd, to, q, t0);
+                    hostEnd = to;
+                }
             }
+            else
+            {
+                // A start, or a jump (a loop's end, a click into the song). The host's buffer began `since` samples
+                // ago: what was still due before that in the old place is played, then the new place from the
+                // buffer's first sample on. The tick on a loop's end is the one on its start, and is played once.
+                if (hosted && since <= Synth::block)
+                {
+                    const double edge = hostEnd + (Synth::block - since) * perSample - perSample;
+                    if (edge > hostEnd)
+                        player.host(hostEnd, edge, edge, t0);
+                }
+                player.host(transport.quarters - half, to, q, t0);
+                hostEnd = to;
+            }
+            hosted = true;
         }
         else
         {
@@ -181,7 +201,7 @@ class Instrument
     Transport transport;
     long long since = 0;
     bool hosted = false;  // the host's song is running, and its position drives the grooves
-    double hostEnd = 0;   // where in the song, in quarter notes, the last block ended
+    double hostEnd = 0;   // the song, in quarter notes, up to where its ticks have been played (half a sample past a block's first)
     float bl[Synth::block], br[Synth::block];
     int avail = 0;
 };

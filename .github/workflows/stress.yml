@@ -41,8 +41,11 @@ jobs:
       - name: Build
         run: |
           cmake -S tests/stress -B build-stress -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-stress --target stress
+          cmake --build build-stress --target stress clip-timing
       # every check runs, whatever the one before it said; the job is red if any of them is
+      - name: Chords drawn in a clip (the arp's and pulse's first note of each new chord)
+        if: success() || failure()
+        run: build-stress/clip-timing
       - name: Notes a host can leave sounding (bypass, reset, panic with the pedal down)
         if: success() || failure()
         run: $S notes
