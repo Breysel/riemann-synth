@@ -5,7 +5,8 @@
 #
 #   ios        the app with the plugin inside it, for the simulator; a small test host (ios-try/host); both run in an
 #              iPad and an iPhone simulator (ios-try/run.sh): pictures, timings, memory, a note rendered, Play tapped
-#   desktop-*  the same branch still builds the desktop plugin on Linux, Mac and Windows, and its tests pass
+#   desktop-*  the same branch still builds the desktop plugin on Linux, Mac and Windows, and its tests pass (by hand,
+#              or when the commit message says [desktop])
 name: ios-try
 
 on:
@@ -16,13 +17,12 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ios-try-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   ios:
     runs-on: macos-15
+    concurrency:
+      group: ios-try-ios
+      cancel-in-progress: true
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
@@ -86,6 +86,7 @@ jobs:
           if-no-files-found: warn
 
   desktop-linux:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[desktop]')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -107,6 +108,7 @@ jobs:
           ls "build/RiemannSynth_artefacts/Release/VST3/Riemann Synth.vst3/Contents/Resources/LICENSE"
 
   desktop-mac:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[desktop]')
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -127,6 +129,7 @@ jobs:
           otool -l "$ART/AU/Riemann Synth.component/Contents/MacOS/Riemann Synth" | grep -A3 LC_BUILD_VERSION | head -4
 
   desktop-windows:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[desktop]')
     runs-on: windows-2022
     timeout-minutes: 90
     steps:

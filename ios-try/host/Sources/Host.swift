@@ -10,6 +10,7 @@
 // beside the plugin's own RIEMANN-AUV3 lines (plugin/src/Editor.cpp), so one clock times both.
 import AVFoundation
 import AudioToolbox
+import CoreAudioKit // requestViewController
 import UIKit
 import os
 
@@ -116,7 +117,7 @@ final class HostViewController: UIViewController {
         let mine = AudioComponentDescription(componentType: kAudioUnitType_MusicDevice, componentSubType: fourCC("Rsyn"),
                                              componentManufacturer: fourCC("Brsl"), componentFlags: 0, componentFlagsMask: 0)
         if let c = AVAudioUnitComponentManager.shared().components(matching: mine).first {
-            trace("found name=\(c.name) manufacturer=\(c.manufacturerName) version=\(c.versionString) customView=\(c.hasCustomView) tries=\(attempt)")
+            trace("found name=\(c.name) manufacturer=\(c.manufacturerName) version=\(c.versionString) tries=\(attempt)")
             instantiate(c.audioComponentDescription)
         } else if attempt < 120 {
             if attempt % 10 == 0 {
