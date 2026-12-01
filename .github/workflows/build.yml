@@ -345,7 +345,7 @@ jobs:
             echo
             echo "- **Mac:** open the .pkg. It installs into /Library/Audio/Plug-Ins (VST3 and Components). Needs macOS 13 or newer; on macOS 11 and 12, Safari 16 or newer (the plugin's window is drawn by the system's WebKit). $(sed 's/^Mac: //' out/signing.txt | tr '\n' ' ')"
             echo "- **Windows:** run the .exe. It installs into Common Files\\VST3. The installer is not signed: Windows shows \"Windows protected your PC\", then More info, Run anyway (a PC with Smart App Control switched on refuses it). The window needs Microsoft's WebView2, which Windows 11 has and Windows 10 gets with Edge. It is an x64 plugin: it does not load in a native Arm64 host."
-            echo "- **Use it at 44.1 or 48 kHz** for now; at 96 kHz and above the reverb and echo get expensive."
+            echo "- **Sample rates:** made for 44.1 to 96 kHz. At 176.4 and 192 kHz most presets are too heavy for now, and at 96 kHz use a buffer of 128 samples or more."
             echo "- **Removing it:** on a Mac delete \"Riemann Synth.vst3\" and \"Riemann Synth.component\" from /Library/Audio/Plug-Ins, then \`sudo pkgutil --forget club.brumm.riemann-synth\`; on Windows use Apps, Installed apps."
             echo
             echo "Free software, GPL-3.0-or-later; it contains JUCE under the AGPL-3.0 and other parts listed in THIRD_PARTY_NOTICES.md (also inside the plugin). Built from this repository at ${GITHUB_SHA} with JUCE 8.0.15 (${JUCE}) and the WebView2 SDK 1.0.2903.40. To get that source: \`git clone --recurse-submodules https://github.com/${GITHUB_REPOSITORY}\`, then \`git checkout ${GITHUB_SHA}\`."
