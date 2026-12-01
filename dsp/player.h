@@ -234,7 +234,10 @@ class Player
         }
     }
 
-    /** what the groove plays at tick `at` (the web version's tick) */
+    /** what a key on the face sends (web/riemann-synth.js, on): a groove played from keys this hard sounds as before */
+    static constexpr float faceKey = 0.8f;
+
+    /** what the groove plays at tick `at` (the web version's tick). By hand, `src` is what is held, in order. */
     void step(long long at, std::vector<int> src, bool hand, bool isPlaying, double when)
     {
         const int pos = int(mod(at, 48));
@@ -245,6 +248,14 @@ class Player
             send(Event::off, id, 0, 0, when + len);
             if (shown)
                 shown({id, m, when, len, v});
+        };
+        // By hand, a note is as loud as the groove's own loudness times its key's velocity against a key on the face's,
+        // at most 1. A chord button on the face has no velocity of its own: it plays as Play's chords do. The velocity
+        // comes as a float from the face and from MIDI, so the ratio is taken in float: a face key's is exactly 1.
+        auto byHand = [&](double fixed, size_t key) {
+            if (!hand || key >= held.size() || held[key].id.rfind("c", 0) == 0)
+                return fixed;
+            return std::min(1.0, fixed * double(float(held[key].v) / faceKey));
         };
         switch (set.groove)
         {
@@ -263,18 +274,25 @@ class Player
                     for (auto &m : notes)
                         m += 12;
                 }
-                for (int m : slice(notes, size_t(cap)))
-                    hit("p" + std::to_string(m), m, 0.2 * scale);
+                notes = slice(notes, size_t(cap));
+                for (size_t i = 0; i < notes.size(); ++i)
+                    hit("p" + std::to_string(notes[i]), notes[i], 0.2 * scale, byHand(0.75, i));
             }
             break;
         case GrooveKind::pulse:
             if (pos % 6 == 0)
-                for (int m : slice(src, size_t(hand ? cap : std::min(4, cap))))
-                    hit("p" + std::to_string(m), m, 0.18 * scale);
+            {
+                const auto notes = slice(src, size_t(hand ? cap : std::min(4, cap)));
+                for (size_t i = 0; i < notes.size(); ++i)
+                    hit("p" + std::to_string(notes[i]), notes[i], 0.18 * scale, byHand(0.75, i));
+            }
             break;
         case GrooveKind::arp:
             if (fires(at))
-                hit("a" + std::to_string(at), arpNext(hand ? src : slice(src, 4)), arpStep() * 0.9, 0.8);
+            {
+                const int m = arpNext(hand ? src : slice(src, 4));
+                hit("a" + std::to_string(at), m, arpStep() * 0.9, byHand(0.8, keyOf(m)));
+            }
             break;
         case GrooveKind::one:
             if (isPlaying && mod(at, 48 * 4) == 0)
@@ -372,6 +390,21 @@ class Player
     bool isHeld(const std::string &id) const
     {
         return std::any_of(held.begin(), held.end(), [&](const Held &h) { return h.id == id; });
+    }
+    /** the held key an arp note comes from: that very note, else the nearest of its name below it (the arp adds
+        octaves); the first pressed of two alike; none (held.size()) if there is none */
+    size_t keyOf(int m) const
+    {
+        size_t best = held.size();
+        for (size_t i = 0; i < held.size(); ++i)
+        {
+            const int k = held[i].midi;
+            if (k == m)
+                return i;
+            if (k < m && (m - k) % 12 == 0 && (best == held.size() || k > held[best].midi))
+                best = i;
+        }
+        return best;
     }
     void send(Event::Kind kind, const std::string &id, double f, double v, double at)
     {

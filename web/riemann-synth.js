@@ -602,7 +602,8 @@
 
   // ---------- notes by hand: held straight away, or handed to the groove ----------
   const direct = () => S.groove === "held" || S.groove === "one";
-  function on(id, midi, v = 0.8) {
+  const KEY = 0.8;                                        // what a key on the face sends: a groove played from keys this hard sounds as before
+  function on(id, midi, v = KEY) {
     if (S.hold && S.held.has(id)) { off(id, true); return; }
     S.held.set(id, { midi, v });
     if (S.hold) S.latched.add(id);
@@ -657,13 +658,27 @@
     if (S.arp.order === "random") { let j = Math.floor(Math.random() * seq.length); if (seq.length > 1 && seq[j] === S.arpLast) j = (j + 1) % seq.length; S.arpLast = seq[j]; return seq[j]; }
     return seq[S.arpI++ % seq.length];
   }
-  /** what the groove plays at tick n from the notes src: hit(id, midi, seconds, loudness) for each note */
+  /** the held key an arp note comes from: that very note, else the nearest of its name below it (the arp adds octaves);
+   *  the first pressed of two alike; -1 if there is none */
+  function keyOf(keys, m) {
+    let best = -1;
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i][1].midi;
+      if (k === m) return i;
+      if (k < m && (m - k) % 12 === 0 && (best < 0 || k > keys[best][1].midi)) best = i;
+    }
+    return best;
+  }
+  /** what the groove plays at tick n from the notes src: hit(id, midi, seconds, loudness) for each note. By hand, src is
+   *  what is held, in order, and a note is as loud as the groove's own loudness times its key's velocity against a key on
+   *  the face's, at most 1; a chord button has no velocity of its own and plays as Play's chords do. */
   function tick(n, src, hand, playing, hit) {
-    const pos = n % 48, g = S.groove;
+    const pos = n % 48, g = S.groove, keys = hand ? [...S.held] : [];
+    const byHand = (fixed, i) => { const [id, k] = keys[i] ?? []; return !k || id[0] === "c" ? fixed : Math.min(1, fixed * (k.v / KEY)); };
     if (g === "held") { if (playing && pos === 0) for (const m of src.slice(0, cap())) hit(`p${m}`, m, 48 * TK - 0.08); }
-    else if (g === "stabs") { if (pos % 3 === 0 && STABS.includes(pos / 3)) for (const m of (hand ? src : src.slice(0, 4).map((x) => x + 12)).slice(0, cap())) hit(`p${m}`, m, 0.2); }
-    else if (g === "pulse") { if (pos % 6 === 0) for (const m of src.slice(0, hand ? cap() : Math.min(4, cap()))) hit(`p${m}`, m, 0.18); }
-    else if (g === "arp") { if (fires(n)) hit(`a${n}`, arpNext(hand ? src : src.slice(0, 4)), arpStep() * 0.9, 0.8); }
+    else if (g === "stabs") { if (pos % 3 === 0 && STABS.includes(pos / 3)) (hand ? src : src.slice(0, 4).map((x) => x + 12)).slice(0, cap()).forEach((m, i) => hit(`p${m}`, m, 0.2, byHand(0.75, i))); }
+    else if (g === "pulse") { if (pos % 6 === 0) src.slice(0, hand ? cap() : Math.min(4, cap())).forEach((m, i) => hit(`p${m}`, m, 0.18, byHand(0.75, i))); }
+    else if (g === "arp") { if (fires(n)) { const m = arpNext(hand ? src : src.slice(0, 4)); hit(`a${n}`, m, arpStep() * 0.9, byHand(0.8, keyOf(keys, m))); } }
     else if (g === "one") { if (playing && n % (48 * 4) === 0) hit("p-one", 69 + 12 * S.up, 6.6, 1); }
   }
   function schedule() {

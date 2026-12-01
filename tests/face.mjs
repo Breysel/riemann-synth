@@ -144,6 +144,53 @@ for (const h of [672, 640, 628, 596]) {
   check("no script error", errors.length === 0, errors.join(" | "));
   await close();
 }
+// ---------- the web page's grooves by hand follow how hard a key is hit (audit 30 Nov, finding 1) ----------
+// A groove's note is its own loudness (0.75, the arp 0.8) times its key's velocity against a key on the face's (0.8),
+// at most 1. Played with the computer's keys (what a face key sends) and a stand-in MIDI keyboard; every note the page
+// hands its sound is read on its way there.
+{
+  const init = () => {
+    const input = { onmidimessage: null };
+    window.__midi = (...msgs) => { for (const data of msgs) input.onmidimessage?.({ data }); };
+    navigator.requestMIDIAccess = async () => ({ inputs: new Map([["test", input]]), onstatechange: null });
+    window.__sent = [];
+    const Real = window.AudioWorkletNode;
+    window.AudioWorkletNode = class extends Real {
+      constructor(...a) { super(...a); const post = this.port.postMessage.bind(this.port); this.port.postMessage = (m, ...r) => { if (m?.t === "on") window.__sent.push(m); return post(m, ...r); }; }
+    };
+  };
+  const { page, errors, close } = await open(`${server.url}web/index.html`, { init });
+  await page.evaluate(() => document.querySelector("[data-synth]").synth.boot());
+  await page.click("#rs-midi", { force: true });
+  const midiOf = (f) => Math.round(69 + 12 * Math.log2(f / 440));
+  /** what the groove played (not the first touch of a key pressed into a running groove): [midi, loudness] */
+  const grooveNotes = async (press, release) => {
+    await page.evaluate(() => { window.__sent.length = 0; });
+    await press(); await page.waitForTimeout(1300);
+    const out = await page.evaluate(() => window.__sent.filter((m) => m.id[0] === "p" || m.id[0] === "a").map((m) => [m.f, m.v]));
+    await release(); await page.waitForTimeout(400);
+    return out.map(([f, v]) => [midiOf(f), v]);
+  };
+  const midi = (pairs) => () => page.evaluate((p) => window.__midi(...p.map(([m, b]) => [0x90, m, b])), pairs);
+  const midiOff = (notes) => () => page.evaluate((n) => window.__midi(...n.map((m) => [0x80, m, 0])), notes);
+  const typed = async () => { for (const k of "aeg") await page.keyboard.down(k); };
+  const untyped = async () => { for (const k of "aeg") await page.keyboard.up(k); };
+  const chord = [60, 63, 67]; // C, E♭ and G: the computer's A, E and G at the page's octave
+  for (const [id, groove, own] of [["trance", "arp", 0.8], ["house", "stabs", 0.75], ["pulse", "pulse", 0.75]]) {
+    await page.evaluate((id) => document.querySelector("[data-synth]").synth.preset(id, false), id);
+    const keyOf = (m, held) => held.filter((k) => k <= m && (m - k) % 12 === 0).sort((a, b) => b - a)[0];
+    const face = await grooveNotes(typed, untyped);
+    check(`${groove} by hand at a face key's velocity is as loud as before (${own})`, face.length >= 3 && face.every(([m, v]) => chord.includes(keyOf(m, chord)) && v === own), JSON.stringify(face));
+    const full = await grooveNotes(midi(chord.map((m) => [m, 100])), midiOff(chord)), half = await grooveNotes(midi(chord.map((m) => [m, 50])), midiOff(chord));
+    const at = (notes, m) => notes.filter(([n]) => n === m).map(([, v]) => v);
+    check(`${groove} from a MIDI keyboard at velocity 50 is half as loud as at 100, note by note`, full.length >= 3 && half.length >= 3 && full.every(([m, v]) => v === Math.min(1, own * (100 / 127 / 0.8)) && at(half, m).every((w) => w === v / 2)), JSON.stringify({ full, half }));
+    const vel = { 60: 127, 63: 64, 67: 32 }, each = await grooveNotes(midi(chord.map((m) => [m, vel[m]])), midiOff(chord));
+    check(`${groove}: each note follows its own key (C 127, E♭ 64, G 32), and nothing is louder than 1`, each.length >= 3 && each.every(([m, v]) => v === Math.min(1, own * (vel[keyOf(m, chord)] / 127 / 0.8)) && v <= 1), JSON.stringify(each));
+  }
+  check("no script error", errors.length === 0, errors.join(" | "));
+  await close();
+}
+
 // the zeros the web version loads are the library's table
 {
   const { readFileSync } = await import("node:fs");

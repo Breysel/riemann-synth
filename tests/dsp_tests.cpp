@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <random>
+#include <tuple>
 
 using namespace riemann;
 
@@ -296,6 +297,88 @@ int main()
         p.set.rhythm = ArpRhythm::straight;
         p.set.rateTicks = 4;
         CHECK("a count-in below zero keeps the grid", p.fires(-4) && !p.fires(-3) && p.fires(-48));
+    }
+    {
+        // Played by hand, a groove follows how hard each key was hit: its own loudness (0.75, the arp 0.8) times the
+        // key's velocity against a key on the face's (0.8), at most 1. Two bars of the host's song, every note started.
+        struct Note
+        {
+            int midi;
+            double loudness;
+        };
+        auto played = [](GrooveKind g, const std::vector<std::tuple<std::string, int, double>> &keys) {
+            Player p;
+            p.set.groove = g;
+            p.set.octaves = 2;
+            std::vector<Note> out;
+            p.shown = [&](const Hit &h) { out.push_back({h.midi, h.loudness}); };
+            for (auto &[id, midi, v] : keys)
+                p.on(id, midi, v, 0);
+            if (keys.empty())
+                p.start(0);
+            p.host(0, 8, 0, 0);
+            return out;
+        };
+        const std::vector<int> chord{53, 56, 60, 63};
+        auto at = [&](double v) {
+            std::vector<std::tuple<std::string, int, double>> keys;
+            for (int m : chord)
+                keys.push_back({"m" + std::to_string(m), m, v});
+            return keys;
+        };
+        const GrooveKind kinds[] = {GrooveKind::arp, GrooveKind::stabs, GrooveKind::pulse};
+        auto own = [](GrooveKind g) { return g == GrooveKind::arp ? 0.8 : 0.75; };
+        bool face = true, faceFloat = true, half = true, top = true, play = true, buttons = true;
+        for (GrooveKind g : kinds)
+        {
+            const auto full = played(g, at(0.8)), asFloat = played(g, at(double(0.8f))), halved = played(g, at(0.4)), hard = played(g, at(1.0));
+            face = face && full.size() > 4;
+            for (auto &n : full)
+                face = face && n.loudness == own(g); // the same value as before the change, to the bit
+            for (auto &n : asFloat)
+                faceFloat = faceFloat && n.loudness == own(g);
+            half = half && halved.size() == full.size();
+            for (size_t i = 0; half && i < full.size(); ++i)
+                half = halved[i].midi == full[i].midi && halved[i].loudness == full[i].loudness / 2;
+            for (auto &n : hard)
+                top = top && n.loudness <= 1.0 && n.loudness >= own(g);
+            for (auto &n : played(g, {}))
+                play = play && n.loudness == own(g);
+            std::vector<std::tuple<std::string, int, double>> button;
+            for (int m : chord)
+                button.push_back({"c1:" + std::to_string(m), m, 0.75}); // what a chord button on the face sends
+            for (auto &n : played(g, button))
+                buttons = buttons && n.loudness == own(g);
+        }
+        CHECK("by hand at a face key's velocity, arp, stabs and pulse are as loud as before (0.8, 0.75, 0.75)", face);
+        CHECK("and so at the same velocity as a float, as the face and MIDI hand it over", faceFloat);
+        CHECK("at half that velocity, every note is half as loud", half);
+        CHECK("at velocity 127 nothing is louder than 1", top);
+        CHECK("Play's own chords keep their loudness", play);
+        CHECK("a chord button on the face plays as before", buttons);
+
+        // each note follows its own key: F at the face's velocity, Ab at half, C at a quarter, Eb at full
+        const std::vector<std::tuple<std::string, int, double>> mixed{{"m53", 53, 0.8}, {"m56", 56, 0.4}, {"m60", 60, 0.2}, {"m63", 63, 1.0}};
+        auto want = [](int midi, double own) { // the key a note comes from: its own, or its name an octave down
+            const int key = midi > 63 ? midi - 12 : midi;
+            return std::min(1.0, own * (key == 53 ? 1.0 : key == 56 ? 0.5 : key == 60 ? 0.25 : 1.25));
+        };
+        bool each = true;
+        for (GrooveKind g : kinds)
+            for (auto &n : played(g, mixed))
+                each = each && n.loudness == want(n.midi, own(g));
+        CHECK("each note follows its own key, in arp, stabs and pulse, the arp's upper octave its key below", each);
+
+        // the arp's note held twice, an octave apart: a note takes its own key first, else the nearest of its name below
+        bool nearest = true;
+        int count72 = 0, count84 = 0;
+        for (auto &n : played(GrooveKind::arp, {{"m60", 60, 1.0}, {"m72", 72, 0.2}}))
+        {
+            nearest = nearest && n.loudness == (n.midi == 60 ? 1.0 : 0.2);
+            count72 += n.midi == 72;
+            count84 += n.midi == 84;
+        }
+        CHECK("the arp's C5 is the C5 key's, not C4's an octave up, and C6 is C5's", nearest && count72 > 0 && count84 > 0);
     }
 
     // ---------- the instrument ----------

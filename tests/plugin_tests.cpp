@@ -44,6 +44,54 @@ static std::vector<float> play(RiemannProcessor &p, double sr, int size, double 
     return out;
 }
 
+/** a host's song, playing at 124 bpm */
+struct Song : juce::AudioPlayHead
+{
+    double ppq = 0;
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo i;
+        i.setBpm(124);
+        i.setPpqPosition(ppq);
+        i.setIsPlaying(true);
+        i.setTimeSignature(TimeSignature{4, 4});
+        return i;
+    }
+};
+
+/** a MIDI clip in a playing song: `notes` from its start for two bars at `velocity`, four seconds of the plugin's sound */
+static std::vector<float> clip(const char *preset, const std::vector<int> &notes, int velocity)
+{
+    const double sr = 48000;
+    const int size = 512, total = int(4 * sr), end = int(8 * 60.0 / 124 * sr);
+    RiemannProcessor p;
+    for (size_t i = 0; i < presets().size(); ++i)
+        if (std::string(presets()[i].id) == preset)
+            p.setCurrentProgram(int(i));
+    Song song;
+    p.setPlayHead(&song);
+    p.setRateAndBufferSizeDetails(sr, size);
+    p.prepareToPlay(sr, size);
+    std::vector<float> out(size_t(total) * 2);
+    juce::AudioBuffer<float> buffer(2, size);
+    for (int at = 0; at < total; at += size)
+    {
+        song.ppq = at / sr * 124 / 60;
+        juce::MidiBuffer midi;
+        for (int note : notes)
+        {
+            if (at == 0)
+                midi.addEvent(juce::MidiMessage::noteOn(1, note, juce::uint8(velocity)), 0);
+            if (end >= at && end < at + size)
+                midi.addEvent(juce::MidiMessage::noteOff(1, note), end - at);
+        }
+        p.processBlock(buffer, midi);
+        std::copy(buffer.getReadPointer(0), buffer.getReadPointer(0) + size, out.begin() + at);
+        std::copy(buffer.getReadPointer(1), buffer.getReadPointer(1) + size, out.begin() + total + at);
+    }
+    return out;
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -137,6 +185,31 @@ int main()
                 fine = fine && top > 0.05f && top <= 1.f && tail < 2e-3f;
             }
         check("at 44.1 and 96 kHz, in blocks of 64 and 1,024: sound, then silence", fine);
+    }
+    {
+        // A clip played harder sounds louder on the grooves too (audit 30 Nov, finding 1: the Trance arp at velocity 30
+        // and 127 was the same samples). By hand, a groove's note is its own loudness times the key's velocity against a
+        // key on the face's: 30 is 0.24 of the arp's 0.8, 127 is 1. Each note sounds at 0.35 + 0.65 times its loudness,
+        // so about 6 dB apart; a held pad, which always followed velocity, as much.
+        auto rms = [](const std::vector<float> &x) { double s = 0; for (float v : x) s += double(v) * v; return std::sqrt(s / double(x.size())); };
+        auto apart = [&](const char *preset, const std::vector<int> &notes) {
+            const auto soft = clip(preset, notes, 30), hard = clip(preset, notes, 127);
+            float top = 0;
+            for (float v : hard)
+                top = std::max(top, std::abs(v));
+            return std::make_pair(20 * std::log10(rms(hard) / rms(soft)), top);
+        };
+        const std::vector<int> fm7{53, 56, 60, 63};
+        bool all = true;
+        juce::String said;
+        for (const char *id : {"trance", "house", "pulse"})
+        {
+            const auto [db, top] = apart(id, fm7);
+            all = all && db > 5 && db < 7 && top <= 1.f;
+            said << id << " " << juce::String(db, 2) << " dB, ";
+        }
+        const auto pad = apart("pad", fm7);
+        check("a clip at velocity 30 and at 127, through the plugin with the song running: " + said + "Supersaw pad " + juce::String(pad.first, 2) + " dB", all && pad.first > 5);
     }
     {
         // The face played a few hundred times while the host does not run the sound: the queue fills and a note-off
