@@ -70,6 +70,9 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     /** a window that was hidden missed what changed meanwhile: say it all again */
     void visibilityChanged() override
     {
+#if JUCE_IOS
+        trace(isVisible() ? "shown" : "hidden");
+#endif
         if (isVisible() && ready)
             hello();
     }
@@ -84,6 +87,11 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
                 .withWinWebView2Options(juce::WebBrowserComponent::Options::WinWebView2{}
                                             .withUserDataFolder(juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("RiemannSynthWebView"))
                                             .withBackgroundColour(juce::Colour(0xff0b0e0c)));
+#endif
+#if JUCE_IOS
+        // An iOS host loads the plugin before it asks for its view, and hides and shows the view as the user moves
+        // around: the page stays loaded, so the face is there the moment the view is (else it loads again each time).
+        o = o.withKeepPageLoadedWhenBrowserIsHidden();
 #endif
         return o;
     }

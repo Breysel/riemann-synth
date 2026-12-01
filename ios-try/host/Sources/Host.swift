@@ -3,7 +3,6 @@
 // and measures what comes out, then asks for its view and shows it in a slot of the shape a host would give it.
 //
 // Launch arguments:  -layout full|strip   the whole screen under a header, or a strip along the bottom
-//                    -orient landscape     iPad turned sideways
 //                    -viewDelay <seconds>  wait before asking for the view (for measuring memory without it)
 //
 // Everything it learns is printed as lines starting RIEMANN-HOST, and logged to the system log under the same mark,
@@ -46,7 +45,6 @@ struct Level {
 
 final class HostViewController: UIViewController {
     let layoutMode = UserDefaults.standard.string(forKey: "layout") ?? "full"
-    let landscape = UserDefaults.standard.string(forKey: "orient") == "landscape"
     let viewDelay = UserDefaults.standard.double(forKey: "viewDelay")
 
     let status = UILabel(), level = UILabel(), slot = UIView()
@@ -61,8 +59,6 @@ final class HostViewController: UIViewController {
     var pumpStart = 0.0, pumped: AVAudioFramePosition = 0
     var recent = Level(), lastLog = 0.0
 
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { landscape ? .landscape : .portrait }
-    override var prefersStatusBarHidden: Bool { false }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -81,16 +77,8 @@ final class HostViewController: UIViewController {
         level.text = "level -"
         view.addSubview(slot)
         let b = UIScreen.main.bounds
-        trace("host-start layout=\(layoutMode) orient=\(landscape ? "landscape" : "portrait") screen=\(Int(b.width))x\(Int(b.height)) scale=\(UIScreen.main.scale) idiom=\(UIDevice.current.userInterfaceIdiom == .pad ? "pad" : "phone") ios=\(UIDevice.current.systemVersion)")
+        trace("host-start layout=\(layoutMode) screen=\(Int(b.width))x\(Int(b.height)) scale=\(UIScreen.main.scale) idiom=\(UIDevice.current.userInterfaceIdiom == .pad ? "pad" : "phone") ios=\(UIDevice.current.systemVersion)")
         find(0)
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if landscape, let scene = view.window?.windowScene {
-            setNeedsUpdateOfSupportedInterfaceOrientations()
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { e in trace("rotate-error \(e)") }
-        }
     }
 
     override func viewDidLayoutSubviews() {

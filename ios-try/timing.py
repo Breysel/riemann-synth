@@ -32,9 +32,10 @@ for r in runs:
     for (who, name), t in sorted(first.items(), key=lambda kv: kv[1]):
         print(f"  {(t - r['start']).total_seconds() * 1000:8.0f} ms  {'plugin' if who == 'AUV3' else 'host  '}  {name}")
     req = first.get(("HOST", "view-request"))
-    drawn = [t for (t, who, what) in r["steps"] if who == "AUV3" and what.startswith("drawn") and req and t >= req]
-    if req and drawn:
-        print(f"  from asking for the view to the face's first frame: {(drawn[0] - req).total_seconds() * 1000:.0f} ms")
+    for mark, words in (("shown", "the face shown (page already loaded)"), ("drawn", "the face's first frame (page loaded again)")):
+        after = [t for (t, who, what) in r["steps"] if who == "AUV3" and what.startswith(mark) and req and t >= req]
+        if after:
+            print(f"  from asking for the view to {words}: {(after[0] - req).total_seconds() * 1000:.0f} ms")
     loaded = first.get(("HOST", "instantiate-start"))
     any_drawn = first.get(("AUV3", "drawn"))
     if loaded and any_drawn:

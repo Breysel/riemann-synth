@@ -11,88 +11,88 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SYNTH_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
 HOST_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$HOST/Info.plist")
 
-say() { echo "== $*"; }
-shot() { xcrun simctl io "$UDID" screenshot --type=png "$OUT/$1.png" >/dev/null 2>&1 && say "picture $1"; }
+say() { echo "== $(date +%H:%M:%S) $*"; }
+limit() { perl -e 'alarm shift; exec @ARGV' "$@"; } # seconds, command: no step may hang the run
+shot() { limit 60 xcrun simctl io "$UDID" screenshot --type=png "$OUT/$1.png" >/dev/null 2>&1 && say "picture $1"; }
 wait_for() { # file, text, seconds
   for _ in $(seq 1 $(($3 * 2))); do grep -q "$2" "$1" 2>/dev/null && return 0; sleep 0.5; done
   return 1
 }
-# the plugin's process, the web view's processes and the host, as the Mac sees them (a simulator's apps are Mac processes)
+# Memory as iOS counts it (the physical footprint) of the plugin's process, the web view's three processes, the host
+# and the app: a simulator's apps are Mac processes. One call for all of them.
 mem() {
+  local pids
+  pids=$(ps -axo pid=,command= | grep CoreSimulator | grep -E "Riemann Synth|com.apple.WebKit|RiemannHost" | grep -v grep | awk '{print $1}' | tr '\n' ' ')
   {
     echo "-- $1"
-    ps -axo pid=,rss=,command= | grep CoreSimulator | grep -E "Riemann|WebKit|RiemannHost" | grep -v grep |
-      while read -r pid rss cmd; do
-        printf "%8s KB resident  pid %-6s %s\n" "$rss" "$pid" "$(echo "$cmd" | awk -F/ '{print $(NF-1)"/"$NF}' | cut -c1-90)"
-        sudo -n footprint "$pid" 2>/dev/null | grep -iE "footprint" | head -2 | sed 's/^/                 /'
-      done
+    [ -n "$pids" ] && limit 120 sudo -n footprint $pids 2>&1 | grep -E "Footprint:" | sed 's/ *(16384 bytes per page)//'
   } >>"$OUT/$NAME-memory.txt"
 }
 host() { # picture name, then the host's arguments
   local pic=$1
   shift
-  xcrun simctl terminate "$UDID" "$HOST_ID" >/dev/null 2>&1
-  xcrun simctl launch --stdout="$OUT/$pic.txt" --stderr="$OUT/$pic.err" "$UDID" "$HOST_ID" "$@" >/dev/null
+  limit 30 xcrun simctl terminate "$UDID" "$HOST_ID" >/dev/null 2>&1
+  limit 60 xcrun simctl launch --stdout="$OUT/$pic.txt" --stderr="$OUT/$pic.err" "$UDID" "$HOST_ID" "$@" >/dev/null
   if wait_for "$OUT/$pic.txt" "instantiate-done\|instantiate-failed\|not-found" 90; then
-    sleep 3
-    mem "$pic: the plugin loaded, before the host asks for its view"
+    sleep 2
+    mem "$pic: the plugin loaded, its view not asked for yet"
   fi
   if wait_for "$OUT/$pic.txt" "view-added\|view-none" 60; then
-    sleep 12
+    sleep 10
   else
     say "$pic: no view after a minute"
   fi
   mem "$pic: with its view on screen"
   shot "$pic"
-  xcrun simctl terminate "$UDID" "$HOST_ID" >/dev/null 2>&1
+  limit 30 xcrun simctl terminate "$UDID" "$HOST_ID" >/dev/null 2>&1
   sleep 2
 }
 
 run_device() { # ipad|iphone, udid
   NAME=$1 UDID=$2
   say "$NAME: $(xcrun simctl list devices | grep "$UDID" | sed 's/^ *//')"
-  xcrun simctl boot "$UDID"
-  xcrun simctl bootstatus "$UDID" -b >/dev/null
-  SINCE=$(date '+%Y-%m-%d %H:%M:%S')
-  xcrun simctl install "$UDID" "$APP" || say "the app did not install"
-  xcrun simctl install "$UDID" "$HOST" || say "the host did not install"
+  limit 120 xcrun simctl boot "$UDID"
+  limit 300 xcrun simctl bootstatus "$UDID" -b >/dev/null || say "$NAME did not finish booting"
+  # the system log, as it happens: the two programs' own marks, and the plugin's and the web view's errors
+  xcrun simctl spawn "$UDID" log stream --style compact --level default \
+    --predicate 'eventMessage CONTAINS "RIEMANN"' >"$OUT/$NAME-trace.txt" 2>&1 &
+  local trace=$!
+  xcrun simctl spawn "$UDID" log stream --style compact --predicate \
+    '(process == "Riemann Synth" OR process BEGINSWITH "com.apple.WebKit") AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "sandbox" OR eventMessage CONTAINS[c] "entitle") AND NOT (eventMessage CONTAINS "IOSurfaceQueryTransactionList")' \
+    >"$OUT/$NAME-problems.txt" 2>&1 &
+  local problems=$!
+  sleep 2
+  limit 120 xcrun simctl install "$UDID" "$APP" || say "the app did not install"
+  limit 120 xcrun simctl install "$UDID" "$HOST" || say "the host did not install"
   sleep 3
 
   # the app on its own: a web view in an app
-  xcrun simctl launch --stdout="$OUT/$NAME-app.txt" --stderr="$OUT/$NAME-app.err" "$UDID" "$SYNTH_ID" >/dev/null
+  limit 60 xcrun simctl launch --stdout="$OUT/$NAME-app.txt" --stderr="$OUT/$NAME-app.err" "$UDID" "$SYNTH_ID" >/dev/null
   sleep 20
   shot "$NAME-app"
   mem "the app on its own"
-  xcrun simctl terminate "$UDID" "$SYNTH_ID" >/dev/null 2>&1
+  limit 30 xcrun simctl terminate "$UDID" "$SYNTH_ID" >/dev/null 2>&1
   sleep 3
 
-  # the plugin in the host: whole screen, upright; the first time is cold, the second warm
+  # the plugin in the host, upright: the whole screen, the first time cold, the second warm; on an iPhone a strip too
   host "$NAME-full-portrait" -layout full -viewDelay 6
   host "$NAME-full-portrait-again" -layout full -viewDelay 6
-  if [[ $NAME == ipad ]]; then
-    host "$NAME-full-landscape" -layout full -orient landscape -viewDelay 2
-    host "$NAME-strip-landscape" -layout strip -orient landscape -viewDelay 2
-  else
-    host "$NAME-strip-portrait" -layout strip -viewDelay 2
-  fi
+  [[ $NAME == iphone ]] && host "$NAME-strip-portrait" -layout strip -viewDelay 2
 
-  xcrun simctl spawn "$UDID" log show --start "$SINCE" --style compact --predicate 'eventMessage CONTAINS "RIEMANN"' \
-    >"$OUT/$NAME-trace.txt" 2>&1
-  python3 -I "$HERE/timing.py" "$OUT/$NAME-trace.txt" >"$OUT/$NAME-timing.txt" 2>&1
-  cat "$OUT/$NAME-timing.txt"
-  xcrun simctl spawn "$UDID" log show --start "$SINCE" --style compact --predicate \
-    '(process CONTAINS "Riemann" OR process CONTAINS "WebKit" OR process CONTAINS "WebContent" OR process == "pkd" OR process == "runningboardd") AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "sandbox" OR eventMessage CONTAINS[c] "entitle" OR eventMessage CONTAINS[c] "deny")' \
-    >"$OUT/$NAME-problems.txt" 2>&1
-  say "$NAME: $(wc -l <"$OUT/$NAME-problems.txt") lines of errors and sandbox messages"
-
-  # a finger on Play, through Apple's UI testing
-  TEST_RUNNER_RIEMANN_OUT="$OUT" TEST_RUNNER_RIEMANN_PLAY_AT="${PLAY_AT:-}" xcodebuild test-without-building \
+  # a finger on Play, and the iPad turned sideways, through Apple's UI testing
+  say "$NAME: UI test"
+  TEST_RUNNER_RIEMANN_OUT="$OUT" limit 900 xcodebuild test-without-building \
     -project "$PROJ" -scheme RiemannHost -destination "id=$UDID" -derivedDataPath "$DD" \
     -resultBundlePath "$OUT/$NAME-uitest.xcresult" >"$OUT/$NAME-uitest.log" 2>&1
   say "$NAME: UI test exit $?"
+  grep -E "Test Case|error:|skipped" "$OUT/$NAME-uitest.log" | head -20
   cat "$OUT/$NAME-play.txt" 2>/dev/null
 
-  xcrun simctl shutdown "$UDID"
+  kill $trace $problems 2>/dev/null
+  python3 -I "$HERE/timing.py" "$OUT/$NAME-trace.txt" >"$OUT/$NAME-timing.txt" 2>&1
+  cat "$OUT/$NAME-timing.txt" "$OUT/$NAME-memory.txt"
+  say "$NAME: $(wc -l <"$OUT/$NAME-problems.txt") lines of errors and sandbox messages from the plugin and its web view"
+  limit 120 xcrun simctl shutdown "$UDID"
 }
 
 read -r IPAD IPHONE < <(python3 -I - <<'EOF'
