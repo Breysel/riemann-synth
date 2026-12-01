@@ -1,0 +1,146 @@
+# The iOS experiment (branch ios-auv3-try): does the plugin's web window work inside an iPad and iPhone plugin (AUv3)?
+#
+# Runs on pushes to that branch only, or by hand. It builds for the iOS simulator only: signed ad hoc, no Apple
+# secrets, nothing goes to Apple, nothing is released. build.yml and stress.yml run on main and tags, not here.
+#
+#   ios        the app with the plugin inside it, for the simulator; a small test host (ios-try/host); both run in an
+#              iPad and an iPhone simulator (ios-try/run.sh): pictures, timings, memory, a note rendered, Play tapped
+#   desktop-*  the same branch still builds the desktop plugin on Linux, Mac and Windows, and its tests pass
+name: ios-try
+
+on:
+  push:
+    branches: [ios-auv3-try]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-try-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Tools
+        run: |
+          xcodebuild -version | tee -a "$GITHUB_STEP_SUMMARY"
+          xcrun simctl list runtimes
+          brew install xcodegen
+
+      - name: Build the app and the plugin inside it, for the iOS simulator
+        run: |
+          cmake -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY=- -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_STYLE=Manual \
+            -DCMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM= -DRIEMANN_BUILD="ios-try ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})"
+          start=$(date +%s)
+          rc=0
+          cmake --build build-ios --config Release --target RiemannSynth_Standalone -- -sdk iphonesimulator -arch arm64 \
+            > build-ios.log 2>&1 || rc=$?
+          grep -E "error:|\*\* BUILD" build-ios.log | head -60
+          echo "build: exit $rc after $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ $rc -eq 0 ] || exit $rc
+          APP=$(find "$PWD/build-ios" -name "Riemann Synth.app" -type d -not -path "*/PlugIns/*" | head -1)
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          ls -la "$APP" "$APP/PlugIns"
+          plutil -p "$APP/Info.plist"
+          plutil -p "$APP/PlugIns/Riemann Synth.appex/Info.plist"
+          codesign -dv --entitlements - "$APP/PlugIns/Riemann Synth.appex" 2>&1 | head -20
+          du -sh "$APP" "$APP/PlugIns/Riemann Synth.appex" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Build the test host
+        run: |
+          cd ios-try/host
+          xcodegen generate
+          xcodebuild build-for-testing -project RiemannHost.xcodeproj -scheme RiemannHost -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$GITHUB_WORKSPACE/build-host" ARCHS=arm64 \
+            > "$GITHUB_WORKSPACE/build-host.log" 2>&1 || { grep -E "error:" -A3 "$GITHUB_WORKSPACE/build-host.log" | head -60; exit 1; }
+          echo "HOST=$(find "$GITHUB_WORKSPACE/build-host/Build/Products" -name RiemannHost.app -type d | head -1)" >> "$GITHUB_ENV"
+
+      - name: Run in an iPad and an iPhone simulator
+        run: ios-try/run.sh "$APP" "$HOST" ios-try/host/RiemannHost.xcodeproj "$GITHUB_WORKSPACE/build-host" out
+
+      - name: Summary
+        if: always()
+        run: |
+          for f in out/*-timing.txt out/*-play.txt out/*-memory.txt; do [ -f "$f" ] && { echo "### $f"; echo '```'; cat "$f"; echo '```'; }; done >> "$GITHUB_STEP_SUMMARY" || true
+          grep -h "render \|view-\|not-found\|failed" out/*.txt 2>/dev/null | head -40 >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-try
+          path: |
+            out/
+            build-ios.log
+            build-host.log
+          if-no-files-found: warn
+
+  desktop-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ninja-build libasound2-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+            libfontconfig1-dev libfreetype-dev libx11-dev libxext-dev libgl1-mesa-dev
+      - name: Build and test
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+          ls "build/RiemannSynth_artefacts/Release/VST3/Riemann Synth.vst3/Contents/Resources/LICENSE"
+
+  desktop-mac:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Build and test (Apple chip and Intel)
+        run: |
+          which ninja || brew install ninja
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+          ART="build/RiemannSynth_artefacts/Release"
+          lipo -archs "$ART/VST3/Riemann Synth.vst3/Contents/MacOS/Riemann Synth"
+          ls "$ART/VST3/Riemann Synth.vst3/Contents/Resources/LICENSE" "$ART/AU/Riemann Synth.component/Contents/Resources/THIRD_PARTY_NOTICES.md"
+          otool -l "$ART/AU/Riemann Synth.component/Contents/MacOS/Riemann Synth" | grep -A3 LC_BUILD_VERSION | head -4
+
+  desktop-windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+      - name: WebView2
+        shell: pwsh
+        run: nuget install Microsoft.Web.WebView2 -Version 1.0.2903.40 -OutputDirectory webview2
+      - name: Build and test
+        shell: bash
+        run: |
+          cmake -B build -G "Visual Studio 17 2022" -A x64 -DJUCE_WEBVIEW2_PACKAGE_LOCATION="$(pwd -W)/webview2"
+          cmake --build build --config Release --parallel
+          ctest --test-dir build -C Release --output-on-failure

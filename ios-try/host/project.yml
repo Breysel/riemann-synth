@@ -1,0 +1,57 @@
+# XcodeGen spec for the iOS experiment's test host (branch ios-auv3-try): `xcodegen generate` makes RiemannHost.xcodeproj.
+# Simulator only: signed ad hoc, no team, nothing that could go to Apple.
+name: RiemannHost
+options:
+  bundleIdPrefix: club.brumm
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  RiemannHost:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    info:
+      path: Generated/Host-Info.plist
+      properties:
+        CFBundleDisplayName: Riemann Host
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: club.brumm.riemann-host
+  RiemannHostUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: RiemannHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: club.brumm.riemann-host.uitests
+        TEST_TARGET_NAME: RiemannHost
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  RiemannHost:
+    build:
+      targets:
+        RiemannHost: all
+        RiemannHostUITests: [test]
+    test:
+      targets:
+        - RiemannHostUITests

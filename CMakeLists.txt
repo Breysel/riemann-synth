@@ -8,7 +8,12 @@ cmake_minimum_required(VERSION 3.22)
 
 # The window is the system's WebKit drawing a page that needs Safari 16 (CSS container queries): macOS 13 has it, macOS
 # 11 and 12 once Safari is updated. On Catalina the face would not lay out, so the plugin does not claim to run there.
-set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS the plugin runs on")
+# iOS (branch ios-auv3-try, an experiment): the same page needs Safari 16's WebKit, so iOS 16.
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "16.0" CACHE STRING "Oldest iOS the plugin runs on")
+else()
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS the plugin runs on")
+endif()
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
@@ -62,6 +67,12 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND FORMATS Standalone) # for the checks; not shipped
 endif()
+# iOS: an AUv3 extension inside an app (JUCE's Standalone, which embeds the extension). Needs the Xcode generator.
+set(IOS_ARGS "")
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set(FORMATS Standalone AUv3)
+  list(APPEND IOS_ARGS TARGETED_DEVICE_FAMILY "1,2") # iPhone and iPad
+endif()
 
 # the face is a web page: WKWebView on a Mac, WebView2 on Windows
 if(APPLE OR WIN32 OR RIEMANN_LINUX_WEB)
@@ -94,6 +105,7 @@ juce_add_plugin(RiemannSynth
   AU_MAIN_TYPE kAudioUnitType_MusicDevice
   COPY_PLUGIN_AFTER_BUILD FALSE
   ${WEB_ARGS}
+  ${IOS_ARGS}
   FORMATS ${FORMATS})
 
 # the face, its pictures and fonts, and the zeros, inside the plugin
@@ -138,7 +150,7 @@ target_link_libraries(RiemannSynth
 # The licences travel inside the plugin: ours, and the notices of everything built into it (THIRD_PARTY_NOTICES.md).
 # Copied into each bundle's Resources as it is built, so before anything signs it.
 foreach(fmt ${FORMATS})
-  if(TARGET RiemannSynth_${fmt} AND NOT fmt STREQUAL "Standalone")
+  if(TARGET RiemannSynth_${fmt} AND NOT fmt STREQUAL "Standalone" AND NOT fmt STREQUAL "AUv3") # iOS: not yet
     if(fmt STREQUAL "AU")
       set(ext component)
     else()
@@ -152,6 +164,10 @@ foreach(fmt ${FORMATS})
       VERBATIM)
   endif()
 endforeach()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS") # the experiment builds only the app and its extension
+  return()
+endif()
 
 # the plugin's own code driven without a host: programs, state, MIDI, and a preset against the plain renderer
 juce_add_console_app(plugin-tests PRODUCT_NAME "plugin-tests" ${WEB_ARGS})

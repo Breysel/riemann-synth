@@ -4,6 +4,10 @@
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
+#if JUCE_IOS
+ #include <os/log.h>
+#endif
+
 #if RIEMANN_WEB
 
 namespace
@@ -15,6 +19,13 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     explicit Face(RiemannProcessor &p, const juce::WebBrowserComponent::Options &options) : AudioProcessorEditor(p), synth(p), web(options.withEventListener("rs", [this](const juce::var &m) { heard(m); }))
     {
         addAndMakeVisible(web);
+#if JUCE_IOS
+        // An iOS host gives a plugin whatever room it has (an AUv3's view takes the host's size): take any size, and
+        // the page fills it (page(), below). The desktop window stays 988 wide.
+        setResizable(true, false);
+        setResizeLimits(240, 200, 4096, 4096);
+        trace("editor");
+#endif
         setSize(988, height());
         web.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
         shown = synth.positions();
@@ -88,6 +99,10 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             {
                 int size = 0;
                 const char *data = RiemannData::getNamedResource(RiemannData::namedResourceList[i], size);
+#if JUCE_IOS
+                if (name == "index.html")
+                    return page(data, size);
+#endif
                 juce::WebBrowserComponent::Resource r;
                 r.data.resize(size_t(size));
                 std::memcpy(r.data.data(), data, size_t(size));
@@ -96,6 +111,29 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             }
         return std::nullopt;
     }
+
+#if JUCE_IOS
+    /** On iOS the page fills whatever the host gives: no fixed width, and it scrolls when the host is shorter than the
+        face. It also says when its first frame is drawn, for the test host's clock (branch ios-auv3-try). */
+    static juce::WebBrowserComponent::Resource page(const char *data, int size)
+    {
+        auto html = juce::String::fromUTF8(data, size);
+        html = html.replace("[data-synth] { width: 980px; }",
+                            "[data-synth] { width: 100%; max-width: 980px; margin: 0 auto; }\n"
+                            "html, body { overflow-x: hidden; overflow-y: auto; -webkit-text-size-adjust: 100%; }");
+        html = html.replace("</body>", "<script>requestAnimationFrame(() => requestAnimationFrame(() => window.__JUCE__?.backend?.emitEvent(\"rs\", "
+                                       "{ t: \"drawn\", w: innerWidth, h: innerHeight })));</script>\n</body>");
+        const auto utf8 = html.toStdString();
+        juce::WebBrowserComponent::Resource r;
+        r.data.resize(utf8.size());
+        std::memcpy(r.data.data(), utf8.data(), utf8.size());
+        r.mimeType = "text/html; charset=utf-8";
+        return r;
+    }
+
+    /** moments the test host reads back from the system log */
+    static void trace(const juce::String &what) { os_log(OS_LOG_DEFAULT, "RIEMANN-AUV3 %{public}s", what.toRawUTF8()); }
+#endif
 
     void tell(juce::DynamicObject *m) { web.emitEventIfBrowserIsVisible("rs", juce::var(m)); }
 
@@ -124,6 +162,15 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     void heard(const juce::var &m)
     {
         const juce::String t = m["t"].toString(), k = m["k"].toString();
+#if JUCE_IOS
+        if (t == "hello" && !ready)
+            trace("hello");
+        if (t == "drawn")
+        {
+            trace("drawn " + juce::String(int(m["w"])) + "x" + juce::String(int(m["h"])));
+            return;
+        }
+#endif
         auto note = [&](RiemannProcessor::Ask::Kind kind) {
             RiemannProcessor::Ask a;
             a.kind = kind;
