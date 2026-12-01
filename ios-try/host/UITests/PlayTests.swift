@@ -37,8 +37,8 @@ final class PlayTests: XCTestCase {
         return app
     }
 
-    func labelled(_ app: XCUIApplication, _ text: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@", text)).firstMatch
+    func labelled(_ query: XCUIElementQuery, _ text: String) -> XCUIElement {
+        query.matching(NSPredicate(format: "label ==[c] %@", text)).firstMatch
     }
 
     func test1TapPlay() throws {
@@ -46,13 +46,14 @@ final class PlayTests: XCTestCase {
         sleep(12) // the face is up, the hall is made, the host's own test note has died away
         let meter = app.staticTexts.matching(identifier: "level").firstMatch
         let before = meter.label
-        let face = labelled(app, "Riemann synth").exists
+        let face = labelled(app.otherElements, "Riemann synth").waitForExistence(timeout: 30)
         save("tap-before")
 
         var how = "found by its label, as a person using VoiceOver would"
-        let play = labelled(app, "play")
-        let wasOn = play.exists ? String(describing: play.value ?? "") : "?"
-        if play.waitForExistence(timeout: 15) {
+        let play = labelled(app.switches, "play")
+        var wasOn = "?"
+        if play.waitForExistence(timeout: 30) {
+            wasOn = String(describing: play.value ?? "")
             play.tap()
         } else {
             how = "not found by accessibility"

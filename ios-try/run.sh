@@ -25,7 +25,9 @@ mem() {
   pids=$(ps -axo pid=,command= | grep CoreSimulator | grep -E "Riemann Synth|com.apple.WebKit|RiemannHost" | grep -v grep | awk '{print $1}' | tr '\n' ' ')
   {
     echo "-- $1"
-    [ -n "$pids" ] && limit 120 sudo -n footprint $pids 2>&1 | grep -E "Footprint:" | sed 's/ *(16384 bytes per page)//'
+    # the time limit is set inside sudo, on footprint itself: a killed sudo would leave footprint holding the pipe
+    [ -n "$pids" ] && sudo -n perl -e 'alarm shift; exec @ARGV' 90 footprint $pids >"$OUT/.footprint" 2>&1
+    grep -E "Footprint:" "$OUT/.footprint" | sed 's/ *(16384 bytes per page)//'
   } >>"$OUT/$NAME-memory.txt"
 }
 host() { # picture name, then the host's arguments
@@ -83,7 +85,7 @@ run_device() { # ipad|iphone, udid
   say "$NAME: UI test"
   TEST_RUNNER_RIEMANN_OUT="$OUT" limit 900 xcodebuild test-without-building \
     -project "$PROJ" -scheme RiemannHost -destination "id=$UDID" -derivedDataPath "$DD" \
-    -resultBundlePath "$OUT/$NAME-uitest.xcresult" >"$OUT/$NAME-uitest.log" 2>&1
+    -resultBundlePath "$OUT/../$NAME-uitest.xcresult" >"$OUT/$NAME-uitest.log" 2>&1
   say "$NAME: UI test exit $?"
   grep -E "Test Case|error:|skipped" "$OUT/$NAME-uitest.log" | head -20
   cat "$OUT/$NAME-play.txt" 2>/dev/null
@@ -110,6 +112,8 @@ print(pick(["iPad Air 11-inch (M3)", "iPad Air 11-inch (M2)", "iPad Pro 11-inch 
       pick(["iPhone 17", "iPhone 16", "iPhone 16e", "iPhone 15"], "iPhone"))
 EOF
 )
-run_device ipad "$IPAD"
+limit 120 xcrun simctl shutdown all
 run_device iphone "$IPHONE"
+run_device ipad "$IPAD"
+rm -f "$OUT/.footprint"
 ls -la "$OUT"

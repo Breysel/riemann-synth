@@ -54,8 +54,10 @@ final class HostViewController: UIViewController {
     var buffer: AVAudioPCMBuffer?
     var lastSlot = CGSize.zero
 
-    // the pump: renders in step with the clock after the view is up, so a tap on Play can be heard as a level
-    var pumpTimer: Timer?
+    // the pump: renders in step with the clock after the view is up, so a tap on Play can be heard as a level. It runs
+    // off the main thread, so the host stays idle for the UI test and for the plugin's view.
+    let pumpQueue = DispatchQueue(label: "pump", qos: .userInitiated)
+    var pumpTimer: DispatchSourceTimer?
     var pumpStart = 0.0, pumped: AVAudioFramePosition = 0
     var recent = Level(), lastLog = 0.0
 
@@ -233,7 +235,11 @@ final class HostViewController: UIViewController {
         guard buffer != nil else { return }
         pumpStart = CACurrentMediaTime()
         pumped = 0
-        pumpTimer = Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { [weak self] _ in self?.pump() }
+        let t = DispatchSource.makeTimerSource(queue: pumpQueue)
+        t.schedule(deadline: .now(), repeating: .milliseconds(10))
+        t.setEventHandler { [weak self] in self?.pump() }
+        t.resume()
+        pumpTimer = t
     }
 
     func pump() {
@@ -245,7 +251,8 @@ final class HostViewController: UIViewController {
             n += 1
         }
         if recent.samples >= 48000 { // half a second, both sides
-            level.text = String(format: "level %.1f dB", recent.peakDB)
+            let text = String(format: "level %.1f dB", recent.peakDB)
+            DispatchQueue.main.async { self.level.text = text }
             let now = CACurrentMediaTime()
             if now - lastLog > 1 {
                 trace("pump \(recent.text) behind=\(due - pumped)")
