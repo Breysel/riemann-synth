@@ -131,6 +131,36 @@ int main()
             const float worst = run(c);
             CHECK("in partitions of " + std::to_string(b) + " the fast convolution is the slow sum, with nothing arriving late", c.partition() == b && c.late() == 0 && worst < 2e-4f);
         }
+        // a new response taking over what an old one has heard, in the middle of a partition: from the next partition on
+        // it answers as if it had listened from the start (the echo's repeats carry on through a tempo change)
+        {
+            std::vector<float> h2(silent + 2500, 0.f);
+            for (size_t i = silent; i < h2.size(); ++i)
+                h2[i] = u(rng) * std::exp(-float(i - silent) / 600);
+            for (int b : {512, 2048})
+            {
+                Convolver old(h, b), fresh(h2, b), always(h2, b);
+                std::vector<float> got(x.size()), want2(x.size());
+                const size_t at = 9333; // mid-partition, where both answer already
+                old.process(x.data(), got.data(), int(at));
+                always.process(x.data(), want2.data(), int(at));
+                fresh.takeOver(old);
+                for (size_t k = at; k < x.size(); k += 100)
+                {
+                    const int n = int(std::min<size_t>(100, x.size() - k));
+                    fresh.process(&x[k], &got[k], n);
+                    always.process(&x[k], &want2[k], n);
+                }
+                float before = 0, after = 0, top = 0;
+                const size_t edge = (at / size_t(b) + 1) * size_t(b);
+                for (size_t i = at; i < x.size(); ++i)
+                {
+                    (i < edge ? before : after) = std::max(i < edge ? before : after, std::abs(got[i] - want2[i]));
+                    top = std::max(top, std::abs(want2[i]));
+                }
+                CHECK("partitions of " + std::to_string(b) + ": a new response takes over what the old one heard, mid-partition, and from the next partition on answers as if it had listened from the start", after == 0.f && before > 1e-3f * top);
+            }
+        }
         // a silent start shorter than the partition asked for: a smaller one, still on time
         std::vector<float> shorter(h.begin() + 3000, h.end());
         CHECK("a response with 1,200 silent samples asked for 2,048 gets 1,024 and is not late", Convolver(shorter, 2048).partition() == 1024 && Convolver(shorter, 2048).late() == 0);

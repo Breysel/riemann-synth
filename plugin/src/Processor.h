@@ -108,10 +108,17 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     std::atomic<float> tempo{124};
     double roomHall = -1, roomTempo = -1;      // what the room's responses were made for
     int roomTime = -1;
-    // the sound's thread only: what prepareToPlay made (and their numbers in the room), and what it last asked for
-    double madeHall = -1, madeTempo = -1, askedHall = -1, askedTempo = -1;
-    int madeTime = -1, madeHallId = 0, madeEchoId = 0, askedTime = -1;
-    std::atomic<bool> hallNow{false}, echoNow{false}; // make these at once: nothing right to play, or a project restored
+    // The sound's thread only: what the echo playing or coming was made for, and when it was asked for (seconds of the
+    // song); since when the tempo is what it is; prepareToPlay's hall, its echo's number and whether that echo was a
+    // guess (made before the instance knew any song's tempo); the hall last asked for.
+    double echoTempo = -1, echoAskedAt = -1e9, lastBpm = -1, bpmSince = 0, madeHall = -1, askedHall = -1;
+    int echoTime = -1, madeEchoId = 0;
+    bool guessed = false;
+    std::atomic<bool> heard{false};                    // the instance has known a song's tempo (from a host or a project)
+    std::atomic<double> restored{0};                   // a restored project's tempo, its echo on the way from the room's thread
+    std::atomic<double> askTempo{124};                 // the echo the room's thread is asked to make
+    std::atomic<int> askTime{2};
+    std::atomic<bool> hallNow{false}, echoNow{false};  // for the room's thread: make these at once
     float lastHeight = -1;
     bool pedal = false, bypassed = false, fresh = true;
     std::atomic<bool> missed{false};           // a request from the face did not fit the queue
@@ -119,6 +126,7 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     void release();                            // every note, the pedal and the wheel
     void roomNow();
     void roomAsk(bool first);
+    void echoRule(bool first);
     std::bitset<128> down, sustained;
     std::array<std::atomic<float> *, 19> raw{};
 

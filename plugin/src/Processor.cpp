@@ -278,7 +278,10 @@ void RiemannProcessor::getStateInformation(juce::MemoryBlock &to)
     state.setProperty("program", program.load(), nullptr);
     state.setProperty("follow", follow.load(), nullptr);
     state.setProperty("up", up.load(), nullptr);
-    state.setProperty("tempo", double(tempo.load()), nullptr); // the song's, as last heard: a reopened project has its echo at once
+    if (heard.load()) // the song's, as last heard: a reopened project has its echo at once
+        state.setProperty("tempo", double(tempo.load()), nullptr);
+    else
+        state.removeProperty("tempo", nullptr);
     juce::StringArray steps;
     for (int s : progression)
         steps.add(juce::String(s));
@@ -314,7 +317,12 @@ void RiemannProcessor::setStateInformation(const void *data, int size)
     const double bpm = state.getProperty("tempo", 0.0);
     if (std::isfinite(bpm) && bpm > 20 && bpm < 999)
     {
-        tempo = float(bpm);
+        const double b = double(float(bpm));
+        tempo = float(b);
+        heard = true;
+        askTime = patch().etime;
+        askTempo = b;
+        restored = b;
         hallNow = true;
         echoNow = true;
         notify();
@@ -348,11 +356,15 @@ void RiemannProcessor::prepareToPlay(double sampleRate, int)
     roomTempo = tempo.load();
     next->room.setHall(roomHall);
     next->room.setEcho(roomTime, 60.0 / roomTempo / 4);
-    madeHall = roomHall;
-    madeTime = roomTime;
-    madeTempo = roomTempo;
-    madeHallId = next->room.hallMade();
+    madeHall = askedHall = roomHall;
+    echoTime = roomTime;
+    echoTempo = roomTempo;
+    echoAskedAt = -1e9;
+    lastBpm = -1;
+    bpmSince = 0;
     madeEchoId = next->room.echoMade();
+    guessed = !heard.load();
+    restored = 0;
     hallNow = echoNow = false;
     inst = std::move(next);
     lastHeight = raw[0]->load();
@@ -362,84 +374,103 @@ void RiemannProcessor::prepareToPlay(double sampleRate, int)
     pedal = false;
 }
 
-/** the hall and the echo the settings ask for, made at once if they are not the ones playing (the caller is not in a hurry) */
+/** An export: the hall the settings ask for, made here and now if it is not the one playing */
 void RiemannProcessor::roomNow()
 {
     std::lock_guard<std::mutex> lock(roomLock);
-    const Patch p = patch();
-    const double hall = hallSeconds(p.size), bpm = tempo.load();
+    const double hall = hallSeconds(inst->patch.size);
     if (std::abs(hall - roomHall) > 1e-6)
     {
         inst->room.setHall(hall);
         roomHall = hall;
     }
-    if (p.etime != roomTime || std::abs(bpm - roomTempo) > 0.005)
-    {
-        inst->room.setEcho(p.etime, 60.0 / bpm / 4);
-        roomTime = p.etime;
-        roomTempo = bpm;
-    }
 }
 
-/** In real time the sound's thread never makes a response: it asks the room's thread, and wakes it at once. Right
-    after prepareToPlay, a hall or echo made for other settings than the song's (a new instance knows 124 bpm) is
-    silent until the room's thread has made the right one, which then fades in. */
+/** Real time: the sound's thread never makes a hall; it wakes the room's thread when the size changes, and right after
+    prepareToPlay asks for one at once if the song's size is not the one made (the old hall sounds until then). */
 void RiemannProcessor::roomAsk(bool first)
 {
-    const double hall = hallSeconds(inst->patch.size), bpm = tempo.load();
-    const int time = inst->patch.etime;
-    if (first)
-    {
-        const bool hallWrong = std::abs(hall - madeHall) > 1e-6, echoWrong = time != madeTime || std::abs(bpm - madeTempo) > 0.005;
-        inst->room.hold(hallWrong ? madeHallId : 0, echoWrong ? madeEchoId : 0);
-        if (hallWrong)
-            hallNow = true;
-        if (echoWrong)
-            echoNow = true;
-    }
-    if (first || hall != askedHall || time != askedTime || bpm != askedTempo)
+    const double hall = hallSeconds(inst->patch.size);
+    if (first && std::abs(hall - madeHall) > 1e-6)
+        hallNow = true;
+    if (first || hall != askedHall)
     {
         askedHall = hall;
-        askedTime = time;
-        askedTempo = bpm;
         notify();
     }
 }
 
-/** The room's responses are long: a new hall size, echo time or tempo is worked out here, off the sound's thread. The
-    sound's thread wakes it when one changes; it makes the new one once the setting has rested 120 ms (a knob being
-    turned, a tempo ramp), or at once when the room has nothing right to play or a project was just restored. */
+/** When the echo is made anew, by the song's own clock and the same in an export as in real time: at once for a new
+    echo time, or right after prepareToPlay for a tempo it was not made for; while the tempo moves, at most every 100 ms
+    and only when it is 0.5% away from the echo's; once the tempo has stood still for 100 ms, for its exact value. An
+    export makes it on the spot; in real time the room's thread makes it, and the echo playing sounds on until the new
+    one takes over what it has heard (dsp/room.cpp). Only an echo that was a guess (a new instance knows 124 bpm) is
+    silent until the right one is there. */
+void RiemannProcessor::echoRule(bool first)
+{
+    const double now = inst->seconds(), bpm = tempo.load();
+    const int time = inst->patch.etime;
+    const bool live = !isNonRealtime();
+    if (const double r = restored.exchange(0); live && r > 0) // a restored project: its echo is on the way
+    {
+        echoTempo = r;
+        echoTime = askTime.load();
+        echoAskedAt = now;
+    }
+    if (bpm != lastBpm)
+    {
+        lastBpm = bpm;
+        bpmSince = now;
+    }
+    const bool wrong = time != echoTime || std::abs(bpm - echoTempo) > 0.005, due = now - echoAskedAt > 0.1 - 1e-9;
+    if (first && live && guessed && wrong)
+        inst->room.hold(madeEchoId);
+    if (!(time != echoTime || (first && wrong) || (due && std::abs(bpm / echoTempo - 1) > 0.005) || (due && wrong && now - bpmSince > 0.1 - 1e-9)))
+        return;
+    echoTime = time;
+    echoTempo = bpm;
+    echoAskedAt = now;
+    if (live)
+    {
+        askTime = time;
+        askTempo = bpm;
+        echoNow = true;
+        notify();
+        return;
+    }
+    std::lock_guard<std::mutex> lock(roomLock);
+    inst->room.setEcho(time, 60.0 / bpm / 4);
+    roomTime = time;
+    roomTempo = bpm;
+}
+
+/** The room's responses are long: they are made here, off the sound's thread. A new hall once its size has rested
+    120 ms (a knob being turned), or at once when asked; an echo when the sound's thread asks for one (`echoRule`). */
 void RiemannProcessor::run()
 {
-    double seenHall = -1, seenTempo = -1;
-    int seenTime = -1;
+    double seenHall = -1;
     while (!threadShouldExit())
     {
         wait(120);
         std::lock_guard<std::mutex> lock(roomLock);
         if (!inst)
             continue;
-        const Patch p = patch();
-        const double hall = hallSeconds(p.size), bpm = tempo.load();
-        const bool nowHall = hallNow.exchange(false), nowEcho = echoNow.exchange(false);
-        const bool still = hall == seenHall && p.etime == seenTime && bpm == seenTempo;
+        const double hall = hallSeconds(patch().size);
+        const bool nowHall = hallNow.exchange(false), still = hall == seenHall;
         seenHall = hall;
-        seenTime = p.etime;
-        seenTempo = bpm;
         if ((nowHall || still) && std::abs(hall - roomHall) > 1e-6)
         {
             inst->room.setHall(hall);
             roomHall = hall;
         }
-        if ((nowEcho || still) && (p.etime != roomTime || std::abs(bpm - roomTempo) > 0.005))
+        if (echoNow.exchange(false))
         {
-            inst->room.setEcho(p.etime, 60.0 / bpm / 4);
-            roomTime = p.etime;
+            const int time = askTime.load();
+            const double bpm = askTempo.load();
+            inst->room.setEcho(time, 60.0 / bpm / 4);
+            roomTime = time;
             roomTempo = bpm;
         }
-        // one held silent at the start that is the last made and right after all (the setting went back): it plays
-        if (nowHall || nowEcho)
-            inst->room.release(inst->room.hallMade(), inst->room.echoMade());
     }
 }
 
@@ -548,7 +579,11 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
         if (auto pos = head->getPosition())
         {
             if (auto bpm = pos->getBpm(); bpm && *bpm > 20 && *bpm < 999)
+            {
                 t.tempo = *bpm;
+                if (!heard.load(std::memory_order_relaxed))
+                    heard = true;
+            }
             if (auto q = pos->getPpqPosition())
             {
                 t.quarters = *q;
@@ -562,6 +597,7 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
         roomNow();
     else
         roomAsk(fresh);
+    echoRule(fresh);
     fresh = false;
     inst->at(t);
 

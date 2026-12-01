@@ -1066,7 +1066,8 @@ int bounce()
         const double d = compare(played, exported, at);
         check(fmt("a project saved at 90 bpm, restored %s prepareToPlay, played 200 ms later at 90 bpm with a note on the very first sample, against the same exported: %.1f dB apart%s", prepareFirst ? "after" : "before", d, at >= 0 ? fmt(" from %.2f s on", at).c_str() : ""), d < -90);
     }
-    // a project saved before the tempo was in the state loads as before: every setting, and the tempo the instance knew
+    // a project saved before the tempo was in the state loads as before: every setting, and no tempo taken from it (the
+    // instance saves none until it has heard one, as a new one)
     {
         auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), int(saved.getSize()));
         const bool had = xml && std::abs(xml->getDoubleAttribute("tempo") - 90) < 1e-3;
@@ -1091,7 +1092,7 @@ int bounce()
         m.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(110)), 0);
         s.run(512, m);
         const float peak = s.render(1);
-        check(fmt("a project saved without the tempo: every setting back, the tempo the instance knew kept (%.0f bpm), and it plays (peak %.2f)", knew, peak), had && same && std::abs(knew - 124) < 1e-3 && peak > 0.01f && s.bad == 0);
+        check(fmt("a project saved without the tempo: every setting back, no tempo taken from it (%s), and it plays (peak %.2f)", knew < 0 ? "none saved again" : "one saved again", peak), had && same && knew < 0 && peak > 0.01f && s.bad == 0);
     }
     return failures;
 }

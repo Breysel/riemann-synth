@@ -41,7 +41,7 @@ jobs:
       - name: Build
         run: |
           cmake -S tests/stress -B build-stress -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-stress --target stress clip-timing
+          cmake --build build-stress --target stress clip-timing export-ramp
       # every check runs, whatever the one before it said; the job is red if any of them is
       - name: Chords drawn in a clip (the arp's and pulse's first note of each new chord)
         if: success() || failure()
@@ -64,6 +64,9 @@ jobs:
       - name: Inserted while the song plays at 90 bpm (the worst block, the echo within 200 ms)
         if: success() || failure()
         run: $S insert
+      - name: An export and a song played while the tempo ramps (the echo, the cost, two exports the same)
+        if: success() || failure()
+        run: build-stress/export-ramp_artefacts/Release/export-ramp
       - name: Notes at once with fast notes and a long release
         if: success() || failure()
         run: $S cap

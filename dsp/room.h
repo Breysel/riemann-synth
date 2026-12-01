@@ -54,6 +54,9 @@ class Convolver
     static int lead(const std::vector<float> &response); // silent samples at the start
     /** the partition a response gets when `wanted` is asked for */
     static int fit(const std::vector<float> &response, int wanted);
+    /** A fresh one takes over what `from` (same partition) has heard, and goes on from there with its own response:
+        until the next partition it hands out what `from` would have, then its own answer to all that input. */
+    void takeOver(const Convolver &from);
 
   private:
     struct Fft;
@@ -83,22 +86,11 @@ class Room
     void setEcho(double sixteenths, double secondsPerSixteenth);
     /** True once the responses asked for are the ones playing. */
     bool settled() const { return !hallNext.load() && !echoNext.load(); }
-    /** The last hall and echo handed over, by number (counting from 1), for `hold`. */
-    int hallMade() const { return lastHall.load(); }
+    /** The last echo handed over, by number (counting from 1), for `hold`. */
     int echoMade() const { return lastEcho.load(); }
-    /** On the sound's thread: the hall or echo of that number (0: none) is silent, made for what the song no longer
-        asks; the next one comes in through the fade a swap uses. */
-    void hold(int hallNumber, int echoNumber)
-    {
-        hallHeld = hallNumber;
-        echoHeld = echoNumber;
-    }
-    /** Any thread: the hall or echo of that number, if held, turned out right after all (the setting went back): it plays. */
-    void release(int hallNumber, int echoNumber)
-    {
-        hallHeld.compare_exchange_strong(hallNumber, 0);
-        echoHeld.compare_exchange_strong(echoNumber, 0);
-    }
+    /** On the sound's thread: the echo of that number (0: none) is silent, made for a tempo the song doesn't have (a
+        new instance's guess); it neither sounds nor listens, and the next one comes in through the fade a swap uses. */
+    void hold(int echoNumber) { echoHeld = echoNumber; }
 
     /** In place, any number of samples. `smooth` off: levels jump (an offline render, as the web version's). */
     void process(float *left, float *right, int count, bool smooth = true);
@@ -120,11 +112,15 @@ class Room
     int part;                          // the partition for this rate
     std::unique_ptr<Stereo> hall, echoes;
     std::atomic<Stereo *> hallNext{nullptr}, echoNext{nullptr}, hallOld{nullptr}, echoOld{nullptr};
-    std::atomic<int> made{0}, lastHall{0}, lastEcho{0}, hallHeld{0}, echoHeld{0};
+    std::atomic<int> made{0}, lastEcho{0}, echoHeld{0};
+    // A new echo while one plays and listens takes over what it has heard, and the two cross-fade: the old one runs on
+    // until its last partition is out and 256 samples more. So the repeats of what was played carry on through a change.
+    std::unique_ptr<Stereo> echoFading;
+    int fadeAt = 0, fadeLength = 0;
     double hallLevel = -1, echoLevel = -1;
     float hallDuck = 1, echoDuck = 1;
     bool echoIdle = false, hallIdle = false;
-    std::vector<float> el, er, hl, hr;
+    std::vector<float> el, er, hl, hr, fl, fr;
 };
 
 } // namespace riemann

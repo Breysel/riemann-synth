@@ -73,8 +73,12 @@ jobs:
 
       - name: pluginval
         run: |
-          curl -sSL -o pluginval.zip "$PLUGINVAL/pluginval_Linux.zip"
-          echo "$PLUGINVAL_SHA_LINUX  pluginval.zip" | sha256sum -c -
+          # a download sometimes arrives broken: tried again up to three times, each held to the same checksum
+          for try in 1 2 3 4; do
+            curl -sSL -o pluginval.zip "$PLUGINVAL/pluginval_Linux.zip" && echo "$PLUGINVAL_SHA_LINUX  pluginval.zip" | sha256sum -c - && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            echo "pluginval download $try did not arrive whole, trying again"; sleep 10
+          done
           unzip -q pluginval.zip
           xvfb-run -a ./pluginval --strictness-level 10 --validate "build/RiemannSynth_artefacts/Release/VST3/Riemann Synth.vst3"
 
@@ -127,8 +131,12 @@ jobs:
 
       - name: pluginval and auval
         run: |
-          curl -sSL -o pluginval.zip "$PLUGINVAL/pluginval_macOS.zip"
-          echo "$PLUGINVAL_SHA_MAC  pluginval.zip" | shasum -a 256 -c -
+          # a download sometimes arrives broken: tried again up to three times, each held to the same checksum
+          for try in 1 2 3 4; do
+            curl -sSL -o pluginval.zip "$PLUGINVAL/pluginval_macOS.zip" && echo "$PLUGINVAL_SHA_MAC  pluginval.zip" | shasum -a 256 -c - && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            echo "pluginval download $try did not arrive whole, trying again"; sleep 10
+          done
           unzip -q pluginval.zip
           PV=pluginval.app/Contents/MacOS/pluginval
           "$PV" --strictness-level 10 --skip-gui-tests --validate "$ART/VST3/$NAME.vst3"
@@ -288,8 +296,12 @@ jobs:
       - name: pluginval
         shell: bash
         run: |
-          curl -sSL -o pluginval.zip "$PLUGINVAL/pluginval_Windows.zip"
-          echo "$PLUGINVAL_SHA_WINDOWS  pluginval.zip" | sha256sum -c -
+          # a download sometimes arrives broken: tried again up to three times, each held to the same checksum
+          for try in 1 2 3 4; do
+            curl -sSL -o pluginval.zip "$PLUGINVAL/pluginval_Windows.zip" && echo "$PLUGINVAL_SHA_WINDOWS  pluginval.zip" | sha256sum -c - && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            echo "pluginval download $try did not arrive whole, trying again"; sleep 10
+          done
           unzip -q pluginval.zip
           ./pluginval.exe --strictness-level 10 --skip-gui-tests --validate "$ART/VST3/Riemann Synth.vst3"
 
