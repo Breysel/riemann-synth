@@ -239,7 +239,8 @@ jobs:
           ID=$(grep -m1 -E "^ *id:" notary.txt | awk '{print $2}')
           if grep -q "status: Accepted" notary.txt; then
             xcrun stapler staple "$PKG"
-            spctl --assess --type install -vv "$PKG" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+            # Gatekeeper's own word on the stapled installer; its refusal fails the build (a pipe alone would hide it)
+            ( set -o pipefail; spctl --assess --type install -vv "$PKG" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" )
             echo "Mac: notarised by Apple, and the ticket is stapled to the installer." | tee -a signing.txt >> "$GITHUB_STEP_SUMMARY"
           elif grep -qE "status: (Invalid|Rejected)" notary.txt; then
             xcrun notarytool log "$ID" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" || true
@@ -344,15 +345,19 @@ jobs:
             echo "Riemann Synth: VST3 and AU for macOS (Apple and Intel chips), VST3 for 64-bit Windows. A beta."
             echo
             echo "- **Mac:** open the .pkg. It installs into /Library/Audio/Plug-Ins (VST3 and Components). Needs macOS 13 or newer; on macOS 11 and 12, Safari 16 or newer (the plugin's window is drawn by the system's WebKit). $(sed 's/^Mac: //' out/signing.txt | tr '\n' ' ')"
-            echo "- **Windows:** run the .exe. It installs into Common Files\\VST3. The installer is not signed: Windows shows \"Windows protected your PC\", then More info, Run anyway (a PC with Smart App Control switched on refuses it). The window needs Microsoft's WebView2, which Windows 11 has and Windows 10 gets with Edge. It is an x64 plugin: it does not load in a native Arm64 host."
-            echo "- **Sample rates:** made for 44.1 to 96 kHz. At 176.4 and 192 kHz most presets are too heavy for now, and at 96 kHz use a buffer of 128 samples or more."
+            echo "- **Windows:** run the .exe. It installs into Common Files\\VST3. The installer is not signed: Windows shows \"Windows protected your PC\", then More info, Run anyway (a PC with Smart App Control switched on refuses it). The window needs Microsoft's WebView2, which Windows 11 has and Windows 10 gets with Edge. It is an x64 plugin: it does not load in a native Arm64 host. In Ableton Live: Settings, Plug-Ins, switch on the VST3 system folders, then Rescan."
+            echo "- **Sample rates:** made for 44.1 to 96 kHz. At 176.4 and 192 kHz most presets are too heavy for now, and at 88.2 and 96 kHz use a buffer of 128 samples or more."
             echo "- **Removing it:** on a Mac delete \"Riemann Synth.vst3\" and \"Riemann Synth.component\" from /Library/Audio/Plug-Ins, then \`sudo pkgutil --forget club.brumm.riemann-synth\`; on Windows use Apps, Installed apps."
             echo
             echo "Free software, GPL-3.0-or-later; it contains JUCE under the AGPL-3.0 and other parts listed in THIRD_PARTY_NOTICES.md (also inside the plugin). Built from this repository at ${GITHUB_SHA} with JUCE 8.0.15 (${JUCE}) and the WebView2 SDK 1.0.2903.40. To get that source: \`git clone --recurse-submodules https://github.com/${GITHUB_REPOSITORY}\`, then \`git checkout ${GITHUB_SHA}\`."
             echo
+            echo "In a host the plugin is listed under its maker, Daniel Breyer."
+            echo
             echo "parity.txt: every preset rendered by the web version and by the plugin's sound code, compared."
+            echo "SHA256SUMS: the checksums of the two installers."
           } > notes.md
           cat notes.md
+          (cd out && sha256sum *.pkg *.exe | tee SHA256SUMS)
       - name: A tag is a public release, and stays
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -360,7 +365,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           PRE=""; case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease";; esac
-          gh release create "$GITHUB_REF_NAME" out/*.pkg out/*.exe out/parity.txt LICENSE THIRD_PARTY_NOTICES.md --verify-tag $PRE \
+          gh release create "$GITHUB_REF_NAME" out/*.pkg out/*.exe out/SHA256SUMS out/parity.txt LICENSE THIRD_PARTY_NOTICES.md --verify-tag $PRE \
             --title "Riemann Synth ${GITHUB_REF_NAME#v}" --notes-file notes.md
       - name: On main, the newest build as the draft "beta-build"
         if: github.ref == 'refs/heads/main'
@@ -373,5 +378,5 @@ jobs:
             [ "$(gh release view beta-build --json isDraft -q .isDraft)" = true ] || { echo "::error::The release beta-build has been published. This job only replaces a draft; public releases come from tags."; exit 1; }
             gh release delete beta-build --yes
           fi
-          gh release create beta-build out/*.pkg out/*.exe out/parity.txt LICENSE THIRD_PARTY_NOTICES.md --draft --target "$GITHUB_SHA" \
+          gh release create beta-build out/*.pkg out/*.exe out/SHA256SUMS out/parity.txt LICENSE THIRD_PARTY_NOTICES.md --draft --target "$GITHUB_SHA" \
             --title "Build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7}), not public" --notes-file notes.md
