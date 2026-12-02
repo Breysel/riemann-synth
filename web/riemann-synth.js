@@ -591,9 +591,17 @@
       $("#wavRing").setAttribute("stroke-dasharray", `${((100 * s) / 30).toFixed(1)} 100`);
     }
   }
-  // the picture runs on the page's clock; a note lined up on the sound's clock is converted
+  // The picture runs on the page's clock; a note lined up on the sound's clock is converted to when it is heard. The
+  // browser says when one of its samples reaches the speaker (getOutputTimestamp): without it a phone or Bluetooth
+  // headphones would show a note 40 to 200 ms before it sounds. A note without a time starts in the next render.
   const nowA = () => performance.now() / 1000;
-  const toPage = (at) => (ctx && at !== undefined ? nowA() + (at - ctx.currentTime) : nowA());
+  function toPage(at) {
+    if (!ctx) return nowA();
+    if (at === undefined) at = ctx.currentTime;
+    const o = ctx.getOutputTimestamp?.(), lag = o ? ctx.currentTime - o.contextTime : -1, now = nowA();
+    if (o && o.contextTime > 0 && lag >= 0 && lag < 1 && Math.abs(o.performanceTime / 1000 - now) < 1) return o.performanceTime / 1000 + (at - o.contextTime);
+    return now + (at - ctx.currentTime) + (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
+  }
   function onset(midi, at, len, t = toPage(at)) {
     let i = S.onsets.length; while (i > 0 && S.onsets[i - 1].at > t) i--;
     S.onsets.splice(i, 0, { midi, at: t });
@@ -1098,37 +1106,58 @@
   cv.addEventListener("pointerup", sEnd); cv.addEventListener("pointercancel", sEnd);
 
   // ---------- Mika: as in Beat + Bass, a squash for the beat and a hop of the hat ----------
+  // A nod and a hop are each anchored to the moment they follow (a note heard, a prime arriving), not to the frame the
+  // face learns of it: looked ahead, they start on the frame nearest that moment (half a frame either side); a note the
+  // plugin tells of late starts its move partway through, as if seen on time.
   const mika = $("#mika"), calm = matchMedia("(prefers-reduced-motion: reduce)");
-  let lastNod = 0, primeDone = new Set();
-  function nod() {
-    const t = performance.now(); if (calm.matches || t - lastNod < 140) return; lastNod = t;
-    mika.animate([{ transform: "translateY(2px) scale(1.06,.93)" }, { transform: "none" }], { duration: 200, easing: "ease-out" });
+  let lastNod = -1e9, nodFor = -1e9, primeDone = new Set(), hops = [], frameLen = 1 / 60, lastFrame = 0;
+  const AHEAD = 1.5;                                      // frames looked ahead
+  function anchored(el, keys, ms, at) {
+    const a = el.animate(keys, { duration: ms, easing: "ease-out" });
+    if (at !== undefined) a.startTime = Math.max(at - frameLen / 2, nowA() - 0.06) * 1000;
+    return a;
+  }
+  function nod(at) {
+    if (calm.matches || at - lastNod < 0.14) return; lastNod = at;
+    anchored(mika, [{ transform: "translateY(2px) scale(1.06,.93)" }, { transform: "none" }], 200, at);
   }
   let tipT = 0;
   function tip(dir) {
     const t = performance.now(); if (calm.matches || t - tipT < 260) return; tipT = t;
     mika.animate([{ transform: "none" }, { transform: `rotate(${dir * 9}deg)` }, { transform: "none" }], { duration: 420, easing: "ease-in-out" });
   }
-  function hop() {
+  function hop(at) {
     if (calm.matches) return;
-    for (const h of mika.querySelectorAll("svg")) h.animate([{ transform: "translateY(-5px) rotate(-6deg)" }, { transform: "none" }], { duration: 190, easing: "ease-out" });
+    for (const h of mika.querySelectorAll("svg")) hops.push(anchored(h, [{ transform: "translateY(-5px) rotate(-6deg)" }, { transform: "none" }], 190, at));
   }
   /** the hat hops when a prime arrives inside the note on screen: at T · ln p / 2πf after it starts, when the voices start in step */
   function primesArriving(now) {
     if (P.phase < 0.85 || !sounding()) return;
-    const tau = now - S.show.at, f = hz(S.show.midi);
+    const f = hz(S.show.midi);
     for (const p of [2, 3, 5, 7]) {
-      const t = (heightFor(S.height, f) * Math.log(p)) / (TAU * f);
-      if (t < 4 && tau >= t && !primeDone.has(p)) { primeDone.add(p); if (tau - t < 0.1) hop(); }
+      const t = (heightFor(S.height, f) * Math.log(p)) / (TAU * f), at = S.show.at + t;
+      // a prime already passed (Height moved under it) hops at once, as before
+      if (t < 4 && at <= now + AHEAD * frameLen && !primeDone.has(p)) { primeDone.add(p); if (now - at < 0.1) hop(at > now - frameLen ? at : undefined); }
     }
   }
 
   // ---------- the clock of the picture ----------
-  function frame() {
+  function frame(ts) {
     const now = nowA();
+    if (ts - lastFrame > 4 && ts - lastFrame < 50) frameLen += 0.1 * ((ts - lastFrame) / 1000 - frameLen);
+    lastFrame = ts;
+    // he nods on each new note (a chord is one), looked ahead to the frame nearest it
+    for (const o of S.onsets) {
+      if (o.at > now + AHEAD * frameLen) break;
+      if (!o.nod) { o.nod = true; if (o.at > nodFor + 0.02) { nodFor = o.at; nod(o.at); } }
+    }
     while (S.onsets.length && S.onsets[0].at <= now + 0.005) {
       const o = S.onsets.shift();
-      if (o.at > S.show.at + 0.02) { S.show = { midi: o.midi, at: o.at }; primeDone = new Set(); nod(); }
+      if (o.at > S.show.at + 0.02) {
+        S.show = { midi: o.midi, at: o.at }; primeDone = new Set();
+        for (const a of hops) if (a.startTime > o.at * 1000) a.cancel();      // a prime of the last note, after this one began
+        hops = [];
+      }
       else if (o.midi > S.show.midi) S.show.midi = o.midi;
       dirty = true;
     }
@@ -1176,6 +1205,7 @@
     const near = (a, b) => Math.abs(a - b) <= 1e-4 * Math.max(1, Math.abs(a), Math.abs(b));
     return [...SOUND, ...FX].every((k) => near(+P[k], +pr.p[k])) && S.up === pr.p.up && S.groove === pr.p.groove && Object.keys(pr.p.arp).every((k) => S.arp[k] === pr.p.arp[k]);
   }
+  let transit = [];
   function fromPlugin(m) {
     applying = true;
     try {
@@ -1200,7 +1230,15 @@
         if (m.t === "state") { linked = true; const pr = byId(S.preset); status(pr ? pr.say : "Play a note, or press Play.", "ok", true); }
       } else if (m.t === "now") {
         // the notes that started since the last word, and where the plugin is
-        for (const [midi, wait, len] of m.hits ?? []) onset(midi, undefined, len, nowA() + wait);
+        // `sent` is the plugin's clock: the fastest message of the last 3 s shows what the two clocks are apart, and
+        // anything this one took beyond that is taken off its notes' times
+        let late = 0;
+        if (m.sent !== undefined) {
+          const t = performance.now(), off = t - m.sent;
+          transit = transit.filter(([at]) => t - at < 3000); transit.push([t, off]);
+          late = (off - Math.min(...transit.map(([, o]) => o))) / 1000;
+        }
+        for (const [midi, wait, len] of m.hits ?? []) onset(midi, undefined, len, nowA() - late + wait);
         S.notes = m.notes;
         if (S.playing !== !!m.playing) { S.playing = !!m.playing; playView(); }
         if (m.wheel > 0 && Math.abs(m.wheel - S.height) > 1e-6) { tip(m.wheel > S.height ? 1 : -1); S.height = m.wheel; S.preset = ""; S.auto = performance.now() + 900; presetView(); knobView("height"); }

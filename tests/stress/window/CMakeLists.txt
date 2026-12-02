@@ -29,3 +29,9 @@ target_sources(window-stress PRIVATE window_stress.cpp)
 target_link_libraries(window-stress PRIVATE RiemannSynth riemann-dsp juce::juce_audio_utils juce::juce_gui_extra)
 # as the root CMakeLists does for its targets: JUCE's web view on Linux needs its helper process
 juce_link_with_embedded_linux_subprocess(window-stress)
+
+# Mika against the sound, in the real window with a host's song running (mika_timing.cpp)
+juce_add_gui_app(mika-timing PRODUCT_NAME "mika-timing" NEEDS_WEB_BROWSER TRUE)
+target_sources(mika-timing PRIVATE mika_timing.cpp)
+target_link_libraries(mika-timing PRIVATE RiemannSynth riemann-dsp juce::juce_audio_utils juce::juce_gui_extra)
+juce_link_with_embedded_linux_subprocess(mika-timing)

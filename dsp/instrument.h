@@ -51,11 +51,13 @@ struct Transport
     double quarters = 0, tempo = 124; // the position in quarter notes, quarter notes a minute
 };
 
-/** A note the groove (or a hand) starts, for the picture: which, in how many seconds, for how long. */
+/** A note the groove (or a hand) starts, for the picture: which, in how many seconds, for how long; `at`, the synth's
+    own second it starts on, and `ms`, when it is heard on the computer's clock (the plugin fills that in). */
 struct Shown
 {
     int midi = 69;
     float in = 0, seconds = 0;
+    double at = 0, ms = 0;
 };
 
 class Instrument
@@ -64,7 +66,7 @@ class Instrument
     Instrument(const zeta::Zeros &zeros, double sampleRate) : synth(zeros, sampleRate), room(sampleRate), sr(sampleRate)
     {
         player.post = [this](const Event &e) { synth.post(e); };
-        player.shown = [this](const Hit &h) { hits.push({h.midi, float(h.at - synth.seconds()), float(h.seconds)}); };
+        player.shown = [this](const Hit &h) { hits.push({h.midi, float(h.at - synth.seconds()), float(h.seconds), h.at}); };
     }
 
     Patch patch;          // what the knobs say: read at every block of 128

@@ -22,7 +22,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         while (synth.hits.pop(old)) // notes from before this window opened
         {
         }
-        startTimerHz(30);
+        startTimerHz(120); // a note is told within 8 ms of being made, before it is heard at a buffer of 512 (10.7 ms at 48 kHz)
     }
     ~Face() override
     {
@@ -230,7 +230,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
                 seen(name);
     }
 
-    /** thirty times a second: the notes that started, and anything the host changed */
+    /** 120 times a second: the notes that started, and anything the host changed */
     void timerCallback() override
     {
         if (!ready)
@@ -257,10 +257,13 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             }
             tell(m);
         }
+        // each note with the seconds until it is heard, counted from `sent`, this moment on the computer's clock: the
+        // face takes off whatever the message spent on its way (riemann-synth.js, fromPlugin)
         juce::Array<juce::var> hits;
         riemann::Shown s;
+        const double sent = juce::Time::getMillisecondCounterHiRes();
         while (synth.hits.pop(s))
-            hits.add(juce::Array<juce::var>{s.midi, s.in, s.seconds});
+            hits.add(juce::Array<juce::var>{s.midi, (s.ms - sent) / 1000, s.seconds});
         const int notes = synth.notes.load(), playing = synth.playing.load();
         const float wheel = synth.wheelHeight.load();
         const long long tick = synth.tick.load();
@@ -273,6 +276,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         auto *m = new juce::DynamicObject();
         m->setProperty("t", "now");
         m->setProperty("hits", hits);
+        m->setProperty("sent", sent);
         m->setProperty("notes", notes);
         m->setProperty("playing", playing != 0);
         m->setProperty("tick", double(tick));

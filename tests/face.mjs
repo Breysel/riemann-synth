@@ -191,6 +191,115 @@ for (const h of [672, 640, 628, 596]) {
   await close();
 }
 
+// ---------- Mika in time (2 Dec) ----------
+// He nods on every note (a chord is one) and hops his hat when a prime arrives inside the note on screen. Both must land
+// on the frame nearest the moment he follows: a nod on when the note is heard, a hop on when its prime arrives in the
+// sound. A probe records the first animation frame each of his moves is in effect. (Before 2 Dec: on the web page 30 ms
+// early, the output's latency left out; in the plugin's window 10 to 20 ms late and as much again either way.)
+const PROBE = `(() => {
+  const T = (window.__T = { notes: [], moves: [] });
+  const seen = new WeakSet(), raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (cb) => raf((ts) => {
+    cb(ts);
+    const mika = document.querySelector("#rs-mika"); if (!mika) return;
+    for (const a of mika.getAnimations({ subtree: true })) {
+      if (seen.has(a) || !(a.startTime === null || a.startTime <= ts + 0.01)) continue;
+      seen.add(a);
+      const kind = a.effect.target !== mika ? "hop" : a.effect.getKeyframes().some((k) => String(k.transform).includes("rotate")) ? "tip" : "nod", last = T.moves[T.moves.length - 1];
+      if (!(last && last.kind === kind && last.ts === ts)) T.moves.push({ kind, ts });
+    }
+  });
+  // the page's notes, when the browser says they reach the speaker (the render quantum they start in)
+  const Real = window.AudioWorkletNode;
+  if (Real) window.AudioWorkletNode = class extends Real {
+    constructor(ctx, ...a) {
+      super(ctx, ...a);
+      const post = this.port.postMessage.bind(this.port);
+      this.port.postMessage = (m, ...r) => {
+        if (m?.t === "on" && ctx instanceof AudioContext) {
+          const q = 128 / ctx.sampleRate, at = Math.ceil(Math.max(m.at ?? 0, ctx.currentTime) / q - 1e-9) * q, o = ctx.getOutputTimestamp();
+          T.notes.push({ f: m.f, at: o.performanceTime + (at - o.contextTime) * 1000 });
+        }
+        return post(m, ...r);
+      };
+    }
+  };
+})()`;
+/** how far each nod and hop is from its moment, in ms: notes [{ f, at }], the preset's Height, Follow and Phase */
+function inTime(notes, moves, { height, follow, phase }, from, to) {
+  const groups = [];
+  for (const n of [...notes].sort((a, b) => a.at - b.at)) { const g = groups[groups.length - 1]; if (g && n.at <= g.at + 20) g.f = Math.max(g.f, n.f); else groups.push({ at: n.at, f: n.f }); }
+  const due = { nod: [], hop: [] };
+  let last = -1e9;
+  groups.forEach((g, i) => {
+    if (g.at - last >= 140) { due.nod.push(g.at); last = g.at; }
+    const next = groups[i + 1]?.at ?? Infinity, H = follow > 0.5 ? Math.min(Math.max((height * g.f) / 440, 14.134725), 5900) : height;
+    if (phase >= 0.85) for (const p of [2, 3, 5, 7]) { const t = (H * Math.log(p)) / (2 * Math.PI * g.f); if (t < 4 && g.at + t * 1000 < next) due.hop.push(g.at + t * 1000); }
+  });
+  const out = {};
+  for (const kind of ["nod", "hop"]) {
+    const m = moves.filter((x) => x.kind === kind && x.ts > from && x.ts < to + 100).map((x) => x.ts), d = due[kind].filter((x) => x > from + 50 && x < to - 100);
+    const off = d.map((x) => m.reduce((b, y) => (Math.abs(y - x) < Math.abs(b) ? y - x : b), 1e9));
+    out[kind] = { due: d.length, made: m.filter((y) => y > from + 50 && y < to - 100).length, mean: off.length ? off.reduce((a, b) => a + b, 0) / off.length : 0, worst: off.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), 0), within: off.length ? off.filter((e) => Math.abs(e) <= 15).length / off.length : 0 };
+  }
+  return out;
+}
+// on average within 8 ms, nine in ten within 15 (a frame the browser drops can push one further), none beyond 40
+const fine = (r) => Object.values(r).every((k) => Math.abs(k.mean) <= 8 && k.within >= 0.9 && Math.abs(k.worst) <= 40 && Math.abs(k.made - k.due) <= 1);
+const say = (r) => Object.entries(r).map(([k, v]) => `${k}s ${v.made} of ${v.due}, ${v.mean.toFixed(1)} ms on average, ${Math.round(v.within * 100)}% within 15, at worst ${v.worst.toFixed(1)}`).join("; ");
+{
+  // the web page: Play on Pluck (stabs), notes against when the browser says they are heard
+  const { page, errors, close } = await open(`${server.url}web/index.html`, { init: PROBE });
+  await page.evaluate(() => document.querySelector("[data-synth]").synth.boot());
+  const set = await page.evaluate(() => { const y = document.querySelector("[data-synth]").synth; y.preset("pluck", false); return { height: y.params.height, follow: y.params.follow, phase: y.params.phase }; });
+  const from = await page.evaluate(() => performance.now());
+  await page.click("#rs-play", { force: true });
+  await page.waitForTimeout(8000);
+  const T = await page.evaluate(() => ({ ...window.__T, to: performance.now() }));
+  const r = inTime(T.notes, T.moves, set, from, T.to - 300);
+  check(`the web page: Mika nods on the notes and hops on the primes as they are heard (${say(r)})`, fine(r) && r.nod.due >= 15 && r.hop.due >= 30, JSON.stringify(r));
+  check("no script error", errors.length === 0, errors.join(" | "));
+  await close();
+}
+{
+  // the plugin's window: a stand-in plays C5 and E flat 5 on every quarter at 124; its sound card takes buffers of 2048,
+  // so each note is made 43 ms before it is heard; it tells the face 120 times a second, and each message is held up
+  // 0 to 15 ms on its way (the face must take that off by the plugin's clock, which here is the page's)
+  const init = () => {
+    const listeners = [];
+    window.__say = (m) => { for (const f of listeners) f(m); };
+    window.__JUCE__ = { backend: { emitEvent() {}, addEventListener: (id, f) => { listeners.push(f); return [id, listeners.length]; }, removeEventListener() {} } };
+  };
+  const { page, errors, close } = await open(`${server.url}plugin/ui/index.html`, { width: 988, height: 681, init });
+  await page.addScriptTag({ content: PROBE });
+  const set = await page.evaluate(() => {
+    const y = document.querySelector("[data-synth]").synth, pr = y.presets.find((x) => x.id === "pluck"), p = pr.p;
+    window.__say({ t: "state", p: { height: p.height, phase: p.phase, width: p.width, shape: p.shape, bright: p.bright, attack: p.attack, decay: p.decay, release: p.release, voices: p.voices, late: p.late, follow: p.follow, reverb: p.reverb, size: p.size, echo: p.echo, etime: p.etime, groove: p.groove, order: p.arp.order, rhythm: p.arp.rhythm, rate: p.arp.rate, oct: p.arp.oct, up: p.up }, preset: "pluck", prog: [1, 6, 3, 7], held: [], hold: false, playing: true });
+    return { height: y.params.height, follow: y.params.follow, phase: y.params.phase };
+  });
+  const T = await page.evaluate(() => new Promise((done) => {
+    const start = performance.now() + 300, beat = 60000 / 124, ahead = 2048 / 48, notes = [], made = [];
+    let k = 0, rnd = 7;
+    const random = () => ((rnd = (Math.imul(rnd, 1664525) + 1013904223) >>> 0) / 4294967296);
+    const sound = setInterval(() => { while (start + k * beat <= performance.now() + ahead) { const at = start + k * beat, m = k % 2 ? 75 : 72; made.push([m, at]); notes.push({ f: 440 * 2 ** ((m - 69) / 12), at }); k++; } }, 5);
+    const tell = setInterval(() => {
+      if (!made.length) return;
+      const sent = performance.now(), hits = made.splice(0).map(([m, at]) => [m, (at - sent) / 1000, 0.15]);
+      setTimeout(() => window.__say({ t: "now", hits, notes: 1, playing: true, tick: 0, wheel: -1, sent }), random() * 15);
+    }, 1000 / 120);
+    setTimeout(() => { clearInterval(sound); clearInterval(tell); done({ notes, moves: window.__T.moves, from: start - 100, to: performance.now() - 300 }); }, 8000);
+  }));
+  const r = inTime(T.notes, T.moves, set, T.from, T.to);
+  check(`the plugin's window: Mika nods on the plugin's notes and hops on their primes as they are heard (${say(r)})`, fine(r) && r.nod.due > 10 && r.hop.due > 10, JSON.stringify(r));
+  // reduced motion keeps him still
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() => { window.__T.moves.length = 0; const t = performance.now(); window.__say({ t: "now", hits: [[72, 0.02, 0.2], [75, 0.3, 0.2]], notes: 1, playing: true, tick: 0, wheel: 3000, sent: t }); });
+  await page.waitForTimeout(900);
+  check("with reduced motion he keeps still", await page.evaluate(() => window.__T.moves.length === 0 && document.querySelector("#rs-mika").getAnimations({ subtree: true }).length === 0));
+  check("no script error", errors.length === 0, errors.join(" | "));
+  await close();
+}
+
 // the zeros the web version loads are the library's table
 {
   const { readFileSync } = await import("node:fs");

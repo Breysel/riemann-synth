@@ -555,6 +555,8 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
 {
     juce::ScopedNoDenormals quiet;
     const int n = buffer.getNumSamples();
+    // for the picture: when this call began, and the synth's second its first sample is (some may be made already)
+    const double called = juce::Time::getMillisecondCounterHiRes();
     buffer.clear();
     if (!inst || buffer.getNumChannels() < 2)
         return;
@@ -618,6 +620,7 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
     if (missed.exchange(false)) // something the face asked for was lost: nothing may be left ringing
         release();
 
+    const double first = inst->seconds() - inst->waiting() / getSampleRate();
     float *left = buffer.getWritePointer(0), *right = buffer.getWritePointer(1);
     int at = 0;
     for (const auto meta : midiMessages)
@@ -634,9 +637,16 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
         inst->process(left + at, right + at, n - at);
     midiMessages.clear();
 
+    // A host asks for a buffer about one buffer before it plays it: a note is heard that long after this call began,
+    // plus its place in the buffer (the sound card's own few ms after that no plugin can know). The window shows it
+    // then, however late it hears of it.
+    const double ahead = juce::jmax(n, getBlockSize()) / getSampleRate();
     Shown s;
     while (inst->hits.pop(s))
+    {
+        s.ms = called + 1000 * (ahead + s.at - first);
         hits.push(s);
+    }
     notes = inst->synth.notes();
     playing = inst->player.playing() ? 1 : 0;
     held = inst->player.heldCount();
