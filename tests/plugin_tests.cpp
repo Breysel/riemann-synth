@@ -1,9 +1,11 @@
 // The plugin's own code, driven as a host would but without one: its programs and saved state, its knobs' texts,
-// MIDI in, and a preset played through processBlock against the same notes through the plain instrument.
+// MIDI in, a preset played through processBlock against the same notes through the plain instrument, and Play
+// against the host's transport.
 #include "../plugin/src/Processor.h"
 
 #include <juce_events/juce_events.h>
 
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 
@@ -92,9 +94,243 @@ static std::vector<float> clip(const char *preset, const std::vector<int> &notes
     return out;
 }
 
+static int presetAt(const char *id)
+{
+    for (size_t i = 0; i < presets().size(); ++i)
+        if (std::string(presets()[i].id) == id)
+            return int(i);
+    return 0;
+}
+
+/** a host's transport as a test moves it: no position at all (absent), a position without a song (no place in quarter
+    notes, as JUCE's standalone app gives), or a song that runs or stands still */
+struct Host : juce::AudioPlayHead
+{
+    bool absent = false, song = true, playing = false;
+    double bpm = 124, ppq = 0;
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        if (absent)
+            return {};
+        PositionInfo i;
+        i.setBpm(bpm);
+        if (song)
+        {
+            i.setPpqPosition(ppq);
+            i.setIsPlaying(playing);
+            i.setTimeSignature(TimeSignature{4, 4});
+        }
+        return i;
+    }
+};
+
+/** one instance on a host's track, in calls of `size` samples at 48 kHz, the song moved on while it runs: every note
+    the groove starts (seconds from the first call, which note) */
+struct Track
+{
+    std::unique_ptr<RiemannProcessor> p = std::make_unique<RiemannProcessor>();
+    Host host;
+    const double sr = 48000;
+    const int size;
+    long long at = 0;
+    juce::AudioBuffer<float> buffer;
+    std::vector<std::pair<double, int>> hits;
+
+    /** `dry`: no hall and no echo, so what is left after the notes is silence */
+    Track(const char *preset, int block, bool dry = false) : size(block), buffer(2, block)
+    {
+        p->setCurrentProgram(presetAt(preset));
+        if (dry)
+        {
+            p->setByName("reverb", 0);
+            p->setByName("echo", 0);
+        }
+        p->setPlayHead(&host);
+        prepare();
+    }
+    void prepare()
+    {
+        p->setRateAndBufferSizeDetails(sr, size);
+        p->prepareToPlay(sr, size);
+    }
+    double now() const { return double(at) / sr; }
+    /** `seconds` of sound, `midi` in the first call: the loudest sample */
+    float run(double seconds, juce::MidiBuffer midi = {})
+    {
+        float top = 0;
+        for (const long long end = at + (long long)std::llround(seconds * sr); at < end; at += size)
+        {
+            p->processBlock(buffer, midi);
+            midi.clear();
+            Shown s;
+            while (p->hits.pop(s)) // the synth's own second: the song's samples since prepare()
+                hits.push_back({s.at, s.midi});
+            top = std::max({top, buffer.getMagnitude(0, 0, size), buffer.getMagnitude(1, 0, size)});
+            if (host.playing)
+                host.ppq += size / sr * host.bpm / 60;
+        }
+        return top;
+    }
+    int hitsSince(double t) const { return int(std::count_if(hits.begin(), hits.end(), [&](auto &h) { return h.first >= t - 1e-9; })); }
+};
+
+static juce::MidiBuffer chord(bool on)
+{
+    juce::MidiBuffer m;
+    for (int n : {53, 56, 60, 63})
+        m.addEvent(on ? juce::MidiMessage::noteOn(1, n, juce::uint8(100)) : juce::MidiMessage::noteOff(1, n), 0);
+    return m;
+}
+
+/** Play in a host (5 Dec: testers found a synth that played on after the DAW stopped hard to handle). Play means "play
+    the chords": they sound while the host's transport runs, and Play pressed with the host stopped waits for it. Notes
+    held by hand keep the own clock; a host with no transport leaves Play to it. */
+static void playFollowsTheHost()
+{
+    const double sr = 48000;
+    {
+        // pressed while the host stands still: on, waiting, and silent
+        Track a("pad", 512, true);
+        a.p->playing = 1; // Play on the face (Editor.cpp)
+        const float level = a.run(2);
+        check("Play pressed with the host stopped: on and waiting (" + juce::String(a.p->playing.load()) + ", " + juce::String(a.p->waits.load()) + "), no note in 2 s (" + juce::String(int(a.hits.size())) + "), silent (peak " + juce::String(level, 7) + ")",
+              a.p->playing == 1 && a.p->waits == 1 && a.hits.empty() && level < 1e-6f);
+    }
+    {
+        // the host starts in the middle of bar 2: the chords from there on, on the song's sixteenths (an arp in sixteenths)
+        Track b("trance", 128);
+        b.p->playing = 1;
+        b.run(1);
+        const size_t waited = b.hits.size();
+        const double from = b.now(), start = 6.37;
+        b.host.ppq = start;
+        b.host.playing = true;
+        b.run(4);
+        int off = 0;
+        double first = -1;
+        for (auto &[when, midi] : b.hits)
+        {
+            const double q = start + (when - from) * 124 / 60, late = (q - std::floor(q * 4 + 1e-4) / 4) * 60 / 124;
+            if (late < -1 / sr || late > 128 / sr + 1e-9) // a step sounds at the first block that starts on or after it
+                ++off;
+            if (first < 0)
+                first = q;
+        }
+        const int n = int(b.hits.size()), expected = int(std::floor((start + 4 * 124.0 / 60) * 4) - std::floor(start * 4));
+        check("the host starts at quarter 6.37: " + juce::String(n) + " arp notes in 4 s (its sixteenths: " + juce::String(expected) + "), " + juce::String(off) + " off its grid, the first at quarter " + juce::String(first, 3) + " on bar 2's chord (" + (b.hits.empty() ? juce::String("none") : juce::MidiMessage::getMidiNoteName(b.hits[0].second, true, true, 4)) + "), none while it waited",
+              waited == 0 && std::abs(n - expected) <= 1 && off == 0 && std::abs(first - 6.5) < 128 / sr * 124 / 60 && !b.hits.empty() && b.hits[0].second % 12 == 1);
+    }
+    {
+        // the host stops in the middle of a held chord (Supersaw pad: each chord lasts almost a bar), in host buffers of
+        // 512: the chord is let go at once and its tail rings out; then nothing; Play stays on, and plays again with the song
+        Track c("pad", 512, true);
+        c.p->playing = 1;
+        c.host.playing = true;
+        c.run(3); // bar 2's chord began at 1.94 s and would sound until 3.8 s
+        const size_t before = c.hits.size();
+        const int sounding = c.p->notes.load();
+        c.host.playing = false;
+        const double stop = c.now(), release = presets()[size_t(presetAt("pad"))].patch.sound.release;
+        c.run(2 * 512 / sr + 1.4 * release);
+        const int left = c.p->notes.load();
+        const double gone = c.now() - stop;
+        c.run(1);
+        const float tail = c.run(2);
+        check("the host stops in the middle of a chord: " + juce::String(sounding) + " notes sounding, " + juce::String(left) + " left " + juce::String(juce::roundToInt(gone * 1000)) + " ms later (two buffers and the release), " + juce::String(int(c.hits.size() - before)) + " new notes in 3 s, then silence (peak " + juce::String(tail, 7) + "), Play still on and waiting",
+              sounding > 0 && left == 0 && c.hits.size() == before && tail < 1e-6f && c.p->playing == 1 && c.p->waits == 1);
+        const double ppq = c.host.ppq, again = c.now();
+        c.host.playing = true;
+        c.run(2.5);
+        const double bar = 4 * std::ceil(ppq / 4 - 1e-9), at = c.hitsSince(again) ? ppq + (c.hits[before].first - again) * 124 / 60 : -1;
+        check("and starts again with the host, from the song's place: the next chord on the next bar line (quarter " + juce::String(at, 3) + ", the bar at " + juce::String(bar, 0) + ")",
+              c.hitsSince(again) > 0 && at >= bar - 1 / sr * 124 / 60 && at < bar + 128 / sr * 124 / 60 && c.p->waits == 0);
+    }
+    for (bool on : {false, true})
+    {
+        // notes held by hand with a groove play on the own clock while the host stands still, Play on or off; let go, quiet
+        Track d("trance", 128);
+        d.p->playing = on ? 1 : 0;
+        d.run(0.5);
+        d.run(2, chord(true));
+        const int held = int(d.hits.size());
+        d.run(0.1, chord(false));
+        const size_t after = d.hits.size();
+        d.run(2);
+        check(juce::String("a chord held by hand on an arp, the host stopped, Play ") + (on ? "on (waiting)" : "off") + ": " + juce::String(held) + " arp notes in 2 s, " + juce::String(int(d.hits.size() - after)) + " after it is let go",
+              held >= 15 && d.hits.size() == after);
+    }
+    for (int kind : {0, 1, 2})
+    {
+        // a host that gives no transport at all: Play runs by itself, or it could never sound
+        Track e("trance", 128);
+        if (kind == 0)
+            e.p->setPlayHead(nullptr);
+        else if (kind == 1)
+            e.host.absent = true;
+        else
+            e.host.song = false;
+        e.p->playing = 1;
+        e.run(2);
+        check(juce::String(kind == 0 ? "no playhead" : kind == 1 ? "a playhead with no position" : "a position with no song in it (JUCE's standalone)") + ", Play on: it runs by itself, " + juce::String(int(e.hits.size())) + " arp notes in 2 s, not waiting",
+              e.hits.size() >= 15 && e.p->waits == 0);
+    }
+    {
+        // saved with the project: Play on comes back on (waiting while the host stands still, playing once it runs, and
+        // through a new prepareToPlay); a project from before 5 Dec has no Play in it and loads with Play off
+        Track f("pad", 512);
+        f.p->playing = 1;
+        juce::MemoryBlock saved;
+        f.p->getStateInformation(saved);
+        Track g("trance", 512); // the instance was something else before
+        g.p->setStateInformation(saved.getData(), int(saved.getSize()));
+        g.prepare();
+        const bool back = g.p->playing == 1 && g.p->getCurrentProgram() == presetAt("pad");
+        g.run(1);
+        const size_t quiet = g.hits.size();
+        g.host.playing = true;
+        g.run(2.5);
+        const size_t playing = g.hits.size();
+        g.prepare(); // the host changes its buffer
+        g.run(2.5);
+        check("a project saved with Play on reopens with it on: " + juce::String(int(quiet)) + " chords while the host stands still, " + juce::String(int(playing - quiet)) + " once it plays, " + juce::String(int(g.hits.size() - playing)) + " after a new prepareToPlay",
+              back && quiet == 0 && playing > quiet && g.hits.size() > playing);
+
+        auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), int(saved.getSize()));
+        const bool had = xml && xml->getIntAttribute("play", -1) == 1;
+        juce::MemoryBlock old;
+        if (xml)
+        {
+            xml->removeAttribute("play");
+            juce::AudioProcessor::copyXmlToBinary(*xml, old);
+        }
+        Track h("pad", 512);
+        h.p->playing = 1; // on in the instance before
+        h.p->setStateInformation(old.getData(), int(old.getSize()));
+        h.host.playing = true;
+        h.run(3);
+        check("a project saved without Play loads with Play off, and the host starting does not start the chords (" + juce::String(int(h.hits.size())) + " notes in 3 s)",
+              had && h.p->playing == 0 && h.hits.empty());
+    }
+    {
+        // an export (faster than real time) plays what playing plays: Play on, the host standing still, then from bar 1
+        auto bounce = [](bool offline) {
+            Track x("trance", 512);
+            x.p->setNonRealtime(offline);
+            x.p->playing = 1;
+            x.run(0.5);
+            x.host.playing = true;
+            x.run(4);
+            return x.hits;
+        };
+        const auto live = bounce(false), exported = bounce(true);
+        check("Play exported and Play played: the same " + juce::String(int(exported.size())) + " notes at the same samples", live.size() > 20 && live == exported);
+    }
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    playFollowsTheHost();
     {
         RiemannProcessor p;
         check("33 programs, the first is Prime cascade", p.getNumPrograms() == 33 && p.getProgramName(0) == "Prime cascade");

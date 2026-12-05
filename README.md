@@ -71,7 +71,7 @@ python3 tests/zeros.py                  # the zero tables against an independent
 - MIDI notes play it. A groove (Stabs, Pulse, Arp) plays the notes you hold in the host's tempo, on the host's bars.
 - The modulation wheel moves Height. The sustain pedal holds.
 - Every knob is a parameter a host can automate; the 33 presets are the plugin's programs.
-- Play on the face runs the preset's groove over a chord progression, for trying a sound without a clip.
+- Play on the face runs the preset's groove over a chord progression while the host plays, for trying a sound without a clip. Pressed with the host stopped, it reads Waiting and starts with the host's play button. Notes you hold play their groove with the host stopped too.
 - Where to find it: hosts list it under its maker, Daniel Breyer. Ableton Live shows VST3 plugins only once Settings, Plug-Ins, "Use VST3 Plug-In System Folders" is on (then Rescan); Live 11 nests it under VST3, Daniel Breyer.
 
 ## Licence

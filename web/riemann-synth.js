@@ -216,7 +216,8 @@
   const SOUND = ["height", "phase", "width", "shape", "bright", "attack", "decay", "release", "voices", "late", "follow"], FX = ["reverb", "size", "echo", "etime"];
 
   const P = {};                                         // the sound's settings, as the worklet has them, plus the effects
-  const S = { preset: "", last: "", base: {}, up: 0, groove: "held", arp: { ...D.arp }, prog: PROGRESSIONS[0], playing: false, clock: false,
+  // waits (NATIVE): the plugin says its host tells where the song is and stands still, so Play's chords wait for it
+  const S = { preset: "", last: "", base: {}, up: 0, groove: "held", arp: { ...D.arp }, prog: PROGRESSIONS[0], playing: false, waits: false, clock: false,
     n: 0, next: 0, timer: 0, hits: 0, arpI: 0, arpLast: -1, auto: 0, ready: false, booting: null, held: new Map(), latched: new Set(), hold: false,
     octave: 60, height: 1009, notes: 0, ring: [], ringLen: 0, onsets: [], lit: [], show: { midi: 69, at: -1e9 }, tab: "zeros", explain: false };
   let ctx = null, node = null, zeros = null, fx = null, sizing = 0, echoing = 0, dirty = true;
@@ -721,9 +722,15 @@
     S.starting = true;
     queueMicrotask(() => { S.starting = false; if (!S.held.size || S.clock) return; let k = 0; while (k < 48 && !fires(k)) k++; startClock(k % 48); });
   }
+  // NATIVE: Play on while the host stands still. The button stays lit and says so, the status line says what starts it.
+  const WAITING = "Play is on: it starts with your DAW's play button.";
   function playView() {
-    $("#playLbl").textContent = S.playing ? "Stop" : "Play"; $("#play").setAttribute("aria-pressed", String(S.playing));
-    if (S.playing) $("#play").classList.remove("invite"); else for (const b of root.querySelectorAll("[data-chord]")) b.classList.remove("now");
+    const waiting = S.playing && S.waits;
+    $("#playLbl").textContent = waiting ? "Waiting" : S.playing ? "Stop" : "Play"; $("#play").setAttribute("aria-pressed", String(S.playing));
+    if (S.playing) $("#play").classList.remove("invite");
+    if (!S.playing || waiting) for (const b of root.querySelectorAll("[data-chord]")) b.classList.remove("now");
+    if (waiting && said.text !== WAITING) status(WAITING, "ok", true);
+    else if (!waiting && said.text === WAITING) { const pr = byId(S.preset); status(pr ? pr.say : "Play a note, or press Play.", "ok", true); }
   }
   async function play() {
     if (NATIVE) { S.playing = true; tell({ t: "play" }); playView(); return; }
@@ -737,8 +744,7 @@
   function restart() { if (NATIVE) return; post({ t: "flush" }); S.onsets = []; S.lit = []; S.clock = false; startClock(); }
   function stop() {
     S.playing = false; post({ t: "flush" }); tell({ t: "stop" }); S.onsets = []; S.lit = [];
-    $("#playLbl").textContent = "Play"; $("#play").setAttribute("aria-pressed", "false");
-    for (const b of root.querySelectorAll("[data-chord]")) b.classList.remove("now");
+    playView();
   }
 
   // ---------- pointers: keys sound while a finger is on them and follow it; chords hold while pressed ----------
@@ -933,7 +939,7 @@
     return bins;
   }
   function rr(x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
-  const sounding = () => S.notes > 0 || S.held.size > 0 || S.playing;
+  const sounding = () => S.notes > 0 || S.held.size > 0 || (S.playing && !S.waits);
   function draw() {
     const { pad, rT, rB, zT, zB, tT, tB } = lay, focus = getComputedStyle($(".tabs")).display === "none" ? "" : S.tab;
     const dimLine = focus && focus !== "zeros" ? 0.55 : 1, dimVoices = focus && focus !== "zeros" ? 0.6 : 1, dimNote = focus === "zeros" ? 0.6 : 1;
@@ -1222,13 +1228,13 @@
           if (m.prog?.length) S.prog = m.prog;
           S.hold = !!m.hold; $("#hold").setAttribute("aria-pressed", String(S.hold));
           S.held = new Map((m.held ?? []).map(([id, midi, v]) => [id, { midi, v }])); S.latched = new Set(S.hold ? S.held.keys() : []);
-          S.playing = !!m.playing;
+          S.playing = !!m.playing; S.waits = !!m.waits;
           chordsView(); playView();
         }
         if (m.preset !== undefined && byId(m.preset)) { S.last = m.preset; S.base = Object.fromEntries(Object.keys(KN).map((k) => [k, byId(m.preset).p[k]])); }
         S.preset = isPreset(byId(S.last)) ? S.last : "";
         presetView(); grooveView(); allKnobs(); keysView(); dirty = true;
-        if (m.t === "state") { linked = true; const pr = byId(S.preset); status(pr ? pr.say : "Play a note, or press Play.", "ok", true); }
+        if (m.t === "state") { linked = true; const pr = byId(S.preset); status(S.playing && S.waits ? WAITING : pr ? pr.say : "Play a note, or press Play.", "ok", true); }
       } else if (m.t === "now") {
         // the notes that started since the last word, and where the plugin is
         // `sent` is the plugin's clock: the fastest message of the last 3 s shows what the two clocks are apart, and
@@ -1241,10 +1247,10 @@
         }
         for (const [midi, wait, len] of m.hits ?? []) onset(midi, undefined, len, nowA() - late + wait);
         S.notes = m.notes;
-        if (S.playing !== !!m.playing) { S.playing = !!m.playing; playView(); }
+        if (S.playing !== !!m.playing || S.waits !== !!m.waits) { S.playing = !!m.playing; S.waits = !!m.waits; playView(); }
         if (m.wheel > 0 && Math.abs(m.wheel - S.height) > 1e-6) { tip(m.wheel > S.height ? 1 : -1); S.height = m.wheel; S.preset = ""; S.auto = performance.now() + 900; presetView(); knobView("height"); }
         const bar = Math.floor(Math.max(0, m.tick - 6) / 48), now = S.prog[bar % S.prog.length], hand = S.held.size > 0 && !direct();
-        for (const b of root.querySelectorAll("[data-chord]")) b.classList.toggle("now", S.playing && !hand && S.groove !== "one" && +b.dataset.chord === now);
+        for (const b of root.querySelectorAll("[data-chord]")) b.classList.toggle("now", S.playing && !S.waits && !hand && S.groove !== "one" && +b.dataset.chord === now);
         dirty = true;
       }
     } finally { applying = false; }

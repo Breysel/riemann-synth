@@ -115,6 +115,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         m->setProperty("held", held);
         m->setProperty("hold", synth.hold);
         m->setProperty("playing", synth.playing.load() != 0);
+        m->setProperty("waits", synth.waits.load() != 0);
         m->setProperty("build", RIEMANN_BUILD);
         tell(m);
         shown = synth.positions();
@@ -199,10 +200,8 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             note(RiemannProcessor::Ask::allOff);
             synth.faceHeld.clear();
         }
-        else if (t == "play")
-            note(RiemannProcessor::Ask::play);
-        else if (t == "stop")
-            note(RiemannProcessor::Ask::stop);
+        else if (t == "play" || t == "stop") // the sound takes it at its next block; a saved project has it at once
+            synth.playing = t == "play" ? 1 : 0;
         else if (t == "hold")
             synth.hold = bool(m["on"]);
         else if (t == "prog")
@@ -264,13 +263,14 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         const double sent = juce::Time::getMillisecondCounterHiRes();
         while (synth.hits.pop(s))
             hits.add(juce::Array<juce::var>{s.midi, (s.ms - sent) / 1000, s.seconds});
-        const int notes = synth.notes.load(), playing = synth.playing.load();
+        const int notes = synth.notes.load(), playing = synth.playing.load(), waits = synth.waits.load();
         const float wheel = synth.wheelHeight.load();
         const long long tick = synth.tick.load();
-        if (hits.isEmpty() && notes == lastNotes && playing == lastPlaying && wheel == lastWheel && (!playing || tick / 12 == lastTick / 12))
+        if (hits.isEmpty() && notes == lastNotes && playing == lastPlaying && waits == lastWaits && wheel == lastWheel && (!playing || tick / 12 == lastTick / 12))
             return;
         lastNotes = notes;
         lastPlaying = playing;
+        lastWaits = waits;
         lastWheel = wheel;
         lastTick = tick;
         auto *m = new juce::DynamicObject();
@@ -278,7 +278,9 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         m->setProperty("hits", hits);
         m->setProperty("sent", sent);
         m->setProperty("notes", notes);
+        // Play on, and whether it waits: the host tells where its song is and stands still (the button reads Waiting)
         m->setProperty("playing", playing != 0);
+        m->setProperty("waits", waits != 0);
         m->setProperty("tick", double(tick));
         m->setProperty("wheel", wheel);
         tell(m);
@@ -289,7 +291,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     std::array<float, 21> shown{};
     juce::StringArray grabbed;
     bool ready = false;
-    int lastNotes = -1, lastPlaying = -1, program = -1;
+    int lastNotes = -1, lastPlaying = -1, lastWaits = -1, program = -1;
     float lastWheel = -2;
     long long lastTick = -1;
 };

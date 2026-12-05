@@ -278,6 +278,7 @@ void RiemannProcessor::getStateInformation(juce::MemoryBlock &to)
     state.setProperty("program", program.load(), nullptr);
     state.setProperty("follow", follow.load(), nullptr);
     state.setProperty("up", up.load(), nullptr);
+    state.setProperty("play", playing.load() != 0 ? 1 : 0, nullptr);
     if (heard.load()) // the song's, as last heard: a reopened project has its echo at once
         state.setProperty("tempo", double(tempo.load()), nullptr);
     else
@@ -299,6 +300,7 @@ void RiemannProcessor::setStateInformation(const void *data, int size)
     program = juce::jlimit(0, int(presets().size()) - 1, int(state.getProperty("program", 0)));
     follow = int(state.getProperty("follow", 0)) != 0 ? 1 : 0;
     up = juce::jlimit(-2, 3, int(state.getProperty("up", 0)));
+    playing = int(state.getProperty("play", 0)) != 0 ? 1 : 0; // a project saved before 5 Dec has none: Play off
     juce::StringArray steps;
     steps.addTokens(state.getProperty("chords", "1,6,3,7").toString(), ",", "");
     std::vector<int> next;
@@ -543,6 +545,7 @@ void RiemannProcessor::processBlockBypassed(juce::AudioBuffer<float> &buffer, ju
     {
         bypassed = true;
         release();
+        playing = 0;
         if (inst)
             inst->stop();
     }
@@ -588,11 +591,13 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
             }
             if (auto q = pos->getPpqPosition())
             {
+                t.known = true;
                 t.quarters = *q;
                 t.playing = pos->getIsPlaying();
             }
         }
     tempo = float(t.tempo);
+    waits = t.known && !t.playing ? 1 : 0;
     // an export runs faster than the clock: a new hall, echo time or tempo is worked out here and now, so the song
     // sounds the same exported as played, and the same on every export
     if (isNonRealtime())
@@ -610,8 +615,8 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
         case Ask::noteOn: inst->noteOn(a.id, a.midi, a.v); break;
         case Ask::noteOff: inst->noteOff(a.id, true); break;
         case Ask::allOff: inst->allOff(); break;
-        case Ask::play: inst->play(); break;
-        case Ask::stop: inst->stop(); break;
+        case Ask::play: playing = 1; break;
+        case Ask::stop: playing = 0; break;
         case Ask::chords:
             if (a.count > 0)
                 inst->player.progression.assign(a.steps, a.steps + a.count);
@@ -619,6 +624,15 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
         }
     if (missed.exchange(false)) // something the face asked for was lost: nothing may be left ringing
         release();
+    // Play as the face, a reopened project or a bypass left it. With the host's transport known, its chords sound
+    // only while the host plays (dsp/player.h, followHost); a new instrument (prepareToPlay) takes Play over.
+    if (const bool on = playing.load() != 0; on != inst->player.playing())
+    {
+        if (on)
+            inst->play();
+        else
+            inst->stop();
+    }
 
     const double first = inst->seconds() - inst->waiting() / getSampleRate();
     float *left = buffer.getWritePointer(0), *right = buffer.getWritePointer(1);
@@ -648,7 +662,6 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
         hits.push(s);
     }
     notes = inst->synth.notes();
-    playing = inst->player.playing() ? 1 : 0;
     held = inst->player.heldCount();
     tick = inst->player.tickNow();
 }

@@ -817,7 +817,8 @@ int playhead()
         check(fmt("jumps of 1,000 beats ahead and back every 40 blocks: %zu notes in 4 s, %d less than 20 ms apart", t.size(), burst), burst == 0 && std::abs(int(t.size()) - 32) <= 3);
     }
     {
-        // the transport stops and starts again: the arp follows the bar again
+        // the transport stops and starts again, a chord held by hand: the arp follows the bar again, and in between it
+        // runs on the plugin's own clock (what is played by hand sounds with the host stopped)
         auto r = fresh(512);
         std::vector<double> t;
         int k = 0;
@@ -831,7 +832,52 @@ int playhead()
                 x.head.ppq = 16;
             }
         }, &t);
-        check(fmt("transport stopped and started again: %zu arp notes in 6 s, the arp keeps running in between", t.size()), t.size() >= 40);
+        check(fmt("a chord held by hand, transport stopped and started again: %zu arp notes in 6 s, the arp keeps running in between", t.size()), t.size() >= 40);
+    }
+    {
+        // Play on, nothing held (5 Dec): its chords sound only while the transport runs. Stopped after 100 blocks, the
+        // arp is silent from the next block on; started again on bar 5, it plays that bar's sixteenths from there
+        auto r = std::make_unique<Rig>();
+        r->p->setCurrentProgram(trance);
+        r->prepare(48000, 512);
+        r->head.playing = true;
+        r->head.bpm = 120;
+        r->p->playing = 1; // Play on the face
+        const int first = countHits(*r, 1, [](Rig &) {});
+        std::vector<double> t; // when each note sounds: the synth's own second, the song's samples here from prepareToPlay on
+        double stopAt = 0, startAt = 0;
+        for (int k = 1; k <= int(6 * r->sr / r->size); ++k)
+        {
+            r->run(r->size);
+            Shown s;
+            while (r->p->hits.pop(s))
+                t.push_back(s.at);
+            if (k == 100)
+            {
+                r->head.playing = false;
+                stopAt = double(r->head.samples) / r->sr;
+            }
+            if (k == 200)
+            {
+                r->head.playing = true;
+                r->head.ppq = 16;
+                startAt = double(r->head.samples) / r->sr;
+            }
+        }
+        int between = 0, after = 0, off = 0;
+        for (double x : t)
+            if (x >= stopAt - 1e-9 && x < startAt - 1e-9)
+                ++between;
+            else if (x >= startAt - 1e-9)
+            {
+                ++after;
+                const double q = 16 + (x - startAt) * 120 / 60, late = (q - std::floor(q * 4 + 1e-4) / 4) * 60 / 120;
+                off += late < -1 / r->sr || late > 128 / r->sr + 1e-9; // a step sounds at the synth's first block on or after it
+            }
+        const double end = 16 + (r->head.samples / r->sr - startAt) * 120 / 60;
+        const int expected = int(std::floor(end * 4 - 1e-9) - 16 * 4 + 1);
+        check(fmt("Play on, transport stopped and started again on bar 5: %d arp notes in the first second, %d while stopped, %d after (the song's sixteenths: %d), %d off its grid; Play stays on", first, between, after, expected, off),
+              first >= 7 && between == 0 && std::abs(after - expected) <= 1 && off == 0 && r->p->playing == 1);
     }
     return failures;
 }

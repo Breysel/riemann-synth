@@ -21,6 +21,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -267,6 +268,7 @@ struct Case
     double loopStart = 0, loopEnd = 0;
     std::vector<std::pair<double, int>> clip;
     double tempoForGrid = 124;
+    std::vector<int> hand; // notes held on the face's keys for the whole case
 };
 
 class App : public juce::JUCEApplication, private juce::Timer
@@ -327,9 +329,9 @@ class App : public juce::JUCEApplication, private juce::Timer
         for (double bpm : {90.0, 140.0})
             for (auto &[name, id] : std::vector<std::pair<std::string, std::string>>{{"Trance arp", "trance"}, {"Pluck", "pluck"}, {"Supersaw pad", "pad"}, {"Primes as an echo", "primecho"}})
                 list.push_back({"clip " + std::to_string(int(bpm)) + " " + name, id, fixed(bpm), secs, false, true, 0, 0, clip, bpm});
-        // the plugin's own clock: the host stands still, Play on the face
-        list.push_back({"own clock Pluck", "pluck", fixed(124), secs, true, false, 0, 0, {}, 124});
-        list.push_back({"own clock Prime cascade", "pcascade", fixed(124), secs, true, false, 0, 0, {}, 124});
+        // the plugin's own clock: the host stands still, Fm7 held on the face's keys (Play waits for the host since 5 Dec)
+        list.push_back({"own clock Pluck", "pluck", fixed(124), secs, false, false, 0, 0, {}, 124, {53, 56, 60, 63}});
+        list.push_back({"own clock Prime cascade", "pcascade", fixed(124), secs, false, false, 0, 0, {}, 124, {53, 56, 60, 63}});
         if (!only.empty())
         {
             std::vector<Case> keep;
@@ -357,10 +359,12 @@ class App : public juce::JUCEApplication, private juce::Timer
             busy = false;
         });
     }
-    void ask(RiemannProcessor::Ask::Kind k)
+    void ask(RiemannProcessor::Ask::Kind k, int midi = 69)
     {
         RiemannProcessor::Ask x;
         x.kind = k;
+        x.midi = midi;
+        std::snprintf(x.id, sizeof x.id, "k%d", midi);
         std::lock_guard<std::mutex> l(sound->lock);
         sound->asks.push_back(x);
     }
@@ -418,6 +422,8 @@ class App : public juce::JUCEApplication, private juce::Timer
                 }
                 if (c.play)
                     ask(RiemannProcessor::Ask::play);
+                for (int m : c.hand)
+                    ask(RiemannProcessor::Ask::noteOn, m);
                 phase = 3;
                 at = juce::Time::getMillisecondCounterHiRes() + c.secs * 1000;
             });

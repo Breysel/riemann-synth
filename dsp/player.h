@@ -56,6 +56,11 @@ class Player
     double tempo = 124;                            // quarter notes a minute
     int cap = 8;                                   // notes at once: 8, 4 or 2 by zeros a note
     bool hold = false;
+    /** A host says where its song is (the plugin, with a host's transport): Play's chords then sound only while that
+        song runs, never on the own clock. The host stopping lets them go; Play pressed with the host stopped waits for
+        it. Notes held by hand keep the own clock. Off (the web page's twin, tests/render.cpp, a host with no transport):
+        Play runs by itself, as on the web page. */
+    bool followHost = false;
     std::function<void(const Event &)> post;       // to the sound
     std::function<void(const Hit &)> shown;        // every note that starts, for the picture
 
@@ -132,6 +137,13 @@ class Player
     void start(double now)
     {
         play = true;
+        if (followHost)
+        {
+            // the host's song plays the chords (host), or Play waits for it; a groove by hand on the own clock runs on
+            if (!clock)
+                arpI = 0;
+            return;
+        }
         clock = false;
         startClock(0, now);
     }
@@ -184,11 +196,15 @@ class Player
         clock = false;
         starting = false;
     }
-    /** the host stopped: the own clock takes over at the tick that was next */
+    /** the host stopped: the own clock takes over at the tick that was next, for a groove by hand (and for Play when
+        no host's transport is followed). Play's chords stop with the host: what they hold and had lined up is let go,
+        and their tails ring out. */
     void leaveHost(long long nextTick, double now)
     {
         const bool hand = !held.empty() && !direct();
-        if (play || hand)
+        if (followHost && play && !hand)
+            send(Event::flush, "", 0, 0, -1);
+        if ((play && !followHost) || hand)
         {
             clock = true;
             n = nextTick;
@@ -210,10 +226,14 @@ class Player
                 startClock(k % 48, now);
             }
         }
+        // Play waited for a host's transport, and the host no longer tells one: it plays by itself
+        if (play && !followHost && !clock)
+            startClock(0, now);
         if (!clock)
             return;
-        const bool hand = !held.empty() && !direct();
-        if (!play && !hand)
+        // the own clock plays Play's chords only where no host's song is followed
+        const bool hand = !held.empty() && !direct(), chords = play && !followHost;
+        if (!chords && !hand)
         {
             clock = false;
             return;
@@ -228,7 +248,7 @@ class Player
             {
                 src = chord(progression[size_t(mod((n - mod(n, 48)) / 48, (long long)progression.size()))]);
             }
-            step(n, src, hand, play, next);
+            step(n, src, hand, chords, next);
             ++n;
             next += tick();
         }

@@ -43,7 +43,7 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     juce::AudioProcessorValueTreeState params;
 
     // ---------- for the face ----------
-    /** Something the face asks the sound to do; taken at the next block. */
+    /** Something the face asks the sound to do; taken at the next block. (Play and Stop set `playing`.) */
     struct Ask
     {
         enum Kind { noteOn, noteOff, allOff, play, stop, chords } kind = allOff;
@@ -83,7 +83,12 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     static const char *parameterId(int index);
 
     riemann::Ring<riemann::Shown, 256> hits; // notes as they start, for the picture
-    std::atomic<int> notes{0}, playing{0}, held{0};
+    std::atomic<int> notes{0}, held{0};
+    /** Play on (1) or off (0), as the face, a reopened project or a bypass (off) left it; saved with the project. The
+        sound takes it over at its next block, also into a new instrument after prepareToPlay. */
+    std::atomic<int> playing{0};
+    /** the host tells where its song is, and it stands still: Play's chords wait for it (the face's button reads Waiting) */
+    std::atomic<int> waits{0};
     std::atomic<long long> tick{0};
     std::atomic<float> wheelHeight{-1};      // the modulation wheel's height, while it is the one that counts
     std::atomic<int> program{0};

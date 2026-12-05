@@ -58,6 +58,34 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
   await page.click("#rs-play", { force: true });
   check("Stop tells the plugin to stop", (await told()).some((m) => m.t === "stop") && !(await S()).playing);
 
+  // Play in a host (5 Dec): its chords sound only while the host plays. One button, three states, as the plugin says:
+  // Play (off), Stop (on, the host playing), Waiting (on, the host standing still: lit, and the status line says why)
+  const button = () => page.evaluate(() => ({ label: document.querySelector("#rs-playLbl").textContent, pressed: document.querySelector("#rs-play").getAttribute("aria-pressed"), status: document.querySelector("#rs-status span").textContent, marked: document.querySelectorAll("[data-chord].now").length }));
+  const why = /your DAW's play button/;
+  let b = await button();
+  check("off, the button reads Play", b.label === "Play" && b.pressed === "false" && !why.test(b.status), JSON.stringify(b));
+  await say({ t: "now", hits: [], notes: 0, playing: false, waits: true, tick: 0, wheel: -1 });
+  b = await button();
+  check("the host standing still changes nothing while Play is off", b.label === "Play" && b.pressed === "false" && !why.test(b.status), JSON.stringify(b));
+  await page.click("#rs-play", { force: true });
+  t = await told(); b = await button();
+  check("Play pressed while the host stands still: the plugin hears it, the button stays lit and reads Waiting, and the status line says the DAW's play button starts it", t.some((m) => m.t === "play") && b.label === "Waiting" && b.pressed === "true" && why.test(b.status), JSON.stringify({ b, t }));
+  await say({ t: "now", hits: [], notes: 0, playing: true, waits: true, tick: 60, wheel: -1 });
+  b = await button();
+  check("while it waits, no chord is marked as playing", b.label === "Waiting" && b.marked === 0, JSON.stringify(b));
+  await page.screenshot({ path: join(shots, "plugin-waiting.png") });
+  await say({ t: "now", hits: [[60, 0.01, 0.2]], notes: 1, playing: true, waits: false, tick: 60, wheel: -1 });
+  b = await button();
+  check("the host starts: the button reads Stop, the bar's chord is marked, the status line moves on", b.label === "Stop" && b.pressed === "true" && b.marked === 1 && !why.test(b.status), JSON.stringify(b));
+  await say({ t: "now", hits: [], notes: 1, playing: true, waits: true, tick: 70, wheel: -1 });
+  b = await button();
+  check("the host stops: Waiting again, Play still on, the status line says why", b.label === "Waiting" && b.pressed === "true" && b.marked === 0 && why.test(b.status), JSON.stringify(b));
+  await page.click("#rs-play", { force: true });
+  t = await told(); b = await button();
+  check("pressed again, Play is off: the plugin hears Stop, the button reads Play, the status line no longer speaks of the DAW", t.some((m) => m.t === "stop") && b.label === "Play" && b.pressed === "false" && !why.test(b.status), JSON.stringify({ b, t }));
+  await say({ t: "now", hits: [], notes: 0, playing: false, waits: false, tick: 70, wheel: -1 });
+  check("and nothing was told the plugin for what it said", (await told()).length === 0);
+
   // a key, a knob, the groove, the chords
   const key = page.locator('[data-key="0"]').first(), box = await key.boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height - 6); await page.mouse.down();
@@ -100,6 +128,29 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
   check(`the face fits the plugin's window of 988 by 681 (it is ${size.w} by ${size.h})`, size.w <= 980 && size.h <= 680 && size.sw <= 988 && size.sh <= 681, JSON.stringify(size));
   check("the keys show no computer-keyboard letters in the plugin (typing there belongs to the host)", await page.evaluate(() => [...document.querySelectorAll(".rs .wk .lt")].every((x) => getComputedStyle(x).display === "none")));
   await page.screenshot({ path: join(shots, "plugin-window.png") });
+  check("no script error", errors.length === 0, errors.join(" | "));
+  await close();
+}
+
+// ---------- a window that opens on Play on and waiting (a project reopened with Play on, the host stopped) ----------
+{
+  const init = () => {
+    const listeners = [];
+    window.__say = (m) => { for (const f of listeners) f(m); };
+    window.__JUCE__ = { backend: { emitEvent() {}, addEventListener: (id, f) => { listeners.push(f); return [id, listeners.length]; }, removeEventListener() {} } };
+  };
+  const { page, errors, close } = await open(`${server.url}plugin/ui/index.html`, { width: 988, height: 681, init });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.__say({ t: "state", p: { groove: "held" }, preset: "pad", prog: [1, 6, 3, 7], held: [], hold: false, playing: true, waits: true }));
+  const look = () => page.evaluate(() => {
+    const play = document.querySelector("#rs-play"), row = play.parentElement.getBoundingClientRect(), p = play.getBoundingClientRect(), c = document.querySelector("#rs-change").getBoundingClientRect();
+    return { label: document.querySelector("#rs-playLbl").textContent, pressed: play.getAttribute("aria-pressed"), status: document.querySelector("#rs-status span").textContent, fits: play.scrollWidth <= play.clientWidth && p.right <= c.left && c.right <= row.right + 0.5, width: Math.round(p.width) };
+  });
+  const a = await look();
+  check("it shows Waiting and why, and the word fits its button", a.label === "Waiting" && a.pressed === "true" && /your DAW's play button/.test(a.status) && a.fits, JSON.stringify(a));
+  await page.evaluate(() => window.__say({ t: "now", hits: [], notes: 0, playing: true, waits: false, tick: 0, wheel: -1 }));
+  const b = await look();
+  check("the host starts: Stop, in a button as wide as Waiting's", b.label === "Stop" && b.pressed === "true" && b.width === a.width && !/DAW/.test(b.status), JSON.stringify(b));
   check("no script error", errors.length === 0, errors.join(" | "));
   await close();
 }
@@ -163,6 +214,14 @@ for (const h of [681, 596]) {
   check("the hook picks a preset and sets Height as a hand on the knob would, and the groove plays on", hook.kept && Math.abs(hook.low.h - 20) < 1e-9 && Math.abs(hook.low.p - 20) < 1e-9 && hook.low.preset === "" && !hook.low.title && hook.top === 6000 && hook.still === 6000 && hook.zeros && hook.playing, JSON.stringify(hook));
   check("its MIDI and WAV buttons are there", await page.evaluate(() => !document.querySelector("#rs-midi").hidden && !document.querySelector("#rs-wav").hidden));
   check("the ? panel's links lead to brumm.club", await page.evaluate(() => [...document.querySelectorAll(".rs a")].every((a) => a.href.startsWith("https://brumm.club/learn/riemann-synth#"))));
+  // no host here: Play plays by itself, its button reads Stop and Play, never Waiting
+  const playLook = () => page.evaluate(() => ({ label: document.querySelector("#rs-playLbl").textContent, pressed: document.querySelector("#rs-play").getAttribute("aria-pressed"), playing: document.querySelector("[data-synth]").synth.state.playing, status: document.querySelector("#rs-status span").textContent }));
+  const wasOn = await playLook();
+  await page.click("#rs-play", { force: true });
+  const off = await playLook();
+  await page.click("#rs-play", { force: true }); await page.waitForTimeout(300);
+  const on = await playLook();
+  check("its Play button reads Stop while it plays and Play when stopped, as before", wasOn.label === "Stop" && wasOn.pressed === "true" && off.label === "Play" && off.pressed === "false" && !off.playing && on.label === "Stop" && on.pressed === "true" && on.playing && ![wasOn, off, on].some((x) => /DAW/.test(x.status)), JSON.stringify({ wasOn, off, on }));
   await page.screenshot({ path: join(shots, "web.png") });
   check("no script error", errors.length === 0, errors.join(" | "));
   await close();

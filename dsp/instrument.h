@@ -49,6 +49,7 @@ struct Transport
 {
     bool playing = false;
     double quarters = 0, tempo = 124; // the position in quarter notes, quarter notes a minute
+    bool known = false;               // the host tells where its song is: Play's chords follow it (Player::followHost)
 };
 
 /** A note the groove (or a hand) starts, for the picture: which, in how many seconds, for how long; `at`, the synth's
@@ -87,6 +88,7 @@ class Instrument
     {
         transport = t;
         since = 0;
+        player.followHost = t.known;
     }
 
     void noteOn(const std::string &id, int midi, double v)
