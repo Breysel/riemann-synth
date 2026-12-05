@@ -107,8 +107,16 @@ class Synth
     int voiceCount = 0;
     float M[block], S[block], nm[block], ns[block], om[block], os[block];
     double lp[4] = {0, 0, 0, 0};
-    std::vector<std::vector<float>> saw;            // saw[m] holds 2^(9-m) overtones
-    std::vector<float> sine;
+    /** The saw tables (saw[m] holds 2^(9-m) overtones) and the sine, as the voices read them: for every place j the
+        table's value and the step to the next, as doubles (the very numbers the voice loop worked out from the 32-bit
+        tables every sample). The same for every instance: made once. */
+    struct Tables
+    {
+        std::vector<std::vector<double>> saw;
+        std::vector<double> sine;
+    };
+    static const Tables &tables();
+    const Tables &tab = tables();
 };
 
 } // namespace riemann

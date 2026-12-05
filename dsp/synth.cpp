@@ -30,27 +30,50 @@ std::vector<float> gaps(const std::vector<float> &g)
 inline double sign(double x) { return x > 0 ? 1.0 : x < 0 ? -1.0 : 0.0; }
 } // namespace
 
+const Synth::Tables &Synth::tables()
+{
+    static const Tables made = [] {
+        // saw[m] holds 2^(9-m) overtones: the table a voice reads is the richest one that fits under half the sample
+        // rate. Summed in 32-bit floats, as the web version's typed arrays do.
+        std::vector<std::vector<float>> saw;
+        for (int m = 0; m < MIPS; ++m)
+        {
+            std::vector<float> t(TAB + 1, 0.f);
+            const int H = 1 << (MIPS - 1 - m);
+            for (int h = 1; h <= H; ++h)
+            {
+                const double a = 2 / PI / h;
+                for (int i = 0; i <= TAB; ++i)
+                    t[size_t(i)] = float(double(t[size_t(i)]) + a * std::sin((TWO_PI * h * i) / TAB));
+            }
+            saw.push_back(std::move(t));
+        }
+        std::vector<float> sine(TAB + 1);
+        for (int i = 0; i <= TAB; ++i)
+            sine[size_t(i)] = float(double(saw[MIPS - 1][size_t(i)]) * (PI / 2));
+        // as the voices read them: the value at j, and the step from it to the value at j + 1
+        auto steps = [](const std::vector<float> &t) {
+            std::vector<double> out(2 * TAB);
+            for (int j = 0; j < TAB; ++j)
+            {
+                out[size_t(2 * j)] = double(t[size_t(j)]);
+                out[size_t(2 * j + 1)] = double(t[size_t(j) + 1]) - t[size_t(j)];
+            }
+            return out;
+        };
+        Tables out;
+        for (auto &t : saw)
+            out.saw.push_back(steps(t));
+        out.sine = steps(sine);
+        return out;
+    }();
+    return made;
+}
+
 Synth::Synth(const zeta::Zeros &z, double sampleRate) : zeros(z), sr(sampleRate)
 {
-    // saw[m] holds 2^(9-m) overtones: the table a voice reads is the richest one that fits under half the sample rate.
-    // Summed in 32-bit floats, as the web version's typed arrays do.
-    for (int m = 0; m < MIPS; ++m)
-    {
-        std::vector<float> t(TAB + 1, 0.f);
-        const int H = 1 << (MIPS - 1 - m);
-        for (int h = 1; h <= H; ++h)
-        {
-            const double a = 2 / PI / h;
-            for (int i = 0; i <= TAB; ++i)
-                t[size_t(i)] = float(double(t[size_t(i)]) + a * std::sin((TWO_PI * h * i) / TAB));
-        }
-        saw.push_back(std::move(t));
-    }
     gapZ = gaps(zeros.zeta);
     gapL = gaps(zeros.l4);
-    sine.resize(TAB + 1);
-    for (int i = 0; i <= TAB; ++i)
-        sine[size_t(i)] = float(double(saw[MIPS - 1][size_t(i)]) * (PI / 2));
     // everything playing needs, made now: 32 notes with room for their voices, and room for what is lined up
     for (int i = 0; i < 32; ++i)
         newNote();
@@ -319,15 +342,15 @@ void Synth::voicesInto(Stack &map, double f0, float *buf)
             v.mipF = f;
             v.mip = std::min(MIPS - 1, std::max(0, MIPS - 1 - int(std::floor(std::log2(top / f)))));
         }
-        const float *sw = saw[size_t(v.mip)].data(), *sn = sine.data(), *one = shape > 0.999 ? sw : sn;
+        const double *sw = tab.saw[size_t(v.mip)].data(), *sn = tab.sine.data(), *one = shape > 0.999 ? sw : sn;
         const double inc = (f * TAB) / sr, a = 1 - shape;
         double ph = v.ph, w = v.w;
         for (int i = 0; i < n; ++i)
         {
             const int j = int(ph);
             const double fr = ph - j;
-            const double x = mix ? a * (double(sn[j]) + (double(sn[j + 1]) - sn[j]) * fr) + shape * (double(sw[j]) + (double(sw[j + 1]) - sw[j]) * fr)
-                                 : double(one[j]) + (double(one[j + 1]) - one[j]) * fr;
+            const double *s = sn + 2 * j, *q = sw + 2 * j, *o = one + 2 * j; // value, and step to the next
+            const double x = mix ? a * (s[0] + s[1] * fr) + shape * (q[0] + q[1] * fr) : o[0] + o[1] * fr;
             buf[i] = float(double(buf[i]) + w * x);
             w += dw;
             ph += inc;
