@@ -10,7 +10,7 @@
 #include "../zeta/partials.h"
 
 #include <cstdint>
-#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -57,9 +57,22 @@ class Synth
   private:
     struct Voice
     {
+        int k = 0;              // the zero
+        int mip = 0;            // the saw table for the frequency `mipF`
         double ph = 0, w = 0, to = 0, ratio = 1, raw = -1, fade = 1, saw = 1; // saw: under 1, a voice far from the note turns to sine
+        double mipF = -1;
     };
-    using Stack = std::map<int, Voice>;             // by zero: the order the web's Map has too, as zeros only ever enter in order
+    /** A note's voices, by zero: the order the web's Map has too, as zeros only ever enter in order. A sorted list
+        whose room is made up front, so a voice that comes in takes no memory on the sound's thread. */
+    using Stack = std::vector<Voice>;
+    static constexpr int ROOM = 160;                // the most voices one set needs: 151, the sides of 64 zeros a note
+    /** What stack() worked out last time, and from what. With nothing it depends on moved since (a held note, no
+        decay, the same window, no voice gone), it would work out the very same numbers: they are used as they are. */
+    struct Memo
+    {
+        bool valid = false;
+        double T = 0, W = 0, kc = 0, from = 0, to = 0, reach = 0, main = 0, decay = 0, loud = 0;
+    };
     struct Note
     {
         std::string id;
@@ -69,18 +82,23 @@ class Synth
         double env = 0;
         long long t = 0;
         Stack mid, side, wasMid, wasSide;
+        Memo memoMid, memoSide;
     };
 
     void apply(const Event &e);
     double rand();
-    double stack(const std::vector<float> &g, Stack &map, Note &note, double T, double W, double kc, double from, double to, bool side, double reach, double main);
+    double stack(const std::vector<float> &g, Stack &map, Memo &memo, Note &note, double T, double W, double kc, double from, double to, bool side, double reach, double main);
     void voicesInto(Stack &map, double f0, float *buf);
+    Note *newNote();
 
     const zeta::Zeros &zeros;
     std::vector<float> gapZ, gapL;                  // for every zero, the cents to its nearer neighbour
     double sr;
-    std::vector<Note> live;
-    std::vector<Event> queue;
+    // The notes are made up front and used again, room for their voices and all: playing takes no memory. Only a
+    // pile-up past 32 notes at once makes one more (the note limit keeps a player well under that).
+    std::vector<std::unique_ptr<Note>> made;
+    std::vector<Note *> live, spare;                // the notes sounding, in the order they started; the ones free
+    std::vector<Event> queue, due;
     std::uint32_t seed = 20261127u;
     double logH, width, shape, bright;
     bool fadeOn = false;

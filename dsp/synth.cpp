@@ -51,11 +51,37 @@ Synth::Synth(const zeta::Zeros &z, double sampleRate) : zeros(z), sr(sampleRate)
     sine.resize(TAB + 1);
     for (int i = 0; i <= TAB; ++i)
         sine[size_t(i)] = float(double(saw[MIPS - 1][size_t(i)]) * (PI / 2));
+    // everything playing needs, made now: 32 notes with room for their voices, and room for what is lined up
+    for (int i = 0; i < 32; ++i)
+        newNote();
+    live.reserve(256);
+    spare.reserve(256);
+    for (auto &n : made)
+        spare.push_back(n.get());
+    queue.reserve(256);
+    due.reserve(256);
     reset();
+}
+
+Synth::Note *Synth::newNote()
+{
+    if (!spare.empty())
+    {
+        Note *n = spare.back();
+        spare.pop_back();
+        return n;
+    }
+    made.push_back(std::make_unique<Note>());
+    Note &n = *made.back();
+    for (Stack *s : {&n.mid, &n.side, &n.wasMid, &n.wasSide})
+        s->reserve(ROOM);
+    return &n;
 }
 
 void Synth::reset()
 {
+    for (Note *n : live)
+        spare.push_back(n);
     live.clear();
     queue.clear();
     seed = 20261127u;
@@ -90,94 +116,113 @@ void Synth::apply(const Event &m)
     if (m.kind == Event::on)
     {
         const int cap = settings.voices <= 16 ? 8 : settings.voices <= 32 ? 4 : 2; // the wider the stack, the fewer notes at once
-        std::vector<Note *> alive;
-        for (auto &n : live)
-            if (!n.gone)
-                alive.push_back(&n);
-        for (auto *old : alive)
-            if (old->hasId && old->id == m.id)
-            {
-                old->hasId = false;
-                old->held = false;
-            }
+        // the notes not on their way out: one with this id is let go; how many of them sound
+        Note *first = nullptr;
         int sounding = 0;
-        for (auto *n : alive)
-            if (n->held || n->env > 0.05)
-                ++sounding;
-        if (sounding >= cap && !alive.empty())
+        for (Note *n : live)
+            if (!n->gone)
+            {
+                if (!first)
+                    first = n;
+                if (n->hasId && n->id == m.id)
+                {
+                    n->hasId = false;
+                    n->held = false;
+                }
+                if (n->held || n->env > 0.05)
+                    ++sounding;
+            }
+        if (sounding >= cap && first)
         {
-            alive[0]->gone = true;
-            alive[0]->held = false;
+            first->gone = true;
+            first->held = false;
         }
         // And never more than three times that many in all, quiet tails counted: fast notes on a slow attack never grow
         // loud enough to count above, and would pile up without end.
         {
-            std::vector<Note *> all;
-            for (auto &n : live)
-                if (!n.gone)
-                    all.push_back(&n);
-            if (int(all.size()) >= 3 * cap)
+            int all = 0;
+            Note *oldest = nullptr, *free = nullptr;
+            for (Note *n : live)
+                if (!n->gone)
+                {
+                    ++all;
+                    if (!oldest)
+                        oldest = n;
+                    if (!free && !n->held)
+                        free = n;
+                }
+            if (all >= 3 * cap)
             {
-                Note *old = all[0];
-                for (auto *n : all)
-                    if (!n->held)
-                    {
-                        old = n;
-                        break;
-                    }
+                Note *old = free ? free : oldest;
                 old->gone = true;
                 old->held = false;
             }
         }
-        Note note;
+        Note &note = *newNote();
         note.id = m.id;
+        note.hasId = true;
         note.f = m.f;
         note.v = 0.35 + 0.65 * m.v;
+        note.held = true;
+        note.gone = note.dead = note.fading = false;
         note.timed = m.at >= 0;
-        live.push_back(std::move(note));
+        note.fresh = true;
+        note.env = 0;
+        note.t = 0;
+        for (Stack *s : {&note.mid, &note.side, &note.wasMid, &note.wasSide})
+            s->clear();
+        note.memoMid.valid = note.memoSide.valid = false;
+        live.push_back(&note);
     }
     else if (m.kind == Event::off)
     {
-        for (auto &n : live)
-            if (n.hasId && n.id == m.id)
+        for (Note *n : live)
+            if (n->hasId && n->id == m.id)
             {
-                n.held = false;
-                n.hasId = false;
+                n->held = false;
+                n->hasId = false;
             }
     }
     else if (m.kind == Event::allOff)
     {
-        for (auto &n : live)
+        for (Note *n : live)
         {
-            n.held = false;
-            n.hasId = false;
+            n->held = false;
+            n->hasId = false;
         }
     }
     else // flush: what a groove had lined up, and what it holds
     {
         queue.clear();
-        for (auto &n : live)
-            if (n.timed)
+        for (Note *n : live)
+            if (n->timed)
             {
-                n.held = false;
-                n.hasId = false;
+                n->held = false;
+                n->hasId = false;
             }
     }
 }
 
 /** One window of zeros around the height T: for every zero in it, where its voice should be (weight, pitch ratio, decay). */
-double Synth::stack(const std::vector<float> &g, Stack &map, Note &note, double T, double W, double kc, double from, double to, bool side, double reach, double main)
+double Synth::stack(const std::vector<float> &g, Stack &map, Memo &memo, Note &note, double T, double W, double kc, double from, double to, bool side, double reach, double main)
 {
     const Settings &p = settings;
     const bool fresh = note.fresh, inStep = !side || p.late;
     const int lo = std::max(0, int(std::ceil(std::max(from, kc - W) + 1e-9))), hi = std::min(int(g.size()) - 1, int(std::floor(std::min(to, kc + W) - 1e-9)));
+    // The same window as last time, no decay, and every voice of it still there (none came or went): every number below
+    // would come out as it did then, and it is still in the voices. (A voice that went would come back with a new phase.)
+    if (memo.valid && !fresh && p.decay == 0 && memo.decay == p.decay && memo.T == T && memo.W == W && memo.kc == kc && memo.from == from && memo.to == to && memo.reach == reach &&
+        memo.main == main && map.size() == size_t(std::max(0, hi - lo + 1)))
+        return memo.loud;
     double power = 0, most = 0;
     const std::vector<float> &gap = side ? gapL : gapZ;
-    for (auto &kv : map)
+    for (auto &v : map)
     {
-        kv.second.to = 0;
-        kv.second.raw = -1;
+        v.to = 0;
+        v.raw = -1;
     }
+    // the voices are in the zeros' order: `at` is the first at or past zero k
+    size_t at = size_t(std::lower_bound(map.begin(), map.end(), lo, [](const Voice &v, int k) { return v.k < k; }) - map.begin());
     for (int k = lo; k <= hi; ++k)
     {
         const double ratio = g[size_t(k)] / T, tilt = ratio > 1 ? 1 / ratio : 1; // far above the note a voice is quieter and dies sooner: a bell at the bottom, no difference up the line
@@ -202,28 +247,28 @@ double Synth::stack(const std::vector<float> &g, Stack &map, Note &note, double 
             w *= q / std::sqrt(1 + q * q);
         }
         const double fade = p.decay > 0 ? std::exp(-double(note.t) / sr / (p.decay * std::pow(tilt, 0.8) * quick)) : 1;
-        auto it = map.find(k);
-        if (it == map.end())
+        if (at == map.size() || map[at].k != k)
         {
             // a note's first voices start in step as far as Phase says; the sides only if asked (in step on both, the pluck sits left)
             const double scatter = fresh && inStep ? 1 - p.phase : 1;
             Voice v;
+            v.k = k;
             v.ph = rand() * scatter * TAB;
-            it = map.emplace(k, v).first;
+            map.insert(map.begin() + std::ptrdiff_t(at), v);
         }
-        it->second.raw = w < 0 ? 0 : w;
-        it->second.fade = fade;
-        it->second.ratio = ratio;
-        it->second.saw = sawShare;
+        Voice &v = map[at++];
+        v.raw = w < 0 ? 0 : w;
+        v.fade = fade;
+        v.ratio = ratio;
+        v.saw = sawShare;
     }
     // a set with no voice near the note (the sides at the bottom of the line) keeps its partials quiet: it is not made as loud as a full stack
     if (most > power)
         power = most;
     const double norm = power > 0 ? 1 / std::sqrt(power) : 0;
     double loud = 0;
-    for (auto &kv : map)
+    for (auto &v : map)
     {
-        Voice &v = kv.second;
         if (v.raw >= 0)
         {
             v.to = v.raw * norm * v.fade;
@@ -233,6 +278,16 @@ double Synth::stack(const std::vector<float> &g, Stack &map, Note &note, double 
                 loud = v.to;
         }
     }
+    memo.valid = true;
+    memo.T = T;
+    memo.W = W;
+    memo.kc = kc;
+    memo.from = from;
+    memo.to = to;
+    memo.reach = reach;
+    memo.main = main;
+    memo.decay = p.decay;
+    memo.loud = loud;
     return loud;
 }
 
@@ -240,22 +295,31 @@ void Synth::voicesInto(Stack &map, double f0, float *buf)
 {
     const int n = block;
     const double top = 0.45 * sr, all = shape;
-    for (auto it = map.begin(); it != map.end();)
+    size_t keep = 0; // a voice whose level reached nothing goes: the ones before it close up, in order
+    for (size_t at = 0; at < map.size(); ++at)
     {
-        Voice &v = it->second;
+        Voice &v = map[at];
         const double shape = all * v.saw; // a voice far from the note is a sine
         const bool mix = shape > 0.001 && shape < 0.999;
         const double f = f0 * v.ratio, dw = (v.to - v.w) / n;
         if (f >= top || (v.w < 1e-5 && v.to < 1e-5))
         {
-            const bool gone = v.to == 0;
             v.w = v.to;
             v.ph = std::fmod(v.ph + (f * TAB / sr) * n, double(TAB));
-            it = gone ? map.erase(it) : std::next(it);
+            if (v.to != 0)
+            {
+                if (keep != at)
+                    map[keep] = v;
+                ++keep;
+            }
             continue;
         }
-        const int m = std::min(MIPS - 1, std::max(0, MIPS - 1 - int(std::floor(std::log2(top / f)))));
-        const float *sw = saw[size_t(m)].data(), *sn = sine.data(), *one = shape > 0.999 ? sw : sn;
+        if (f != v.mipF) // the table, worked out again only when the voice's pitch moved
+        {
+            v.mipF = f;
+            v.mip = std::min(MIPS - 1, std::max(0, MIPS - 1 - int(std::floor(std::log2(top / f)))));
+        }
+        const float *sw = saw[size_t(v.mip)].data(), *sn = sine.data(), *one = shape > 0.999 ? sw : sn;
         const double inc = (f * TAB) / sr, a = 1 - shape;
         double ph = v.ph, w = v.w;
         for (int i = 0; i < n; ++i)
@@ -272,8 +336,14 @@ void Synth::voicesInto(Stack &map, double f0, float *buf)
         }
         v.ph = ph;
         v.w = v.to;
-        it = v.to == 0 ? map.erase(it) : std::next(it);
+        if (v.to != 0)
+        {
+            if (keep != at)
+                map[keep] = v;
+            ++keep;
+        }
     }
+    map.resize(keep);
 }
 
 void Synth::render(float *L, float *R)
@@ -284,12 +354,21 @@ void Synth::render(float *L, float *R)
     const double now = seconds();
     if (!queue.empty())
     {
-        std::vector<Event> due, later;
-        for (auto &m : queue)
-            (m.at <= now ? due : later).push_back(m);
+        // what is due now, in the order it came; the rest stays lined up, in order
+        due.clear();
+        size_t keep = 0;
+        for (size_t i = 0; i < queue.size(); ++i)
+            if (queue[i].at <= now)
+                due.push_back(std::move(queue[i]));
+            else
+            {
+                if (keep != i)
+                    queue[keep] = std::move(queue[i]);
+                ++keep;
+            }
         if (!due.empty())
         {
-            queue = std::move(later);
+            queue.erase(queue.begin() + std::ptrdiff_t(keep), queue.end());
             for (auto &m : due)
                 apply(m);
         }
@@ -318,13 +397,16 @@ void Synth::render(float *L, float *R)
             logH = std::log(zeta::heightAt(Z, kNow + dir * std::min(far, most)));
         else
         {
-            for (auto &note : live)
+            for (Note *note : live)
             {
-                note.wasMid = std::move(note.mid);
-                note.wasSide = std::move(note.side);
-                note.mid.clear();
-                note.side.clear();
-                note.fading = true;
+                // the voices sounding become the old ones (and the old ones' room the new ones'; they are empty: a
+                // cross-fade ends for every note before the next can begin)
+                note->wasMid.clear();
+                note->wasSide.clear();
+                std::swap(note->wasMid, note->mid);
+                std::swap(note->wasSide, note->side);
+                note->memoMid.valid = note->memoSide.valid = false;
+                note->fading = true;
             }
             logH = toLog;
             fadeOn = true;
@@ -365,14 +447,15 @@ void Synth::render(float *L, float *R)
     std::fill(S, S + n, 0.f);
     const double n0 = std::sin((PI / 2) * x0), n1 = std::sin((PI / 2) * x1), o0 = std::cos((PI / 2) * x0), o1 = std::cos((PI / 2) * x1);
     voiceCount = 0;
-    for (auto &note : live)
+    for (Note *each : live)
     {
+        Note &note = *each;
         std::fill(nm, nm + n, 0.f);
         std::fill(ns, ns + n, 0.f);
         // Follow: the note's own height rises with its pitch, so the primes come back at the same moments on every key
         const Frame w = p.follow ? frame(std::min(top, std::max(double(Z[0]), T * note.f / 440))) : one;
-        const double loudM = stack(Z, note.mid, note, w.T, W, w.kc, -1e9, 1e9, false, w.reach, w.main);
-        const double loudS = stack(Lz, note.side, note, w.T, w.Ws, w.jc, w.jLo, w.jHi, true, w.reach, w.main);
+        const double loudM = stack(Z, note.mid, note.memoMid, note, w.T, W, w.kc, -1e9, 1e9, false, w.reach, w.main);
+        const double loudS = stack(Lz, note.side, note.memoSide, note, w.T, w.Ws, w.jc, w.jLo, w.jHi, true, w.reach, w.main);
         note.fresh = false;
         voicesInto(note.mid, note.f, nm);
         voicesInto(note.side, note.f, ns);
@@ -382,10 +465,10 @@ void Synth::render(float *L, float *R)
         {
             std::fill(om, om + n, 0.f);
             std::fill(os, os + n, 0.f);
-            for (auto &kv : note.wasMid)
-                kv.second.to = kv.second.w;
-            for (auto &kv : note.wasSide)
-                kv.second.to = kv.second.w;
+            for (auto &v : note.wasMid)
+                v.to = v.w;
+            for (auto &v : note.wasSide)
+                v.to = v.w;
             voicesInto(note.wasMid, note.f, om);
             voicesInto(note.wasSide, note.f, os);
             if (!fadeOn)
@@ -428,7 +511,15 @@ void Synth::render(float *L, float *R)
         if ((!note.held && env < 1e-4) || (note.held && p.decay > 0 && std::max(loudM, loudS) < 1e-4 && double(note.t) > sr / 10))
             note.dead = true;
     }
-    live.erase(std::remove_if(live.begin(), live.end(), [](const Note &x) { return x.dead; }), live.end());
+    {
+        size_t keep = 0; // the notes that ended go back to the spare ones; the rest close up, in order
+        for (size_t i = 0; i < live.size(); ++i)
+            if (live[i]->dead)
+                spare.push_back(live[i]);
+            else
+                live[keep++] = live[i];
+        live.resize(keep);
+    }
     // brightness: one 12 dB low-pass on middle and sides alike
     const double g = std::tan(PI * std::min(bright, 0.45 * sr) / sr), kq = 1.4142, a1 = 1 / (1 + g * (g + kq)), a2 = g * a1, a3 = g * a2;
     for (int i = 0; i < n; ++i)

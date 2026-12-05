@@ -170,6 +170,8 @@ Convolver::Convolver(const std::vector<float> &response, int wanted) : B(fit(res
     Hi.assign(size_t(K) * (B + 1), 0.f);
     Xr.assign(size_t(K) * (B + 1), 0.f);
     Xi.assign(size_t(K) * (B + 1), 0.f);
+    hZero.assign(size_t(K), 0);
+    xZero.assign(size_t(K), 1);
     accR.assign(B + 1, 0.f);
     accI.assign(B + 1, 0.f);
     last.assign(B, 0.f);
@@ -190,8 +192,17 @@ Convolver::Convolver(const std::vector<float> &response, int wanted) : B(fit(res
         fft->forward(re.data(), im.data());
         std::memcpy(&Hr[size_t(k) * (B + 1)], re.data(), sizeof(float) * (B + 1));
         std::memcpy(&Hi[size_t(k) * (B + 1)], im.data(), sizeof(float) * (B + 1));
+        hZero[size_t(k)] = zero(&Hr[size_t(k) * (B + 1)], &Hi[size_t(k) * (B + 1)], B + 1);
     }
     done = K;
+}
+
+bool Convolver::zero(const float *r, const float *i, int count)
+{
+    for (int b = 0; b < count; ++b)
+        if (r[b] != 0.f || i[b] != 0.f)
+            return false;
+    return true;
 }
 
 void Convolver::takeOver(const Convolver &from)
@@ -208,6 +219,7 @@ void Convolver::takeOver(const Convolver &from)
         const size_t to = size_t((K - j) % K) * size_t(bins), at = size_t(((from.head - j) % from.K + from.K) % from.K) * size_t(bins);
         std::memcpy(&Xr[to], &from.Xr[at], sizeof(float) * size_t(bins));
         std::memcpy(&Xi[to], &from.Xi[at], sizeof(float) * size_t(bins));
+        xZero[to / size_t(bins)] = from.xZero[at / size_t(bins)];
     }
     // the next answer is gathered again with this response, from the first partition on
     std::fill(accR.begin(), accR.end(), 0.f);
@@ -219,6 +231,7 @@ void Convolver::clear()
 {
     std::fill(Xr.begin(), Xr.end(), 0.f);
     std::fill(Xi.begin(), Xi.end(), 0.f);
+    std::fill(xZero.begin(), xZero.end(), 1);
     std::fill(accR.begin(), accR.end(), 0.f);
     std::fill(accI.begin(), accI.end(), 0.f);
     std::fill(last.begin(), last.end(), 0.f);
@@ -235,6 +248,8 @@ void Convolver::accumulate(int upTo)
     for (; done < upTo; ++done)
     {
         const int at = (head - (done - 1) + K) % K;
+        if (hZero[size_t(done)] || xZero[size_t(at)])
+            continue;
         const float *xr = &Xr[size_t(at) * bins], *xi = &Xi[size_t(at) * bins], *hr = &Hr[size_t(done) * bins], *hi = &Hi[size_t(done) * bins];
         float *ar = accR.data(), *ai = accI.data();
         for (int b = 0; b < bins; ++b)
@@ -257,6 +272,7 @@ void Convolver::boundary()
     float *xr = &Xr[size_t(head) * bins], *xi = &Xi[size_t(head) * bins];
     std::memcpy(xr, re.data(), sizeof(float) * bins);
     std::memcpy(xi, im.data(), sizeof(float) * bins);
+    xZero[size_t(head)] = zero(xr, xi, bins);
     // the newest partition against the response's first, on top of what was gathered
     const float *hr = Hr.data(), *hi = Hi.data();
     for (int b = 0; b < bins; ++b)

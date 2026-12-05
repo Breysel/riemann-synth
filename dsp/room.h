@@ -62,12 +62,18 @@ class Convolver
     struct Fft;
     void boundary();
     void accumulate(int upTo);
+    static bool zero(const float *re, const float *im, int count);
 
     int B = SMALLEST, N = 2 * SMALLEST, cut = 0;
     const Fft *fft = nullptr;
     int K = 0;                    // partitions
     std::vector<float> Hr, Hi;    // the response's partitions, as spectra: K * (B + 1)
     std::vector<float> Xr, Xi;    // the last K input spectra, a ring
+    // A partition that is all zeros (the echo's silence before the repeat of 2, and between the first few repeats; an
+    // input that was silent) adds a zero to every bin, which leaves the sum as it was: it is left out of the work.
+    // (Only a bin whose sum is itself zero could tell, by the sign of that zero, and only with tiny numbers flushed to
+    // zero, as in the plugin: no render or check has shown one.)
+    std::vector<char> hZero, xZero;
     std::vector<float> accR, accI, last, next, outBuf, re, im;
     int p = 0, head = 0, done = 0;
 };
