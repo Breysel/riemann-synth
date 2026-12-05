@@ -693,6 +693,7 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
         hits.push(s);
     }
     notes = inst->synth.notes();
+    voices = inst->synth.voices();
     held = inst->player.heldCount();
     tick = inst->player.tickNow();
 }

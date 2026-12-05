@@ -84,7 +84,7 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     static const char *parameterId(int index);
 
     riemann::Ring<riemann::Shown, 256> hits; // notes as they start, for the picture
-    std::atomic<int> notes{0}, held{0};
+    std::atomic<int> notes{0}, held{0}, voices{0}; // voices: the zeros sounding in all notes (tests/stress, heavy)
     /** Play on (1) or off (0), as the face, a reopened project or a bypass (off) left it; saved with the project. The
         sound takes it over at its next block, also into a new instrument after prepareToPlay. */
     std::atomic<int> playing{0};
