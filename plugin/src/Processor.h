@@ -70,14 +70,15 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     static int choiceIndex(const juce::String &name, const juce::String &id);
     /** the chords Play runs through, by step of the scale */
     void setChords(const std::vector<int> &steps);
-    /** the positions of all the host's parameters, to see which one moved */
-    std::array<float, 21> positions() const
+    /** the positions of all the host's parameters, and the three settings that are no parameters, to see which one moved */
+    std::array<float, 22> positions() const
     {
-        std::array<float, 21> out{};
+        std::array<float, 22> out{};
         for (size_t i = 0; i < raw.size(); ++i)
             out[i] = raw[i]->load();
         out[19] = float(follow.load());
         out[20] = float(up.load());
+        out[21] = float(shift.load());
         return out;
     }
     static const char *parameterId(int index);
@@ -94,6 +95,10 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     std::atomic<int> program{0};
     // two things a preset says that are no knobs: a note's height follows its pitch, and the octave Play's chords sit in
     std::atomic<int> follow{0}, up{0};
+    /** The octave switch (the face's − and +), −3 to +2: the player's own, not a preset's, so a program leaves it; saved
+        with the project, no parameter. The face shifts its keys and chord buttons itself; the sound shifts the host's
+        notes and Play's chords, and lets go of what sounds when it moves (processBlock). */
+    std::atomic<int> shift{0};
     std::vector<int> progression{1, 6, 3, 7}; // the face's thread only; the sound has its own copy
     bool hold = false;
     std::vector<std::tuple<std::string, int, float>> faceHeld; // what the face holds, to give back when its window reopens
@@ -105,6 +110,7 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     riemann::Patch patch() const;
     void run() override;
     void midi(const juce::MidiMessage &);
+    void octaveNow();
 
     zeta::Zeros zeros;
     std::unique_ptr<riemann::Instrument> inst;

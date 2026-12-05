@@ -327,6 +327,186 @@ for (const h of [681, 596]) {
   await web.close(); await plug.close();
 }
 
+// ---------- the octave switch (a tester, 5 Dec: he pressed + and heard Play and his MIDI clip stay where they were) ----------
+// − and + move everything the synth plays by whole octaves: the keys, the chord buttons, Play's chords and One A, MIDI.
+// In the plugin's window the face moves its keys and chord buttons itself and tells the plugin the switch, which moves
+// the host's notes and Play's chords (tests/plugin_tests.cpp); on the web page the face's own scheduler moves Play.
+const OCT = { up1: "One octave up: keys, chords and MIDI.", up2: "Two octaves up: keys, chords and MIDI.", down3: "Three octaves down: keys, chords and MIDI.", home: "Back to the normal octave: keys, chords and MIDI." };
+const settingsOf = (id) => { const y = document.querySelector("[data-synth]").synth, p = y.presets.find((x) => x.id === id).p; return { height: p.height, phase: p.phase, width: p.width, shape: p.shape, bright: p.bright, attack: p.attack, decay: p.decay, release: p.release, voices: p.voices, late: p.late, follow: p.follow, reverb: p.reverb, size: p.size, echo: p.echo, etime: p.etime, groove: p.groove, order: p.arp.order, rhythm: p.arp.rhythm, rate: p.arp.rate, oct: p.arp.oct, up: p.up }; };
+const lookOf = () => { const y = document.querySelector("[data-synth]").synth; return { shift: y.state.shift, label: document.querySelector("[data-oct]").textContent, status: document.querySelector("#rs-status span").textContent }; };
+{
+  const init = () => {
+    const listeners = []; window.__told = [];
+    window.__say = (m) => { for (const f of listeners) f(m); };
+    window.__JUCE__ = { backend: { emitEvent: (id, m) => window.__told.push(m), addEventListener: (id, f) => { listeners.push(f); return [id, listeners.length]; }, removeEventListener() {} } };
+  };
+  const { page, errors, close } = await open(`${server.url}plugin/ui/index.html`, { width: 988, height: 681, init });
+  const told = () => page.evaluate(() => window.__told.splice(0));
+  const say = (m) => page.evaluate((m) => window.__say(m), m);
+  const look = () => page.evaluate(lookOf);
+  const pluck = await page.evaluate(settingsOf, "pluck");
+  await say({ t: "state", p: pluck, preset: "pluck", prog: [1, 6, 3, 7], held: [], hold: false, playing: false });
+  await told();
+  await page.click("#rs-octUp");
+  let t = await told(), l = await look();
+  check("the plugin's window: + lets go of what the face holds and tells the plugin the switch at +1; the first key reads C5; the status line says what moved", t.map((m) => m.t).join(" ") === "alloff set" && t[1].k === "shift" && t[1].v === 1 && l.shift === 1 && l.label === "C5" && l.status === OCT.up1, JSON.stringify({ t, l }));
+  const press = async (sel, ms = 60) => { const b = await page.locator(sel).first().boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height - 6); await page.mouse.down(); await page.waitForTimeout(ms); const on = await told(); await page.mouse.up(); return [on, await told()]; };
+  let [on, off] = await press('[data-key="0"]');
+  check("its first key is a C5 for the plugin (the plugin moves it no further), and lets it go by the same id", on.length === 1 && on[0].midi === 72 && on[0].id === "k72" && off.length === 1 && off[0].t === "off" && off[0].id === "k72", JSON.stringify({ on, off }));
+  [on, off] = await press('[data-chord="1"]');
+  check("Fm7's button on Stabs sounds Play's Fm7 stab an octave up (F5 C6 A♭5 E♭6)", on.map((m) => m.midi).sort((a, b) => a - b).join(" ") === "77 80 84 87" && off.length === 4, JSON.stringify({ on, off }));
+  for (let i = 0; i < 3; i++) await page.click("#rs-octUp");
+  t = await told(); l = await look();
+  check("+ three times more: up to +2 and no further, the plugin told once, the keys from C6", t.filter((m) => m.t === "set").map((m) => m.v).join(" ") === "2" && l.shift === 2 && l.label === "C6" && l.status === OCT.up2, JSON.stringify({ t, l }));
+  for (let i = 0; i < 6; i++) await page.click("#rs-octDn");
+  t = await told(); l = await look();
+  check("− six times: down to -3 and no further (keys from C1), the plugin told each step", t.filter((m) => m.t === "set").map((m) => m.v).join(" ") === "1 0 -1 -2 -3" && l.shift === -3 && l.label === "C1" && l.status === OCT.down3, JSON.stringify({ t: t.map((m) => `${m.t}${m.v ?? ""}`), l }));
+  await page.click("#rs-hold"); await told();
+  await page.click("#rs-octUp");
+  t = await told();
+  check("with Hold on, + keeps what is held: the plugin hears only the switch", t.length === 1 && t[0].t === "set" && t[0].k === "shift" && t[0].v === -2, JSON.stringify(t));
+  await page.click("#rs-hold"); await told();
+  await say({ t: "params", p: { shift: 1 } });
+  l = await look();
+  check("the plugin moves it (a project opened under the window): the keys follow, the face tells nothing back", l.shift === 1 && l.label === "C5" && (await told()).length === 0, JSON.stringify(l));
+  await page.evaluate(() => document.querySelector("[data-synth]").synth.preset("pad", false));
+  t = await told(); l = await look();
+  check("a preset picked leaves the switch where it is", l.shift === 1 && l.label === "C5" && !t.some((m) => m.k === "shift"), JSON.stringify({ l, t: t.filter((m) => m.t !== "set") }));
+  check("no script error", errors.length === 0, errors.join(" | "));
+  await close();
+
+  // a window reopened over a project saved with the switch at −2
+  const again = await open(`${server.url}plugin/ui/index.html`, { width: 988, height: 681, init });
+  await again.page.evaluate((p) => window.__say({ t: "state", p: { ...p, shift: -2 }, preset: "pluck", prog: [1, 6, 3, 7], held: [], hold: false, playing: false }), pluck);
+  await again.page.evaluate(() => window.__told.splice(0));
+  const back = await again.page.evaluate(lookOf);
+  const k = await again.page.locator('[data-key="0"]').first().boundingBox();
+  await again.page.mouse.move(k.x + k.width / 2, k.y + k.height - 6); await again.page.mouse.down();
+  const sent = await again.page.evaluate(() => window.__told.splice(0)); await again.page.mouse.up();
+  check("a reopened window shows the saved switch: the keys from C2, and the first key is a C2 for the plugin", back.shift === -2 && back.label === "C2" && sent.length === 1 && sent[0].midi === 36 && again.errors.length === 0, JSON.stringify({ back, sent, errors: again.errors }));
+  await again.close();
+}
+{
+  // the web page: what its face hands the sound, read on its way there; its MIDI keyboard a stand-in
+  const init = () => {
+    window.__sent = [];
+    const input = { onmidimessage: null };
+    window.__midi = (...msgs) => { for (const data of msgs) input.onmidimessage?.({ data }); };
+    navigator.requestMIDIAccess = async () => ({ inputs: new Map([["test", input]]), onstatechange: null });
+    const Real = window.AudioWorkletNode;
+    window.AudioWorkletNode = class extends Real {
+      constructor(ctx, name, o) {
+        if (ctx instanceof OfflineAudioContext) { if (name === "riemann-synth") window.__play = o.processorOptions.events.filter((m) => m.t === "on").map((m) => [m.at, m.f]); }
+        else window.__ctx = ctx;
+        super(ctx, name, o);
+        const post = this.port.postMessage.bind(this.port);
+        this.port.postMessage = (m, ...r) => { if (m?.t) window.__sent.push({ ...m }); return post(m, ...r); };
+      }
+    };
+  };
+  const { page, errors, close } = await open(`${server.url}web/index.html`, { init });
+  const TK = 60 / 124 / 4 / 3, midiOf = (f) => Math.round(69 + 12 * Math.log2(f / 440));
+  const look = () => page.evaluate(lookOf);
+  const mark = () => page.evaluate(() => window.__sent.length);
+  const sentSince = (i) => page.evaluate((i) => window.__sent.slice(i), i);
+  /** Play's notes in the page's render of a bar or two, as [step, midi]: the preset as written, whatever the switch */
+  const rendered = (groove) => page.evaluate(async (groove) => { await document.querySelector("[data-synth]").synth.render({ preset: "pluck", set: { groove }, bars: 2, seconds: 0.01, room: false }); return window.__play; }, groove)
+    .then((evs) => evs.map(([at, f]) => [Math.round((at - 0.05) / TK), midiOf(f)]));
+  /** notes as [step, midi], their steps counted from the first note, which is Play's first in `want` */
+  const steps = (notes, want) => notes.map(([at, f]) => [want[0][0] + Math.round((at - notes[0][0]) / TK), midiOf(f)]);
+  const same = (a, b) => JSON.stringify([...a].sort((x, y) => x[0] - y[0] || x[1] - y[1])) === JSON.stringify([...b].sort((x, y) => x[0] - y[0] || x[1] - y[1]));
+  const playNotes = (msgs) => msgs.filter((m) => m.t === "on" && /^[pa]/.test(m.id)).map((m) => [m.at, m.f]);
+  await page.evaluate(() => document.querySelector("[data-synth]").synth.boot());
+  await page.click("#rs-octUp");
+  let l = await look();
+  check("the web page: + moves the keys to C5 and the status line says what moved", l.shift === 1 && l.label === "C5" && l.status === OCT.up1, JSON.stringify(l));
+  await page.evaluate(() => document.querySelector("[data-synth]").synth.preset("pluck", false));
+  check("a preset picked leaves the switch where it is", (await look()).shift === 1);
+
+  // Play started at +1, every groove: the notes and steps of the preset's Play as written, each an octave up
+  for (const groove of ["held", "stabs", "pulse", "arp", "one"]) {
+    const want = await rendered(groove);
+    await page.click(`[data-groove="${groove}"]`);
+    const i = await mark();
+    await page.click("#rs-play", { force: true }); await page.waitForTimeout(1300);
+    const got = playNotes(await sentSince(i));
+    await page.click("#rs-play", { force: true }); await page.waitForTimeout(150);
+    const live = got.length ? steps(got, want) : [], last = Math.max(...live.map((x) => x[0]));
+    const up = want.filter(([n]) => n <= last).map(([n, m]) => [n, m + 12]);
+    check(`Play on ${groove} at +1: ${live.length} notes, each an octave above Play as written at the same step`, live.length > 0 && same(live, up), JSON.stringify({ live: live.slice(0, 12), up: up.slice(0, 12) }));
+  }
+  // the switch moved while Play runs: what it had lined up and holds is let go, and from that moment on every step
+  // sounds an octave higher, the arp carrying on where it was in its pattern
+  for (const groove of ["stabs", "arp"]) {
+    const want = await rendered(groove);
+    await page.click(`[data-groove="${groove}"]`);
+    const i = await mark();
+    await page.click("#rs-play", { force: true }); await page.waitForTimeout(900);
+    const at = await page.evaluate(() => { const t = window.__ctx.currentTime, k = window.__sent.length; document.querySelector("#rs-octUp").click(); return { t, k }; });
+    await page.waitForTimeout(1300);
+    const msgs = await sentSince(i), cut = at.k - i;
+    await page.click("#rs-play", { force: true }); await page.waitForTimeout(150);
+    const before = playNotes(msgs.slice(0, cut)), heard = [...before.filter(([a]) => a <= at.t), ...playNotes(msgs.slice(cut))];
+    const live = steps(heard, want), last = Math.max(...live.map((x) => x[0])), first = before[0][0];
+    const expect = want.filter(([n]) => n <= last).map(([n, m]) => [n, m + 12 * (first + (n - want[0][0]) * TK > at.t ? 2 : 1)]);
+    const after = msgs.slice(cut).map((m) => m.t);
+    check(`Play on ${groove}, + pressed while it plays: let go (${after.slice(0, 2).join(", ")}), then every step from that moment on two octaves up, before it one (${live.length} notes)`, after[0] === "alloff" && after[1] === "flush" && same(live, expect), JSON.stringify({ live: live.slice(0, 16), expect: expect.slice(0, 16) }));
+    await page.click("#rs-octDn"); await page.waitForTimeout(100);
+  }
+  // the chord buttons and the keys at +1 (Stabs, Pluck)
+  {
+    await page.click('[data-groove="stabs"]');
+    const want = (await rendered("stabs")).filter(([n]) => n < 48).map(([, m]) => m + 12);
+    const b = await page.locator('[data-chord="1"]').first().boundingBox();
+    const i = await mark();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await page.waitForTimeout(300); await page.mouse.up(); await page.waitForTimeout(200);
+    const heard = (await sentSince(i)).filter((m) => m.t === "on").map((m) => midiOf(m.f));
+    check(`Fm7's button at +1 sounds Play's Fm7 an octave up (${[...new Set(want)].sort((x, y) => x - y).join(" ")})`, heard.length > 0 && [...new Set(heard)].sort((x, y) => x - y).join(" ") === [...new Set(want)].sort((x, y) => x - y).join(" "), JSON.stringify({ heard, want }));
+    await page.click('[data-groove="held"]');
+    const k = await page.locator('[data-key="0"]').first().boundingBox(), j = await mark();
+    await page.mouse.move(k.x + k.width / 2, k.y + k.height - 6); await page.mouse.down(); await page.waitForTimeout(80); await page.mouse.up(); await page.waitForTimeout(80);
+    const keyed = (await sentSince(j)).filter((m) => m.id === "k72");
+    check("and its first key plays C5, and lets it go", keyed.length === 2 && keyed[0].t === "on" && midiOf(keyed[0].f) === 72 && keyed[1].t === "off", JSON.stringify(keyed));
+  }
+  // MIDI: a note moves with the switch and its note-off ends it; past MIDI's range it is not played; held when the switch moves, it is let go
+  {
+    await page.click("#rs-midi", { force: true }); await page.waitForTimeout(100);
+    let i = await mark();
+    await page.evaluate(() => window.__midi([0x90, 60, 100]));
+    await page.evaluate(() => window.__midi([0x80, 60, 0]));
+    let m = await sentSince(i);
+    check("MIDI at +1: C4 sounds C5, and its note-off ends it", m.length === 2 && m[0].t === "on" && m[0].id === "m60" && midiOf(m[0].f) === 72 && m[1].t === "off" && m[1].id === "m60", JSON.stringify(m));
+    await page.click("#rs-octUp"); i = await mark();
+    await page.evaluate(() => window.__midi([0x90, 103, 100], [0x90, 104, 100], [0x90, 120, 100]));
+    await page.evaluate(() => window.__midi([0x80, 103, 0], [0x80, 104, 0], [0x80, 120, 0]));
+    m = await sentSince(i);
+    check("MIDI at +2: G7 sounds G9; A♭7 and C9, past MIDI's top, are not played", m.length === 2 && m[0].t === "on" && midiOf(m[0].f) === 127 && m[1].t === "off" && m[1].id === "m103", JSON.stringify(m));
+    i = await mark();
+    await page.evaluate(() => window.__midi([0x90, 60, 100]));
+    await page.click("#rs-octDn");
+    await page.evaluate(() => window.__midi([0x80, 60, 0]));
+    m = await sentSince(i);
+    check("a MIDI note held when − is pressed is let go then, and its note-off later finds nothing", m.map((x) => x.t).join(" ") === "on alloff flush" && (await page.evaluate(() => document.querySelector("[data-synth]").synth.state.held.size)) === 0, JSON.stringify(m));
+  }
+  // the ends
+  {
+    await page.click("#rs-octUp");
+    let i = await mark(); const was = await look();
+    await page.click("#rs-octUp"); await page.click("#rs-octUp");
+    let l = await look();
+    check("at +2 the + button does nothing more", was.shift === 2 && l.shift === 2 && l.label === "C6" && l.status === was.status && (await sentSince(i)).length === 0, JSON.stringify({ was, l }));
+    for (let n = 0; n < 5; n++) await page.click("#rs-octDn");
+    i = await mark();
+    await page.click("#rs-octDn");
+    l = await look();
+    check("at -3 the − button does nothing more", l.shift === -3 && l.label === "C1" && l.status === OCT.down3 && (await sentSince(i)).length === 0, JSON.stringify(l));
+    for (let n = 0; n < 3; n++) await page.click("#rs-octUp");
+    check("back at no switch, the status line says so", (await look()).status === OCT.home);
+  }
+  check("no script error", errors.length === 0, errors.join(" | "));
+  await close();
+}
+
 // ---------- Mika in time (2 Dec) ----------
 // He nods on every note (a chord is one) and hops his hat when a prime arrives inside the note on screen. Both must land
 // on the frame nearest the moment he follows: a nod on when the note is heard, a hop on when its prime arrives in the

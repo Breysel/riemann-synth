@@ -641,6 +641,8 @@ int state(int rounds, uint64_t seed)
         if (e.chance(0.5))
             a.p->setByName("up", e.in(-2, 3));
         if (e.chance(0.5))
+            a.p->setByName("shift", e.in(-3, 2));
+        if (e.chance(0.5))
             a.p->setChords({e.in(1, 7), e.in(1, 7), e.in(1, 7), e.in(1, 7)});
         juce::MemoryBlock saved;
         a.p->getStateInformation(saved);
@@ -658,7 +660,7 @@ int state(int rounds, uint64_t seed)
                     firstDiff = a.p->getParameters()[i]->getName(32).toStdString();
             }
         sameParams += params;
-        sameExtras += a.p->follow.load() == b.p->follow.load() && a.p->up.load() == b.p->up.load() && a.p->progression == b.p->progression && a.p->getCurrentProgram() == b.p->getCurrentProgram();
+        sameExtras += a.p->follow.load() == b.p->follow.load() && a.p->up.load() == b.p->up.load() && a.p->shift.load() == b.p->shift.load() && a.p->progression == b.p->progression && a.p->getCurrentProgram() == b.p->getCurrentProgram();
         a.prepare(48000, 512);
         b.prepare(48000, 512);
         a.head.playing = b.head.playing = true;
@@ -670,7 +672,7 @@ int state(int rounds, uint64_t seed)
         sameSound += d == 0;
     }
     check(fmt("%d random settings saved and reopened: every parameter the same in %d%s", rounds, sameParams, firstDiff.empty() ? "" : (" (first difference: " + firstDiff + ")").c_str()), sameParams == rounds);
-    check(fmt("program, follow, chord octave and Play's chords the same in %d of %d", sameExtras, rounds), sameExtras == rounds);
+    check(fmt("program, follow, chord octave, octave switch and Play's chords the same in %d of %d", sameExtras, rounds), sameExtras == rounds);
     check(fmt("the same samples from the reopened instance in %d of %d (worst difference %.2g)", sameSound, rounds, worst), sameSound == rounds);
 
     // the program number after a hand-made change: a host's "reload preset" (setCurrentProgram to the same index)
@@ -1541,6 +1543,7 @@ int nasty()
                     c->setAttribute("value", sp);
             xml->setAttribute("program", sp);
             xml->setAttribute("up", sp);
+            xml->setAttribute("shift", sp);
             xml->setAttribute("chords", juce::String(sp) + ",99,-3");
             juce::MemoryBlock spoiltState;
             juce::AudioProcessor::copyXmlToBinary(*xml, spoiltState);
@@ -1554,7 +1557,7 @@ int nasty()
             return s2.bad == 0 && s2.over == 0 && s2.peak > 0.01f;
         });
         (void)peak;
-        check(fmt("a saved state with \"%s\" for Height, Brightness, program and chords: %s", spoilt, verdict(r).c_str()), r == 0);
+        check(fmt("a saved state with \"%s\" for Height, Brightness, program, chords, chord octave and octave switch: %s", spoilt, verdict(r).c_str()), r == 0);
     }
     // garbage bytes, an empty state, a state from another plugin
     {

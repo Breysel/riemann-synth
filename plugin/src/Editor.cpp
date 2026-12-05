@@ -130,7 +130,9 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             a.kind = kind;
             m["id"].toString().copyToUTF8(a.id, sizeof(a.id));
             const double midi = double(m["midi"]), v = double(m["v"]);
-            a.midi = std::isfinite(midi) ? juce::jlimit(0, 127, juce::roundToInt(midi)) : 69;
+            // The face's notes come already moved by the octave switch. With a preset's octave on top, a chord button can
+            // go past MIDI's top, as Play's chords do there; none goes four octaves past either end.
+            a.midi = std::isfinite(midi) ? juce::jlimit(-48, 127 + 48, juce::roundToInt(midi)) : 69;
             a.v = std::isfinite(v) ? float(juce::jlimit(0.0, 1.0, v)) : 0.8f;
             synth.ask(a);
         };
@@ -138,7 +140,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             if (!std::isfinite(value)) // the page never sends this; nothing that is no number goes further
                 return;
             auto *q = synth.params.getParameter(id);
-            if (!q) // what a preset says without a knob: Follow, and the octave of Play's chords
+            if (!q) // what a preset says without a knob (Follow, the octave of Play's chords), and the octave switch
             {
                 synth.setByName(id, value);
                 return;
@@ -288,7 +290,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
 
     RiemannProcessor &synth;
     juce::WebBrowserComponent web;
-    std::array<float, 21> shown{};
+    std::array<float, 22> shown{};
     juce::StringArray grabbed;
     bool ready = false;
     int lastNotes = -1, lastPlaying = -1, lastWaits = -1, program = -1;

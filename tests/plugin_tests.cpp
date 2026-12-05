@@ -135,6 +135,7 @@ struct Track
     long long at = 0;
     juce::AudioBuffer<float> buffer;
     std::vector<std::pair<double, int>> hits;
+    std::vector<float> sound; // every sample made, each call's left then its right
 
     /** `dry`: no hall and no echo, so what is left after the notes is silence */
     Track(const char *preset, int block, bool dry = false) : size(block), buffer(2, block)
@@ -166,6 +167,8 @@ struct Track
             while (p->hits.pop(s)) // the synth's own second: the song's samples since prepare()
                 hits.push_back({s.at, s.midi});
             top = std::max({top, buffer.getMagnitude(0, 0, size), buffer.getMagnitude(1, 0, size)});
+            for (int c = 0; c < 2; ++c)
+                sound.insert(sound.end(), buffer.getReadPointer(c), buffer.getReadPointer(c) + size);
             if (host.playing)
                 host.ppq += size / sr * host.bpm / 60;
         }
@@ -173,6 +176,14 @@ struct Track
     }
     int hitsSince(double t) const { return int(std::count_if(hits.begin(), hits.end(), [&](auto &h) { return h.first >= t - 1e-9; })); }
 };
+
+/** one key, down or up */
+static juce::MidiBuffer key(int n, bool on)
+{
+    juce::MidiBuffer m;
+    m.addEvent(on ? juce::MidiMessage::noteOn(1, n, juce::uint8(100)) : juce::MidiMessage::noteOff(1, n), 0);
+    return m;
+}
 
 static juce::MidiBuffer chord(bool on)
 {
@@ -327,10 +338,231 @@ static void playFollowsTheHost()
     }
 }
 
+static juce::String names(const std::vector<std::pair<double, int>> &hits)
+{
+    juce::StringArray out;
+    for (auto &h : hits)
+        out.add(juce::MidiMessage::getMidiNoteName(h.second, true, true, 4));
+    return out.joinIntoString(" ");
+}
+static bool finite(const std::vector<float> &x)
+{
+    return std::all_of(x.begin(), x.end(), [](float v) { return std::isfinite(v); });
+}
+static float loudest(const std::vector<float> &x)
+{
+    float top = 0;
+    for (float v : x)
+        top = std::max(top, std::abs(v));
+    return top;
+}
+
+/** The octave switch (5 Dec: a tester pressed + and heard Play and his clip stay where they were). The face's − and +
+    move everything the synth plays by whole octaves; in the plugin the host's notes and Play's chords move here (the
+    face sends its keys and chord buttons already moved), and what sounds when it moves is let go. */
+static void octaveSwitch()
+{
+    const double sr = 48000, release = presets()[size_t(presetAt("pad"))].patch.sound.release;
+    {
+        // a host's C4 with the switch at +1, against C5 with none: the same samples; its note-off ends it
+        Track a("pad", 512, true), b("pad", 512, true);
+        a.p->setByName("shift", 1);
+        a.run(0.1);
+        b.run(0.1);
+        a.run(1, key(60, true));
+        b.run(1, key(72, true));
+        const int sounding = a.p->notes.load();
+        a.run(1.1, key(60, false));
+        b.run(1.1, key(72, false));
+        const int left = a.p->notes.load();
+        const float tail = a.run(0.5);
+        b.run(0.5);
+        float apart = 0;
+        for (size_t i = 0; i < a.sound.size(); ++i)
+            apart = std::max(apart, std::abs(a.sound[i] - b.sound[i]));
+        check("the switch at +1: the host's C4 sounds " + names(a.hits) + ", the same samples as C5 with no switch (peak " + juce::String(loudest(a.sound), 2) + ", apart " + juce::String(apart) + "), and its note-off ends it (" + juce::String(left) + " notes 1.1 s later, then silence: peak " + juce::String(tail, 7) + ")",
+              a.hits.size() == 1 && a.hits[0].second == 72 && sounding == 1 && loudest(a.sound) > 0.05f && apart == 0 && left == 0 && tail < 1e-6f);
+    }
+    {
+        // Play in every groove, with the host playing and with no transport at all: at +1 the same notes at the same
+        // moments, each an octave higher. Prime cascade sits an octave up of its own (up 1): the switch goes on top.
+        bool all = true;
+        juce::String said;
+        const std::pair<const char *, const char *> cases[] = {{"pad", "Held"}, {"pluck", "Stabs"}, {"pulse", "Pulse"}, {"trance", "Arp"}, {"primes", "One A"}, {"pcascade", "Arp, up 1"}};
+        for (bool transport : {true, false})
+            for (auto &[id, groove] : cases)
+            {
+                auto run = [&, id = id](int shift) {
+                    Track t(id, 512, true);
+                    t.p->setByName("shift", shift);
+                    t.host.absent = !transport;
+                    t.host.playing = transport;
+                    t.p->playing = 1;
+                    t.run(4.5);
+                    return t.hits;
+                };
+                const auto base = run(0), moved = run(1);
+                bool same = !base.empty() && base.size() == moved.size();
+                for (size_t i = 0; same && i < base.size(); ++i)
+                    same = base[i].first == moved[i].first && moved[i].second == base[i].second + 12;
+                all = all && same;
+                said << groove << " " << int(moved.size()) << (same ? "" : " (DIFFERENT)") << ", ";
+            }
+        check("Play at +1, the host's song and the own clock: every note an octave higher at the same moment (" + said.dropLastCharacters(2) + " notes)", all);
+    }
+    {
+        // the switch moved while the host holds a note (and with the pedal holding it): let go at once, its tail rings
+        // out, nothing is left; the note-off that comes later finds nothing
+        for (bool pedal : {false, true})
+        {
+            Track c("pad", 512, true);
+            juce::MidiBuffer down = key(60, true);
+            if (pedal)
+                down.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+            c.run(1, down);
+            if (pedal)
+                c.run(0.1, key(60, false));
+            const int sounding = c.p->notes.load();
+            c.p->setByName("shift", 1);
+            c.run(2 * 512 / sr + 1.4 * release);
+            const int left = c.p->notes.load();
+            juce::MidiBuffer up = pedal ? juce::MidiBuffer() : key(60, false);
+            if (pedal)
+                up.addEvent(juce::MidiMessage::controllerEvent(1, 64, 0), 0);
+            c.run(0.1, up);
+            const float tail = c.run(1);
+            check(juce::String("the switch moved while the host holds C4") + (pedal ? " on the pedal" : "") + ": " + juce::String(sounding) + " sounding, " + juce::String(left) + " left after the release, " + juce::String(c.p->held.load()) + " held, silence after its note-off (peak " + juce::String(tail, 7) + ")",
+                  sounding == 1 && left == 0 && c.p->held == 0 && tail < 1e-6f && c.hits.size() == 1);
+        }
+        // a chord held on an arp, the host stopped: the arp stops at the switch; pressed again it plays an octave down
+        Track d("trance", 128, true);
+        d.run(1, chord(true));
+        const size_t before = d.hits.size();
+        d.p->setByName("shift", -1);
+        d.run(1);
+        const size_t after = d.hits.size();
+        const int left = d.p->notes.load();
+        d.run(0.1, chord(false));
+        d.run(0.5);
+        d.run(1, chord(true));
+        int lo = 999, hi = -999;
+        for (size_t i = after; i < d.hits.size(); ++i)
+        {
+            lo = std::min(lo, d.hits[i].second);
+            hi = std::max(hi, d.hits[i].second);
+        }
+        check("a chord held on an arp when the switch moves to -1: " + juce::String(int(before)) + " arp notes, " + juce::String(int(after - before)) + " after the switch, " + juce::String(left) + " sounding; pressed again it runs " + juce::MidiMessage::getMidiNoteName(lo, true, true, 4) + " to " + juce::MidiMessage::getMidiNoteName(hi, true, true, 4) + " (an octave under F3 to D#5)",
+              before >= 7 && after == before && left == 0 && d.hits.size() > after + 6 && lo == 41 && hi == 63);
+    }
+    {
+        // Play's chord ringing when the switch moves (Supersaw pad, the host playing): let go at once; the next bar's
+        // chord comes an octave up
+        Track e("pad", 512, true);
+        e.p->playing = 1;
+        e.host.playing = true;
+        e.run(3); // bar 2's chord began at 1.94 s and would ring until 3.8 s
+        const size_t before = e.hits.size();
+        const int sounding = e.p->notes.load();
+        e.p->setByName("shift", 1);
+        e.run(2 * 512 / sr + 1.4 * release);
+        const int left = e.p->notes.load();
+        const size_t quiet = e.hits.size();
+        e.run(1); // bar 3, A♭maj7, at 3.87 s
+        std::vector<int> got, want;
+        for (size_t i = quiet; i < e.hits.size(); ++i)
+            got.push_back(e.hits[i].second);
+        for (int m : chordNotes(3))
+            want.push_back(m + 12);
+        std::sort(got.begin(), got.end());
+        std::sort(want.begin(), want.end());
+        check("Play's chord ringing when the switch moves to +1: " + juce::String(sounding) + " notes sounding, " + juce::String(left) + " after the release; the next bar's A♭maj7 comes an octave up (" + names(std::vector<std::pair<double, int>>(e.hits.begin() + long(quiet), e.hits.end())) + ")",
+              sounding == 5 && left == 0 && quiet == before && got == want);
+    }
+    {
+        // saved with the project and back with it, also on the window (settings, positions); a project from before
+        // 5 Dec has no switch in it and loads with none, also into an instance that had one, while it runs
+        Track f("pad", 512, true);
+        f.p->setByName("shift", -2);
+        juce::MemoryBlock saved;
+        f.p->getStateInformation(saved);
+        Track g("trance", 512, true);
+        g.p->setStateInformation(saved.getData(), int(saved.getSize()));
+        g.prepare();
+        g.run(0.5, key(60, true));
+        const bool back = g.p->shift == -2 && int(g.p->settings()["shift"]) == -2 && g.p->positions()[21] == -2.f && g.p->getCurrentProgram() == presetAt("pad");
+        check("a project saved with the switch at -2 reopens with it (" + juce::String(g.p->shift.load()) + ", the window told " + g.p->settings()["shift"].toString() + "): the host's C4 sounds " + names(g.hits),
+              back && g.hits.size() == 1 && g.hits[0].second == 36);
+
+        auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), int(saved.getSize()));
+        const bool had = xml && xml->getIntAttribute("shift", 99) == -2;
+        juce::MemoryBlock old;
+        if (xml)
+        {
+            xml->removeAttribute("shift");
+            juce::AudioProcessor::copyXmlToBinary(*xml, old);
+        }
+        Track h("pad", 512, true);
+        h.p->setByName("shift", 1);
+        h.run(0.2);
+        h.p->setStateInformation(old.getData(), int(old.getSize()));
+        h.run(0.5, key(60, true));
+        check("a project saved without the switch loads with none (" + juce::String(h.p->shift.load()) + "), also over an instance at +1 that is running: C4 sounds " + names(h.hits),
+              had && h.p->shift == 0 && h.hits.size() == 1 && h.hits[0].second == 60);
+    }
+    {
+        // the switch takes a host's note past MIDI's range: it is not played, no other note sounds in its place, its
+        // note-off finds nothing; the notes still inside sound where the switch puts them. No wrong numbers.
+        Track t("pad", 512, true);
+        t.p->setByName("shift", 2);
+        juce::MidiBuffer high;
+        for (int n : {103, 104, 120, 127})
+            high.addEvent(juce::MidiMessage::noteOn(1, n, juce::uint8(100)), 0);
+        t.run(0.5, high);
+        const auto top = t.hits;
+        juce::MidiBuffer highOff;
+        for (int n : {103, 104, 120, 127})
+            highOff.addEvent(juce::MidiMessage::noteOff(1, n), 0);
+        t.run(1.1, highOff);
+        const int leftTop = t.p->notes.load();
+        t.p->setByName("shift", -3);
+        t.run(0.1);
+        juce::MidiBuffer low;
+        for (int n : {36, 35, 0})
+            low.addEvent(juce::MidiMessage::noteOn(1, n, juce::uint8(100)), 0);
+        t.run(0.5, low);
+        const auto bottom = std::vector<std::pair<double, int>>(t.hits.begin() + long(top.size()), t.hits.end());
+        juce::MidiBuffer lowOff;
+        for (int n : {36, 35, 0})
+            lowOff.addEvent(juce::MidiMessage::noteOff(1, n), 0);
+        t.run(1.1, lowOff);
+        const float tail = t.run(0.5);
+        check("past MIDI's range: at +2 the host's G7, G#7, C9 and G9 sound only " + names(top) + "; at -3 C2, B1 and C-1 sound only " + names(bottom) + "; nothing left (" + juce::String(leftTop) + ", " + juce::String(t.p->notes.load()) + "), silence, no wrong numbers",
+              top.size() == 1 && top[0].second == 127 && bottom.size() == 1 && bottom[0].second == 0 && leftTop == 0 && t.p->notes == 0 && tail < 1e-6f && finite(t.sound));
+
+        // Play at both ends, the presets that sit highest (an octave or two up of their own) and lowest: no wrong numbers
+        juce::String said;
+        bool fine = true;
+        const std::pair<const char *, int> ends[] = {{"prain", 2}, {"parptop", 2}, {"ptop", 2}, {"pad", -3}, {"dark", -3}};
+        for (auto &[id, shift] : ends)
+        {
+            Track x(id, 512);
+            x.p->setByName("shift", shift);
+            x.p->playing = 1;
+            x.host.playing = true;
+            x.run(4);
+            const float peak = loudest(x.sound);
+            fine = fine && finite(x.sound) && peak <= 1.f && !x.hits.empty();
+            said << id << " " << juce::String(peak, 2) << ", ";
+        }
+        check("Play at +2 and -3, the highest and lowest presets: sound, no wrong numbers, under the ceiling (peaks " + said.dropLastCharacters(2) + ")", fine);
+    }
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
     playFollowsTheHost();
+    octaveSwitch();
     {
         RiemannProcessor p;
         check("33 programs, the first is Prime cascade", p.getNumPrograms() == 33 && p.getProgramName(0) == "Prime cascade");

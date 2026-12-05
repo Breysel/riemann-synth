@@ -55,6 +55,10 @@ int indexOf(const int *list, int count, int value)
             return i;
     return 0;
 }
+/** the octave switch's reach, as the face's − and + (web/riemann-synth.js, octave) */
+constexpr int SHIFT_LO = -3, SHIFT_HI = 2;
+/** a host's note in the player, by its own key: its note-off ends what its note-on started, wherever the octave switch is */
+std::string keyId(int n) { return "m" + std::to_string(n); }
 juce::String seconds(double s) { return s < 1 ? juce::String(juce::roundToInt(s * 1000)) + " ms" : juce::String(s, 1) + " s"; }
 juce::String percent(double v) { return juce::String(juce::roundToInt(v * 100)) + "%"; }
 } // namespace
@@ -199,6 +203,7 @@ juce::var RiemannProcessor::settings() const
     o->setProperty("oct", p.groove.octaves);
     o->setProperty("follow", p.sound.follow ? 1 : 0);
     o->setProperty("up", p.groove.up);
+    o->setProperty("shift", shift.load());
     return juce::var(o);
 }
 
@@ -228,11 +233,13 @@ void RiemannProcessor::setByName(const juce::String &name, double value)
         follow = value > 0.5 ? 1 : 0;
     else if (name == "up")
         up = juce::jlimit(-2, 3, juce::roundToInt(value));
+    else if (name == "shift") // the sound takes it at its next block
+        shift = juce::jlimit(SHIFT_LO, SHIFT_HI, juce::roundToInt(value));
     else if (name == "groove" || name == "order" || name == "rhythm" || name == "rate")
         pick(name.toRawUTF8(), juce::roundToInt(value));
 }
 
-const char *RiemannProcessor::parameterId(int index) { return index < NK ? KNOBS[index].id : index < NK + 8 ? ids::choices[index - NK] : index == NK + 8 ? "follow" : "up"; }
+const char *RiemannProcessor::parameterId(int index) { return index < NK ? KNOBS[index].id : index < NK + 8 ? ids::choices[index - NK] : index == NK + 8 ? "follow" : index == NK + 9 ? "up" : "shift"; }
 
 int RiemannProcessor::choiceIndex(const juce::String &name, const juce::String &id)
 {
@@ -279,6 +286,7 @@ void RiemannProcessor::getStateInformation(juce::MemoryBlock &to)
     state.setProperty("follow", follow.load(), nullptr);
     state.setProperty("up", up.load(), nullptr);
     state.setProperty("play", playing.load() != 0 ? 1 : 0, nullptr);
+    state.setProperty("shift", shift.load(), nullptr);
     if (heard.load()) // the song's, as last heard: a reopened project has its echo at once
         state.setProperty("tempo", double(tempo.load()), nullptr);
     else
@@ -301,6 +309,7 @@ void RiemannProcessor::setStateInformation(const void *data, int size)
     follow = int(state.getProperty("follow", 0)) != 0 ? 1 : 0;
     up = juce::jlimit(-2, 3, int(state.getProperty("up", 0)));
     playing = int(state.getProperty("play", 0)) != 0 ? 1 : 0; // a project saved before 5 Dec has none: Play off
+    shift = juce::jlimit(SHIFT_LO, SHIFT_HI, int(state.getProperty("shift", 0))); // nor an octave switch: none
     juce::StringArray steps;
     steps.addTokens(state.getProperty("chords", "1,6,3,7").toString(), ",", "");
     std::vector<int> next;
@@ -353,6 +362,7 @@ void RiemannProcessor::prepareToPlay(double sampleRate, int)
     next->synth.settings = p.sound;
     next->synth.reset();
     next->player.progression = progression;
+    next->player.shift = shift.load();
     roomHall = hallSeconds(p.size);
     roomTime = p.etime;
     roomTempo = tempo.load();
@@ -478,13 +488,16 @@ void RiemannProcessor::run()
 
 void RiemannProcessor::midi(const juce::MidiMessage &m)
 {
-    auto id = [](int n) { return "m" + std::to_string(n); };
     if (m.isNoteOn())
     {
-        const int n = m.getNoteNumber();
+        // The octave switch moves the host's notes. One it takes past MIDI's range (0 to 127) is not played: no note
+        // folded or pinned into the range, nothing far below hearing or above the sound card's rate; its note-off then
+        // finds nothing to end.
+        const int n = m.getNoteNumber(), at = n + 12 * inst->player.shift;
         down.set(size_t(n));
         sustained.reset(size_t(n));
-        inst->noteOn(id(n), n, m.getFloatVelocity());
+        if (at >= 0 && at <= 127)
+            inst->noteOn(keyId(n), at, m.getFloatVelocity());
     }
     else if (m.isNoteOff())
     {
@@ -493,7 +506,7 @@ void RiemannProcessor::midi(const juce::MidiMessage &m)
         if (pedal)
             sustained.set(size_t(n));
         else
-            inst->noteOff(id(n));
+            inst->noteOff(keyId(n));
     }
     else if (m.isController() && m.getControllerNumber() == 1) // the modulation wheel moves Height
     {
@@ -507,7 +520,7 @@ void RiemannProcessor::midi(const juce::MidiMessage &m)
         pedal = false;
         for (int n = 0; n < 128; ++n)
             if (sustained.test(size_t(n)))
-                inst->noteOff(id(n));
+                inst->noteOff(keyId(n));
         sustained.reset();
     }
     else if (m.isAllNotesOff() || m.isAllSoundOff() || m.isResetAllControllers())
@@ -524,6 +537,23 @@ void RiemannProcessor::midi(const juce::MidiMessage &m)
             wheelHeight = -1;
         }
     }
+}
+
+/** The octave switch, as the face or a reopened project left it: from here on the host's notes and Play's chords sound
+    that many octaves away (the face sends its own notes already moved, and lets go of them itself). What sounds is let
+    go: the host's notes, by their keys, so their note-offs find nothing; and what Play's chords, or a groove played by
+    hand, hold and had lined up (dsp/player.h, moveTo). */
+void RiemannProcessor::octaveNow()
+{
+    const int s = shift.load();
+    if (s == inst->player.shift)
+        return;
+    for (int n = 0; n < 128; ++n)
+        if (down.test(size_t(n)) || sustained.test(size_t(n)))
+            inst->noteOff(keyId(n), true);
+    down.reset();
+    sustained.reset();
+    inst->player.moveTo(s);
 }
 
 void RiemannProcessor::release()
@@ -624,6 +654,7 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
         }
     if (missed.exchange(false)) // something the face asked for was lost: nothing may be left ringing
         release();
+    octaveNow();
     // Play as the face, a reopened project or a bypass left it. With the host's transport known, its chords sound
     // only while the host plays (dsp/player.h, followHost); a new instrument (prepareToPlay) takes Play over.
     if (const bool on = playing.load() != 0; on != inst->player.playing())

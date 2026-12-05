@@ -216,10 +216,12 @@
   const SOUND = ["height", "phase", "width", "shape", "bright", "attack", "decay", "release", "voices", "late", "follow"], FX = ["reverb", "size", "echo", "etime"];
 
   const P = {};                                         // the sound's settings, as the worklet has them, plus the effects
-  // waits (NATIVE): the plugin says its host tells where the song is and stands still, so Play's chords wait for it
+  // waits (NATIVE): the plugin says its host tells where the song is and stands still, so Play's chords wait for it.
+  // shift: the octave switch (− and +, see octave), whole octaves on everything the synth plays; the keys start at S.octave.
+  // lined: the steps the scheduler lined up ahead, to line them up again when the octave switch moves (relineUp).
   const S = { preset: "", last: "", base: {}, up: 0, groove: "held", arp: { ...D.arp }, prog: PROGRESSIONS[0], playing: false, waits: false, clock: false,
-    n: 0, next: 0, timer: 0, hits: 0, arpI: 0, arpLast: -1, auto: 0, ready: false, booting: null, held: new Map(), latched: new Set(), hold: false,
-    octave: 60, height: 1009, notes: 0, ring: [], ringLen: 0, onsets: [], lit: [], show: { midi: 69, at: -1e9 }, tab: "zeros", explain: false };
+    n: 0, next: 0, timer: 0, hits: 0, arpI: 0, arpLast: -1, auto: 0, ready: false, booting: null, held: new Map(), latched: new Set(), hold: false, lined: [],
+    shift: 0, get octave() { return 60 + 12 * this.shift; }, height: 1009, notes: 0, ring: [], ringLen: 0, onsets: [], lit: [], show: { midi: 69, at: -1e9 }, tab: "zeros", explain: false };
   let ctx = null, node = null, zeros = null, fx = null, sizing = 0, echoing = 0, dirty = true;
 
   // ---------- the window of zeros: the same arithmetic as the sound (riemann-synth-worklet.js) ----------
@@ -339,7 +341,7 @@
     elStatus.className = `status ${kind}`; elStatus.querySelector("span").textContent = text;
     clearTimeout(statusT);
     if (kind !== "help") said = { text, kind };
-    if (!keep && kind !== "bad" && kind !== "help") statusT = setTimeout(() => { const pr = byId(S.preset); if (pr) status(pr.say, S.ready ? "ok" : "", true); }, 7000);
+    if (!keep && kind !== "bad" && kind !== "help") statusT = setTimeout(() => { const pr = byId(S.preset); if (S.playing && S.waits) status(WAITING, "ok", true); else if (pr) status(pr.say, S.ready ? "ok" : "", true); }, 7000);
   }
   const unhelp = () => { elStatus.className = `status ${said.kind}`; elStatus.querySelector("span").textContent = said.text; };
   function helpOf(el) {
@@ -642,7 +644,7 @@
     for (const b of root.querySelectorAll("[data-chord]")) b.setAttribute("aria-pressed", String(chordHeld(+b.dataset.chord)));
     const lab = root.querySelector("[data-oct]"); if (lab) lab.textContent = noteName(S.octave);
   }
-  const chordNotes = (st) => CHORDS[st][1].map((m) => m + 12 * S.up);       // a preset says in which octave its chords play (up)
+  const chordNotes = (st) => CHORDS[st][1].map((m) => m + 12 * (S.up + S.shift));   // a preset says in which octave its chords play (up), the octave switch moves them on
   // a chord button sounds what Play sounds for that chord in this groove: Play's stabs sit an octave higher (tick)
   const handChord = (st) => chordNotes(st).slice(0, direct() ? cap() : 4).map((m) => (S.groove === "stabs" ? m + 12 : m));
   const chordOn = (st) => { for (const m of handChord(st)) on(`c${st}:${m}`, m, 0.75); };
@@ -689,13 +691,15 @@
     else if (g === "stabs") { if (pos % 3 === 0 && STABS.includes(pos / 3)) (hand ? src : src.slice(0, 4).map((x) => x + 12)).slice(0, cap()).forEach((m, i) => hit(`p${m}`, m, 0.2, byHand(0.75, i))); }
     else if (g === "pulse") { if (pos % 6 === 0) src.slice(0, hand ? cap() : Math.min(4, cap())).forEach((m, i) => hit(`p${m}`, m, 0.18, byHand(0.75, i))); }
     else if (g === "arp") { if (fires(n)) { const m = arpNext(hand ? src : src.slice(0, 4)); hit(`a${n}`, m, arpStep() * 0.9, byHand(0.8, keyOf(keys, m))); } }
-    else if (g === "one") { if (playing && n % (48 * 4) === 0) hit("p-one", 69 + 12 * S.up, 6.6, 1); }
+    else if (g === "one") { if (playing && n % (48 * 4) === 0) hit("p-one", 69 + 12 * (S.up + S.shift), 6.6, 1); }
   }
   function schedule() {
     const hand = S.held.size > 0 && !direct();
     if (!S.playing && !hand) { S.clock = false; clearInterval(S.timer); return; }
+    while (S.lined.length && S.lined[0].at < ctx.currentTime - 0.05) S.lined.shift();
     while (S.next < ctx.currentTime + 0.2) {
       const n = S.n, at = S.next;
+      S.lined.push({ n, at, arpI: S.arpI, arpLast: S.arpLast });
       const src = hand ? [...S.held.values()].map((x) => x.midi) : chordNotes(S.prog[Math.floor(n / 48) % S.prog.length]);
       tick(n, src, hand, S.playing, (id, m, len, v = 0.75) => { post({ t: "on", id, f: hz(m), v, at }); post({ t: "off", id, at: at + len }); onset(m, at, len); S.hits++; });
       S.n++; S.next += TK;
@@ -713,7 +717,7 @@
   }
   function startClock(from = 0) {
     if (S.clock || !ctx) return;
-    S.clock = true; S.n = from; S.arpI = 0; S.next = ctx.currentTime + 0.03;
+    S.clock = true; S.n = from; S.arpI = 0; S.next = ctx.currentTime + 0.03; S.lined = [];
     clearInterval(S.timer); schedule(); S.timer = setInterval(schedule, 40);
   }
   // played by hand with Play off: the groove starts on its first hit, so even a short tap sounds; a chord's notes go in together
@@ -742,6 +746,17 @@
     if (!navigator.audioSession && (/iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1))) status("No sound? Silent mode on an iPhone or iPad silences web pages too.", "ok");
   }
   function restart() { if (NATIVE) return; post({ t: "flush" }); S.onsets = []; S.lit = []; S.clock = false; startClock(); }
+  /** the octave switch moved: what the groove had lined up and holds is let go, and the steps not yet heard are lined
+   *  up again, in the new octave (the plugin lines up nothing ahead: dsp/player.h, moveTo) */
+  function relineUp() {
+    if (NATIVE) return;
+    post({ t: "flush" });
+    const t = nowA(); S.onsets = S.onsets.filter((o) => o.at <= t); S.lit = [];
+    if (!S.clock || !ctx) return;
+    const back = S.lined.find((x) => x.at > ctx.currentTime);
+    if (back) Object.assign(S, { n: back.n, next: back.at, arpI: back.arpI, arpLast: back.arpLast });
+    S.lined = []; schedule();
+  }
   function stop() {
     S.playing = false; post({ t: "flush" }); tell({ t: "stop" }); S.onsets = []; S.lit = [];
     playView();
@@ -793,7 +808,7 @@
   if (!NATIVE) window.addEventListener("keydown", (e) => {
     if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? "")) return;
     const c = e.key.toLowerCase();
-    if (c === "z" || c === "x") { octave(c === "z" ? -12 : 12); return; }
+    if (c === "z" || c === "x") { octave(c === "z" ? -1 : 1); return; }
     const s = TYPED[c]; if (s === undefined || typed.has(e.code)) return;
     const id = `k${S.octave + s}`; typed.set(e.code, id);
     boot(); on(id, S.octave + s);
@@ -814,9 +829,18 @@
     });
     window.addEventListener("click", (e) => { if (e.detail > 0 && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur(); });
   }
+  // The octave switch: − and + move everything the synth plays by whole octaves (S.shift, −3 to +2, the keys from C1 to
+  // C6): the keys, the chord buttons, Play's chords and One A's note (chordNotes, tick), and MIDI (played; in the plugin
+  // the host's notes, Processor.cpp). A preset leaves it where it is. What sounds is let go, as the keys' octave
+  // always did (Hold keeps what it holds), and Play carries on in the new octave from its next step. At either end a
+  // button does nothing more.
+  const OCTAVES = { "-3": "Three octaves down", "-2": "Two octaves down", "-1": "One octave down", 0: "Back to the normal octave", 1: "One octave up", 2: "Two octaves up" };
   function octave(d) {
-    const next = S.octave + d; if (next < 24 || next > 84) return;
-    if (!S.hold) allOff(); S.octave = next; keysView();
+    const next = S.shift + d; if (next < -3 || next > 2) return;
+    if (!S.hold) allOff();
+    S.shift = next; keysView(); relineUp();
+    tell({ t: "set", k: "shift", v: next });
+    status(`${OCTAVES[next]}: keys, chords and MIDI.`, S.ready ? "ok" : "");
   }
   const cycle = (arr, cur) => arr[(arr.findIndex((x) => x[0] === cur) + 1) % arr.length][0];
 
@@ -842,7 +866,7 @@
       case "aRate": S.arp.rate = cycle(RATES, S.arp.rate); S.preset = ""; presetView(); grooveView(); tapHelp(b.dataset.help); break;
       case "aOct": S.arp.oct = (S.arp.oct % 3) + 1; S.preset = ""; presetView(); grooveView(); tapHelp(b.dataset.help); break;
       case "hold": S.hold = !S.hold; if (!S.hold) allOff(); b.setAttribute("aria-pressed", String(S.hold)); tell({ t: "hold", on: S.hold }); tapHelp(b.dataset.help); break;
-      case "octDn": case "octUp": octave(b.id === "rs-octUp" ? 12 : -12); break;
+      case "octDn": case "octUp": octave(b.id === "rs-octUp" ? 1 : -1); break;
       case "midi": midi(b); break;
       case "wav": download(); break;
       case "prev": case "next": step(b.id === "rs-next" ? 1 : -1); break;
@@ -864,7 +888,9 @@
   function played({ data }) {
     const [st, a, b] = data, kind = st & 0xf0, btn = $("#midi");
     btn.classList.add("hit"); setTimeout(() => btn.classList.remove("hit"), 90);
-    if (kind === 0x90 && b > 0) on(`m${a}`, a, b / 127);
+    // the octave switch moves the note, which keeps its key's name: its note-off ends it wherever the switch is by then.
+    // A note the switch takes past MIDI's range (0 to 127) is not played (as in the plugin, Processor.cpp).
+    if (kind === 0x90 && b > 0) { const m = a + 12 * S.shift; if (m >= 0 && m <= 127) on(`m${a}`, m, b / 127); }
     else if (kind === 0x80 || (kind === 0x90 && b === 0)) off(`m${a}`);
     else if (kind === 0xb0 && a === 1) { set("height", KN.height.map.to((b / 127) * 1000)); S.preset = ""; S.auto = performance.now() + 900; presetView(); knobView("height"); dirty = true; }
   }
@@ -1187,11 +1213,12 @@
     if (!zeros) await load();
     const pr = byId(id), p = { ...pr.p, ...more }, events = notes ? notes.map((m) => ({ ...m })) : [];
     if (!notes) {
-      const keep = { groove: S.groove, arp: S.arp, arpI: S.arpI, arpLast: S.arpLast, voices: P.voices, up: S.up };
-      S.groove = p.groove; S.arp = { ...p.arp }; S.arpI = 0; P.voices = p.voices; S.up = p.up ?? 0;
+      // a preset as it is written: the octave switch is the player's, not the preset's
+      const keep = { groove: S.groove, arp: S.arp, arpI: S.arpI, arpLast: S.arpLast, voices: P.voices, up: S.up, shift: S.shift };
+      S.groove = p.groove; S.arp = { ...p.arp }; S.arpI = 0; P.voices = p.voices; S.up = p.up ?? 0; S.shift = 0;
       let s = 7; const real = Math.random; Math.random = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);      // the random arp order, the same on every render
       for (let n = 0; n < bars * 48; n++) tick(n, chordNotes(S.prog[Math.floor(n / 48) % S.prog.length]), false, true, (nid, m, len, v = 0.75) => { const at = 0.05 + n * TK; events.push({ t: "on", id: nid, f: hz(m), v, at }, { t: "off", id: nid, at: at + len }); });
-      Math.random = real; Object.assign(S, { groove: keep.groove, arp: keep.arp, arpI: keep.arpI, arpLast: keep.arpLast, up: keep.up }); P.voices = keep.voices;
+      Math.random = real; Object.assign(S, { groove: keep.groove, arp: keep.arp, arpI: keep.arpI, arpLast: keep.arpLast, up: keep.up, shift: keep.shift }); P.voices = keep.voices;
     }
     const length = seconds || bars * 48 * TK + Math.min(4, p.release + (room ? hall(p.size) * 0.6 : 0)) + 0.3;
     const off = new OfflineAudioContext(2, Math.round(length * 48000), 48000);
@@ -1222,6 +1249,7 @@
           if (k === "groove") { if (S.groove !== v) { S.held.clear(); S.latched.clear(); S.groove = v; S.arpI = 0; } }
           else if (k === "order" || k === "rhythm" || k === "rate" || k === "oct") S.arp[k] = v;
           else if (k === "up") S.up = v;
+          else if (k === "shift") S.shift = clamp(Math.round(+v) || 0, -3, 2);      // the octave switch, as the project saved it
           else { P[k] = v; if (k === "height") S.height = v; }
         }
         if (m.t === "state") {

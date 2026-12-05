@@ -61,17 +61,21 @@ class Player
         it. Notes held by hand keep the own clock. Off (the web page's twin, tests/render.cpp, a host with no transport):
         Play runs by itself, as on the web page. */
     bool followHost = false;
+    /** The octave switch (the face's − and +): whole octaves, −3 to +2, on top of everything Play plays (its chords and
+        One A's note) and above a preset's own octave (set.up). The player's own, not a preset's. The face sends its keys
+        and chord buttons already shifted; the plugin shifts the host's notes by it (Processor.cpp, midi). Set by moveTo. */
+    int shift = 0;
     std::function<void(const Event &)> post;       // to the sound
     std::function<void(const Hit &)> shown;        // every note that starts, for the picture
 
     double tick() const { return 60.0 / tempo / 12.0; }
-    /** a chord of the scale, in the octave the preset says */
+    /** a chord of the scale, in the octave the preset says, moved by the octave switch */
     std::vector<int> chord(int step) const
     {
         const auto &c = chordNotes(step);
         std::vector<int> out(c.begin(), c.end());
         for (int &m : out)
-            m += 12 * set.up;
+            m += 12 * (set.up + shift);
         return out;
     }
     bool direct() const { return set.groove == GrooveKind::held || set.groove == GrooveKind::one; }
@@ -157,6 +161,16 @@ class Player
         send(Event::flush, "", 0, 0, -1);
         clock = false;
         startClock(0, now);
+    }
+    /** The octave switch moved: Play's chords sound `octaves` away from the next step on. What they, and a groove played
+        by hand, hold and had lined up is let go, as on the web page (web/riemann-synth.js, octave and relineUp: its
+        scheduler looks 0.2 s ahead, so it lines up again the steps not yet heard; this one lines up no step past the block it makes). */
+    void moveTo(int octaves)
+    {
+        if (octaves == shift)
+            return;
+        shift = octaves;
+        send(Event::flush, "", 0, 0, -1);
     }
     /** a new groove: what is held is let go, the arp starts over */
     void changeGroove(GrooveKind g, double now)
@@ -316,7 +330,7 @@ class Player
             break;
         case GrooveKind::one:
             if (isPlaying && mod(at, 48 * 4) == 0)
-                hit("p-one", 69 + 12 * set.up, 6.6 * scale, 1);
+                hit("p-one", 69 + 12 * (set.up + shift), 6.6 * scale, 1);
             break;
         }
     }

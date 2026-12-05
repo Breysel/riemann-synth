@@ -23,7 +23,7 @@ const BROWSERS = String(arg("browsers", "chromium,webkit")).split(",");
 // ---------- what the face may say, and what is known to be wrong ----------
 const KINDS = new Set(["hello", "set", "grab", "drop", "groove", "preset", "on", "off", "alloff", "play", "stop", "prog", "hold"]);
 const RANGE = { height: [14.134725, 6000], shape: [0, 1], bright: [200, 16000], phase: [0, 1], attack: [0.002, 2], decay: [0, 8], release: [0.03, 5], width: [0, 2], reverb: [0, 1], size: [0, 1], echo: [0, 1] };
-const CHOICE = { etime: [1, 2, 3, 4], voices: [16, 32, 64], late: [0, 1], follow: [0, 1] };
+const CHOICE = { etime: [1, 2, 3, 4], voices: [16, 32, 64], late: [0, 1], follow: [0, 1], shift: [-3, -2, -1, 0, 1, 2] };
 const KNOBS = new Set([...Object.keys(RANGE), "etime"]);
 const GROOVES = ["held", "stabs", "pulse", "arp", "one"], ORDERS = ["up", "down", "updown", "converge", "diverge", "pedal", "random"];
 const RHYTHMS = ["straight", "primes", "332", "gallop"], RATES = ["1/4", "1/8.", "1/8", "1/8T", "1/16", "1/16T"];
@@ -56,7 +56,8 @@ function malformed(m) {
     case "on":
       if (typeof m.id !== "string" || !m.id) return `on with id ${JSON.stringify(m.id)}`;
       if (bytes(m.id) > ID_BYTES) return `on id ${JSON.stringify(m.id)} is ${bytes(m.id)} bytes: the plugin keeps ${ID_BYTES}`;
-      if (!(Number.isInteger(m.midi) && m.midi >= 0 && m.midi <= 127)) return `on ${m.id} with midi ${JSON.stringify(m.midi)}`;
+      // a chord button goes where Play's chords go: a preset's octave and the octave switch can take it past MIDI's top (Editor.cpp keeps -48 to 175)
+      if (!(Number.isInteger(m.midi) && m.midi >= -48 && m.midi <= 175)) return `on ${m.id} with midi ${JSON.stringify(m.midi)}`;
       if (!(fin(m.v) && m.v > 0 && m.v <= 1)) return `on ${m.id} with v ${String(m.v)}`;
       return null;
     case "off":
