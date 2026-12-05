@@ -14,6 +14,11 @@ html, body { margin: 0; height: 100%; background: #0b0e0c; overflow: hidden; -we
 <style>
 /* the letters on the keys are the web page's computer keyboard: in a host that keyboard is the host's */
 html .rs .wk .lt { display: none; }
+/* The window can't grow: the ? opens the explanation just under the screen, lying over what plays (the picture and its
+   numbers stay in view); it scrolls in its own box if it must, and closing it gives everything back. */
+html .rs .screen { overflow: visible; }
+html .rs .screen canvas { border-radius: 11px 11px 0 0; }
+html .rs .explain { position: absolute; top: calc(100% + 3px); left: -3px; right: -3px; z-index: 5; max-height: 40vh; overflow-y: auto; border: 3px solid var(--ink); border-radius: 0 0 14px 14px; box-shadow: 5px 5px 0 var(--ink); }
 /* A window shorter than the face (plugin/src/Editor.cpp, a small laptop screen): the screen gives up height first,
    then the rows move closer. Nothing is left out. */
 @media (max-height: 680px) { html .rs .screen canvas { height: clamp(140px, calc(100vh - 501px), 180px); } }

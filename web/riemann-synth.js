@@ -642,9 +642,10 @@
     const lab = root.querySelector("[data-oct]"); if (lab) lab.textContent = noteName(S.octave);
   }
   const chordNotes = (st) => CHORDS[st][1].map((m) => m + 12 * S.up);       // a preset says in which octave its chords play (up)
-  const handChord = (st) => chordNotes(st).slice(0, direct() ? cap() : 4);
+  // a chord button sounds what Play sounds for that chord in this groove: Play's stabs sit an octave higher (tick)
+  const handChord = (st) => chordNotes(st).slice(0, direct() ? cap() : 4).map((m) => (S.groove === "stabs" ? m + 12 : m));
   const chordOn = (st) => { for (const m of handChord(st)) on(`c${st}:${m}`, m, 0.75); };
-  const chordOff = (st, force) => { for (const m of chordNotes(st)) off(`c${st}:${m}`, force); };
+  const chordOff = (st, force) => { for (const id of [...S.held.keys()]) if (id.startsWith(`c${st}:`)) off(id, force); };
   const chordHeld = (st) => handChord(st).every((m) => S.held.has(`c${st}:${m}`));
 
   // ---------- one scheduler for Play and the grooves: 48 ticks a bar at 124 ----------

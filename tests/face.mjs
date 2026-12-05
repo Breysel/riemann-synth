@@ -114,6 +114,29 @@ for (const h of [672, 640, 628, 596]) {
   await close();
 }
 
+// ---------- what unfolds stays inside the window (a tester, 5 Dec: the ? pushed the bottom row of knobs out of it) ----------
+// The window neither grows nor scrolls: with the arp's row, the explanation and the presets' list open, every knob, key and
+// button, the explanation and the list are inside it; closing the explanation puts every control back where it was.
+for (const h of [681, 596]) {
+  const init = () => { window.__JUCE__ = { backend: { emitEvent() {}, addEventListener: () => [0, 0], removeEventListener() {} } }; };
+  const { page, errors, close } = await open(`${server.url}plugin/ui/index.html`, { width: 988, height: h, init });
+  await page.emulateMedia({ reducedMotion: "reduce" }); await page.waitForTimeout(300);   // Play's invitation pulses: only the layout counts
+  const where = () => page.evaluate(() => {
+    const all = [...document.querySelectorAll(".rs .syn .knob, .rs .syn .wk, .rs .syn button, #rs-explain, #rs-sheet > div")].filter((e) => e.getClientRects().length);
+    const r = all.map((e) => e.getBoundingClientRect()), syn = document.querySelector(".syn").getBoundingClientRect();
+    return { n: all.length, face: Math.round(syn.height), top: Math.round(Math.min(...r.map((x) => x.top))), bottom: Math.round(Math.max(...r.map((x) => x.bottom))), right: Math.round(Math.max(...r.map((x) => x.right))), at: r.map((x) => `${Math.round(x.left)},${Math.round(x.top)}`).join(" "), scroll: document.documentElement.scrollHeight };
+  });
+  await page.click('[data-groove="arp"]');
+  const shut = await where();
+  await page.click("#rs-why"); await page.click("#rs-pname");
+  const unfolded = await where(), shown = await page.evaluate(() => !document.querySelector("#rs-explain").hidden && !document.querySelector("#rs-arp").hidden && !document.querySelector("#rs-sheet").hidden);
+  check(`at ${h} high, with the explanation, the arp's row and the presets' list open, all ${unfolded.n} controls are inside the window (lowest ${unfolded.bottom})`, shown && unfolded.n > shut.n + 1 && unfolded.top >= 0 && unfolded.bottom <= h && unfolded.right <= 988 && unfolded.face === shut.face && unfolded.scroll <= h, JSON.stringify({ shut, unfolded }));
+  await page.keyboard.press("Escape"); await page.click("#rs-why");
+  const back = await where();
+  check(`at ${h} high, closing the explanation gives the face back as it was`, back.at === shut.at && back.face === shut.face && errors.length === 0, JSON.stringify({ shut, back }) + errors.join(" | "));
+  await close();
+}
+
 // ---------- the plain web page ----------
 {
   const { page, errors, close } = await open(`${server.url}web/index.html`);
@@ -189,6 +212,60 @@ for (const h of [672, 640, 628, 596]) {
   }
   check("no script error", errors.length === 0, errors.join(" | "));
   await close();
+}
+
+// ---------- a chord button sounds what Play sounds for that chord (a tester, 5 Dec: in Stabs, Fm7 came an octave under Play) ----------
+// Play's notes in its first bar (Fm7, every progression's first chord), from the page's own scheduler as its render plays
+// them, against what the sound is handed while Fm7's button is held: every groove that plays the chords (One A plays
+// none), with chords where they are written (Pluck) and an octave or two higher (up: Prime cascade, Prime ladder). In the
+// plugin's window the button tells the plugin the notes the page's button hands its groove (the plugin's grooves are the
+// page's: tests/parity.mjs). MIDI and the keys stay as played.
+{
+  const midiOf = (f) => Math.round(69 + 12 * Math.log2(f / 440)), notes = (a) => [...new Set(a)].sort((x, y) => x - y).join(" ");
+  const webInit = () => {
+    window.__sent = [];
+    const Real = window.AudioWorkletNode;
+    window.AudioWorkletNode = class extends Real {
+      constructor(ctx, name, o) {
+        if (ctx instanceof OfflineAudioContext) window.__play = o.processorOptions.events.filter((m) => m.t === "on").map((m) => m.f);
+        super(ctx, name, o);
+        const post = this.port.postMessage.bind(this.port);
+        this.port.postMessage = (m, ...r) => { if (m?.t === "on") window.__sent.push(m.f); return post(m, ...r); };
+      }
+    };
+  };
+  const plugInit = () => {
+    const listeners = []; window.__told = [];
+    window.__say = (m) => { for (const f of listeners) f(m); };
+    window.__JUCE__ = { backend: { emitEvent: (id, m) => window.__told.push(m), addEventListener: (id, f) => { listeners.push(f); return [id, listeners.length]; }, removeEventListener() {} } };
+  };
+  const web = await open(`${server.url}web/index.html`, { init: webInit });
+  const plug = await open(`${server.url}plugin/ui/index.html`, { width: 988, height: 681, init: plugInit });
+  await web.page.evaluate(() => document.querySelector("[data-synth]").synth.boot());
+  /** Fm7's button held for a while: what `read` finds before it is let go */
+  const hold = async (page, ms, read) => {
+    const b = await page.locator('[data-chord="1"]').first().boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await page.waitForTimeout(ms);
+    const out = await page.evaluate(read); await page.mouse.up(); await page.waitForTimeout(300); return out;
+  };
+  for (const [id, groove] of [["pluck", "held"], ["pluck", "stabs"], ["pluck", "pulse"], ["pluck", "arp"], ["pcascade", "held"], ["pcascade", "stabs"], ["pcascade", "pulse"], ["pcascade", "arp"], ["parptop", "arp"]]) {
+    const set = await web.page.evaluate(async ({ id, groove }) => {
+      const y = document.querySelector("[data-synth]").synth, pr = y.presets.find((x) => x.id === id), p = pr.p;
+      await y.render({ preset: id, set: { groove }, bars: 1, seconds: 0.01, room: false });
+      y.preset(id, false);
+      return { name: pr.name, play: window.__play, p: { height: p.height, phase: p.phase, width: p.width, shape: p.shape, bright: p.bright, attack: p.attack, decay: p.decay, release: p.release, voices: p.voices, late: p.late, follow: p.follow, reverb: p.reverb, size: p.size, echo: p.echo, etime: p.etime, groove, order: p.arp.order, rhythm: p.arp.rhythm, rate: p.arp.rate, oct: p.arp.oct, up: p.up } };
+    }, { id, groove });
+    await web.page.click(`[data-groove="${groove}"]`);
+    await web.page.evaluate(() => { window.__sent.length = 0; });
+    const hand = await hold(web.page, groove === "arp" ? 1300 : 300, () => ({ heard: window.__sent.splice(0), held: [...document.querySelector("[data-synth]").synth.state.held.values()].map((n) => n.midi) }));
+    await plug.page.evaluate((p) => window.__say({ t: "state", p, preset: "", prog: [1, 6, 3, 7], held: [], hold: false, playing: false }), set.p);
+    await plug.page.evaluate(() => { window.__told.length = 0; });
+    const told = await hold(plug.page, 50, () => window.__told.filter((m) => m.t === "on").map((m) => m.midi));
+    const play = notes(set.play.map(midiOf)), heard = notes(hand.heard.map(midiOf));
+    check(`${groove} on ${set.name} (up ${set.p.up}): Fm7's button sounds Play's notes (${play}), on the page and in the plugin's window`, play.length > 0 && heard === play && notes(told) === notes(hand.held) && told.length === hand.held.length, JSON.stringify({ play, heard, held: notes(hand.held), told: notes(told) }));
+  }
+  check("no script error", web.errors.length === 0 && plug.errors.length === 0, [...web.errors, ...plug.errors].join(" | "));
+  await web.close(); await plug.close();
 }
 
 // ---------- Mika in time (2 Dec) ----------
