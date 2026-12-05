@@ -5,7 +5,8 @@
 #
 #   on every push      the checks (Release), the sanitizers (AddressSanitizer + UndefinedBehaviorSanitizer, and
 #                      ThreadSanitizer), the real window on Linux's web view (Debug, and with the sanitizers), the face
-#   by hand, weekly    also ten minutes of playing per preset, and the time per block for every preset, rate and size
+#   by hand, weekly    also ten minutes of playing per preset, a pad on Pulse with Play (stress heavy), and the time
+#                      per block for every preset, rate and size
 name: stress
 
 on:
@@ -203,6 +204,12 @@ jobs:
       - name: The host automating Height over a held chord (a table, not a check)
         if: success() || failure()
         run: $S sweep | tee sweep.csv
+      - name: A pad on Pulse with Play running, the case a tester heard as heavy (a table; fails if a callback takes memory)
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          $S heavy 20 | tee heavy.csv
+          awk -F, 'NR > 1 && $14 != 0 { print "memory taken while playing: " $0; bad = 1 } END { exit bad }' heavy.csv
       - name: Time per block, every preset, rate and size (a table, not a check)
         if: success() || failure()
         run: |
@@ -229,6 +236,7 @@ jobs:
           name: long-and-bench
           path: |
             long.txt
+            heavy.csv
             bench.csv
             sweep.csv
             room.csv
