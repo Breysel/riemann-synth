@@ -26,15 +26,18 @@
 #include <juce_events/juce_events.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <functional>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <new>
 #include <random>
 #include <set>
 #include <sstream>
@@ -46,6 +49,40 @@
 #include <unistd.h>
 
 using namespace riemann;
+
+// Memory taken while a callback runs (heavy counts it): every operator new on a thread that has `counting` set. Not
+// with a sanitizer, which brings its own operator new (heavy then prints -1).
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define STRESS_SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+#define STRESS_SANITIZED 1
+#endif
+#endif
+namespace
+{
+thread_local bool counting = false;
+#ifdef STRESS_SANITIZED
+std::atomic<long long> taken{-1};
+#else
+std::atomic<long long> taken{0};
+#endif
+} // namespace
+#ifndef STRESS_SANITIZED
+void *operator new(std::size_t n)
+{
+    if (counting)
+        taken.fetch_add(1, std::memory_order_relaxed);
+    if (void *p = std::malloc(n ? n : 1))
+        return p;
+    throw std::bad_alloc();
+}
+void *operator new[](std::size_t n) { return operator new(n); }
+void operator delete(void *p) noexcept { std::free(p); }
+void operator delete[](void *p) noexcept { std::free(p); }
+void operator delete(void *p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void *p, std::size_t) noexcept { std::free(p); }
+#endif
 
 namespace
 {
@@ -1698,12 +1735,13 @@ int bench(double seconds, std::vector<double> rates, std::vector<int> blocks, st
 // heavy: the case a tester measured at almost 50% on Live's meter (a 2014 laptop, i7-4980HQ, Windows): a pad switched
 // to Pulse, Play running three chords, the song running. Every pad, with Pulse and with its own groove, by rate and
 // host buffer: the processing thread's share of one core on average, in its busiest 0.1% and in its busiest callback
-// (CPU time, and wall clock for the worst), the most notes and voices sounding at once and their mean, and a hash of
-// every sample it made: the same hash before and after a change means the same sound, bit for bit.
+// (CPU time, and wall clock for the worst), the most notes and voices sounding at once and their mean, how often it
+// took memory while playing (operator new inside a callback, after the first two seconds), and a hash of every sample
+// it made: the same hash before and after a change means the same sound, bit for bit.
 
 int heavy(double seconds, std::vector<double> rates, std::vector<int> blocks, std::vector<int> which, std::vector<std::string> grooves)
 {
-    std::cout << "preset,groove,rate,buffer,budget_ms,cpu_mean_load,cpu_p999_load,cpu_worst_load,wall_worst_load,notes_max,notes_mean,voices_max,voices_mean,hash\n";
+    std::cout << "preset,groove,rate,buffer,budget_ms,cpu_mean_load,cpu_p999_load,cpu_worst_load,wall_worst_load,notes_max,notes_mean,voices_max,voices_mean,allocations,hash\n";
     for (int pr : which)
         for (const auto &g : grooves)
             for (double rate : rates)
@@ -1726,12 +1764,17 @@ int heavy(double seconds, std::vector<double> rates, std::vector<int> blocks, st
                     int notesMax = 0, voicesMax = 0;
                     Hash hash;
                     const long long warm = (long long)(2 * rate), total = warm + (long long)(seconds * rate);
+#ifndef STRESS_SANITIZED
+                    taken = 0;
+#endif
                     for (long long at = 0; at < total; at += block)
                     {
                         juce::MidiBuffer none;
+                        counting = at >= warm;
                         const double t0 = ms(), c0 = cpuMs();
                         r.p->processBlock(part, none);
                         const double took = cpuMs() - c0, wall = ms() - t0;
+                        counting = false;
                         r.head.advance(block, rate);
                         hash.add(part.getReadPointer(0), block);
                         hash.add(part.getReadPointer(1), block);
@@ -1751,8 +1794,8 @@ int heavy(double seconds, std::vector<double> rates, std::vector<int> blocks, st
                     const double mean = sum / double(cpu.size()), budget = block / rate * 1000;
                     std::sort(cpu.begin(), cpu.end());
                     const double p999 = cpu[std::min(cpu.size() - 1, size_t(double(cpu.size()) * 0.999))];
-                    std::cout << fmt("%s,%s,%.0f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.1f,%d,%.0f,%016llx\n", presets()[size_t(pr)].id, g.c_str(), rate, block, budget, mean / budget, p999 / budget, cpu.back() / budget,
-                                     wallWorst / budget, notesMax, notes / double(cpu.size()), voicesMax, voices / double(cpu.size()), (unsigned long long)hash.h)
+                    std::cout << fmt("%s,%s,%.0f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.1f,%d,%.0f,%lld,%016llx\n", presets()[size_t(pr)].id, g.c_str(), rate, block, budget, mean / budget, p999 / budget, cpu.back() / budget,
+                                     wallWorst / budget, notesMax, notes / double(cpu.size()), voicesMax, voices / double(cpu.size()), taken.load(), (unsigned long long)hash.h)
                               << std::flush;
                 }
     return 0;
