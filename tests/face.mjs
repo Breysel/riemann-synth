@@ -226,6 +226,18 @@ for (const h of [681, 596]) {
   check("no script error", errors.length === 0, errors.join(" | "));
   await close();
 }
+// ---------- a page in another language: window.brummText gives the face's sentences, never its names ----------
+{
+  const init = () => { window.brummText = { "Press Play, or flip through the presets.": "Drück Play.", "MIDI keyboard": "MIDI-Keyboard", "Nothing played yet. Play something first.": "Noch nichts gespielt.", "<b>1 · The line.</b> Every tick is a zero of Riemann's zeta function; the hypothesis says they all lie on this one line. They crowd together as you climb, so the same number of zeros spans less and less. Height picks where. <a href=\"#knobs\">More on the page</a>": "<b>1 · Die Gerade.</b> Jeder Strich. <a href=\"#knobs\">Mehr</a>", "Play": "Spielen" }; };
+  const { page, errors, close } = await open(`${server.url}web/index.html`, { init });
+  const look = await page.evaluate(() => ({ status: document.querySelector("#rs-status span").textContent, midi: document.querySelector("#rs-midi").getAttribute("aria-label"), line: document.querySelector("#rs-explain p").textContent, play: document.querySelector("#rs-playLbl").textContent }));
+  await page.click("#rs-wav");
+  const after = await page.evaluate(() => document.querySelector("#rs-status span").textContent);
+  check("with brummText the status line, the labels and the ? panel speak its words, and a control keeps its name", look.status === "Drück Play." && look.midi === "MIDI-Keyboard" && look.line === "1 · Die Gerade. Jeder Strich. Mehr" && look.play === "Play" && after === "Noch nichts gespielt.", JSON.stringify({ look, after }));
+  check("no script error", errors.length === 0, errors.join(" | "));
+  await close();
+}
+
 // ---------- the web page's grooves by hand follow how hard a key is hit (audit 30 Nov, finding 1) ----------
 // A groove's note is its own loudness (0.75, the arp 0.8) times its key's velocity against a key on the face's (0.8),
 // at most 1. Played with the computer's keys (what a face key sends) and a stand-in MIDI keyboard; every note the page

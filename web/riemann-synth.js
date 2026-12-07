@@ -92,6 +92,17 @@
   function synth(root) {
   root.classList.add("rs");
   root.innerHTML = FACE;
+  // A page in another language sets window.brummText, { English: its words }, for the face's sentences: what the screen
+  // shows, the status line, the help (brumm.club's German page). The names of the controls, their readouts and the
+  // presets stay as the plugin has them. Without it (the English page, the embed, the plugin) every word is English.
+  const WORDS = globalThis.brummText ?? null;
+  const T = (s) => (WORDS && WORDS[s]) || s;
+  if (WORDS) {
+    for (const el of root.querySelectorAll("[aria-label], [title], [data-help]")) for (const a of ["aria-label", "title", "data-help"]) if (el.hasAttribute(a)) el.setAttribute(a, T(el.getAttribute(a)));
+    for (const el of root.querySelectorAll(".explain p, .status span")) el.innerHTML = T(el.innerHTML);
+  }
+  const fill = (s, n) => T(s).replace("{n}", n);
+  const tenths = (x) => x.toLocaleString(document.documentElement.lang || "en", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   // inside the plugin: one channel to it, "rs". Nothing is told before the plugin has said how it is set (linked),
   // nor while its word is being put on the face (applying).
   const NATIVE = window.__JUCE__?.backend ?? null;
@@ -338,12 +349,12 @@
   const elStatus = $("#status"), elRead = $("#readout");
   let statusT = 0, said = { text: "Press Play, or flip through the presets.", kind: "" };
   function status(text, kind = "", keep = false) {
-    elStatus.className = `status ${kind}`; elStatus.querySelector("span").textContent = text;
+    elStatus.className = `status ${kind}`; elStatus.querySelector("span").textContent = T(text);
     clearTimeout(statusT);
     if (kind !== "help") said = { text, kind };
     if (!keep && kind !== "bad" && kind !== "help") statusT = setTimeout(() => { const pr = byId(S.preset); if (S.playing && S.waits) status(WAITING, "ok", true); else if (pr) status(pr.say, S.ready ? "ok" : "", true); }, 7000);
   }
-  const unhelp = () => { elStatus.className = `status ${said.kind}`; elStatus.querySelector("span").textContent = said.text; };
+  const unhelp = () => { elStatus.className = `status ${said.kind}`; elStatus.querySelector("span").textContent = T(said.text); };
   function helpOf(el) {
     if (!el?.closest) return null;
     const k = el.closest(".knob"); if (k) return KN[k.dataset.k].help ?? null;
@@ -881,7 +892,7 @@
     boot();
     try {
       const access = await navigator.requestMIDIAccess();
-      const wireMidi = () => { let n = 0; for (const input of access.inputs.values()) { input.onmidimessage = played; n++; } button.setAttribute("aria-pressed", String(n > 0)); status(n ? `Listening to ${n} MIDI input${n === 1 ? "" : "s"}. The modulation wheel moves Height.` : "No MIDI keyboard found. Plug one in; it's picked up by itself.", n ? "ok" : ""); };
+      const wireMidi = () => { let n = 0; for (const input of access.inputs.values()) { input.onmidimessage = played; n++; } button.setAttribute("aria-pressed", String(n > 0)); status(n === 1 ? "Listening to 1 MIDI input. The modulation wheel moves Height." : n ? fill("Listening to {n} MIDI inputs. The modulation wheel moves Height.", n) : "No MIDI keyboard found. Plug one in; it's picked up by itself.", n ? "ok" : ""); };
       access.onstatechange = wireMidi; wireMidi();
     } catch { status("MIDI was not allowed.", "bad"); }
   }
@@ -912,7 +923,7 @@
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([wav()], { type: "audio/wav" })); a.download = "brumm-riemann-synth.wav";
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    status(`Saved ${(S.ringLen / ctx.sampleRate).toFixed(1)} seconds, stereo, as brumm-riemann-synth.wav.`, "ok");
+    status(fill("Saved {n} seconds, stereo, as brumm-riemann-synth.wav.", tenths(S.ringLen / ctx.sampleRate)), "ok");
   }
 
   // ---------- the preset list ----------
