@@ -6,6 +6,7 @@
 #include <juce_events/juce_events.h>
 
 #include <algorithm>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 
@@ -977,6 +978,48 @@ int main()
                 same = same && p.getParameters()[k]->getValue() == other.getParameters()[k]->getValue();
         }
         check("a saved state comes back as it was, for every program", same);
+    }
+    {
+        // A project or a preset from a stranger. Each of these ended the host: tags inside tags until the stack is full,
+        // an entity that names itself. They are not read at all, and the plugin stays as it was.
+        RiemannProcessor p;
+        p.setCurrentProgram(9);
+        juce::MemoryBlock before, after;
+        p.getStateInformation(before);
+        const auto wrapped = [](const juce::String &xml, const char *raw = nullptr) {
+            const juce::String u = xml;
+            const char *text = raw != nullptr ? raw : u.toRawUTF8();
+            const auto n = juce::uint32(std::strlen(text)), magic = juce::uint32(0x21324356);
+            juce::MemoryBlock b;
+            b.append(&magic, 4);
+            b.append(&n, 4);
+            b.append(text, n + 1);
+            return b;
+        };
+        const auto deep = [](int n) { return "<riemann>" + juce::String::repeatedString("<a>", n) + juce::String::repeatedString("</a>", n) + "</riemann>"; };
+        int unread = 0, bytes = 0;
+        for (const auto &b : {wrapped("<!DOCTYPE r [<!ENTITY a \"&xa;\">]><riemann>&a;</riemann>"), wrapped("<!DOCTYPE r [ <!ENTITY a \"xx&a;xx&a;\"> ]><riemann x=\"&a;\"/>"),
+                              wrapped({}, "\xc0\xbc!DOCTYPE r [<!ENTITY a \"&xa;\">]><riemann>&a;</riemann>"), // the first < written the long way
+                              wrapped(deep(200000)), wrapped(deep(15000)), wrapped(deep(1000)), wrapped("<riemann chords=\"" + juce::String::repeatedString("3,", 500000) + "\"/>")})
+        {
+            p.setStateInformation(b.getData(), int(b.getSize()));
+            after.reset();
+            p.getStateInformation(after);
+            unread += before == after ? 1 : 0;
+        }
+        for (const char *odd : {"", "V", "VC2!", "VC2!\xff\xff\xff\xff<", "VC2!\x05"})
+            p.setStateInformation(odd, int(std::strlen(odd)));
+        after.reset();
+        p.getStateInformation(after);
+        // a real one is far inside what is read, whichever preset it is
+        for (int i = 0; i < p.getNumPrograms(); ++i)
+        {
+            juce::MemoryBlock b;
+            p.setCurrentProgram(i);
+            p.getStateInformation(b);
+            bytes = juce::jmax(bytes, int(b.getSize()));
+        }
+        check("projects made to end the host: " + juce::String(unread) + " of 7 left unread, the plugin as it was; a real one is " + juce::String(bytes) + " bytes at most", unread == 7 && before == after && bytes < 8192);
     }
     {
         // the Supersaw pad, four notes held for a second: the plugin against the plain instrument

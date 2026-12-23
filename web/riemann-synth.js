@@ -1257,10 +1257,12 @@
     const stop = new AbortController(), t = setTimeout(() => stop.abort(), 4000);
     try {
       const r = await fetch(NEWS, { credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal: stop.signal });
-      const text = r.ok ? await r.text() : "";
+      let text = "";
+      // no further than an answer of ours can be long: one without an end is let go, not collected
+      if (r.ok && r.body) for (const from = r.body.getReader(), words = new TextDecoder(); text.length <= 4000;) { const { done, value } = await from.read(); if (done) break; text += words.decode(value, { stream: true }); }
       if (text.length > 4000 || !isVersion(JSON.parse(text)?.latest?.version)) return "";
       return JSON.stringify(JSON.parse(text)).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
-    } catch { return ""; } finally { clearTimeout(t); }
+    } catch { return ""; } finally { clearTimeout(t); stop.abort(); }
   }
   function bubble(m) {
     if (saying === (m?.id ?? "")) return;                   // the host changed something meanwhile: he goes on saying it

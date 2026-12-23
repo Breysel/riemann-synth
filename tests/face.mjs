@@ -391,6 +391,15 @@ for (const [width, height, scale] of [[988, 681, 1], [790, 545, 1.5625], [593, 4
   check("after a 503 this window doesn't ask again, however often the plugin speaks: the next one that opens does", o.asked.length === 1 && o.more.length === 0, JSON.stringify([o.asked.length, o.more]));
   o = await opened({ answer: () => new Promise(() => {}), wait: 4600 });
   check("no answer at all: given up after four seconds", !o.text && o.told.length === 1 && o.told[0].text === "", JSON.stringify(o.told));
+  {
+    const w = await plugin();
+    await w.page.evaluate(() => { window.__told.splice(0); window.__sent = 0; const part = new TextEncoder().encode(`{"latest":{"version":"0.1.2"},"x":"${"x".repeat(970)}`); window.fetch = async () => new Response(new ReadableStream({ async pull(c) { await new Promise((r) => setTimeout(r, 1)); window.__sent += part.length; c.enqueue(part); } })); });
+    await w.say({ t: "state", p: {}, preset: "pcascade", prog: [1, 6], held: [], hold: false, playing: false, version: "0.1.1", news: { ask: true, text: "", gone: [], none: false } });
+    await w.page.waitForTimeout(400);
+    const sent = await w.page.evaluate(() => window.__sent), t = await w.told(), l = await look(w.page);
+    check(`an answer without an end: let go after ${sent} bytes, nothing shown, nothing kept`, sent > 4000 && sent < 12000 && t.length === 1 && t[0].text === "" && !l.text && w.errors.length === 0, JSON.stringify([sent, t, w.errors]));
+    await w.close();
+  }
   o = await opened({ ask: false, text: "not json {" });
   check("an odd word from the plugin: nothing shown", !o.text && o.write, JSON.stringify(o));
 

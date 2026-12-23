@@ -6,7 +6,8 @@
 #            signed and notarised when the repository holds the Apple secrets (docs/SIGNING.md), ad hoc otherwise
 #   windows  VST3 for 64-bit Windows, the tests, pluginval, an installer
 #   release  the installers as the DRAFT release "beta-build": only people with access to the repository see a draft.
-#            It is replaced on every push, and this job refuses to touch it once someone has published it.
+#            It is replaced on every push, and this job refuses to touch it once someone has published it. On the way
+#            there the installers are a run's artifacts, which anyone logged in to GitHub can fetch: kept one day.
 #
 # On a tag v<version> (v0.1.0-beta.1, v0.1.1 ...): the same builds with that version number, and a public release
 # under that tag, which nothing here ever deletes. That is how a download goes out: push a tag.
@@ -257,6 +258,7 @@ jobs:
           path: |
             Riemann-Synth-*.pkg
             signing.txt
+          retention-days: 1
 
   windows:
     runs-on: windows-2022
@@ -321,6 +323,7 @@ jobs:
         with:
           name: windows
           path: installer/out/*.exe
+          retention-days: 1
 
   release:
     needs: [linux, mac, windows]

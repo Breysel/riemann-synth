@@ -350,8 +350,25 @@ void RiemannProcessor::getStateInformation(juce::MemoryBlock &to)
         copyXmlToBinary(*xml, to);
 }
 
+/** A project or a preset can come from anyone, and JUCE's XML reader follows tags inside tags and entities naming
+    themselves until the stack ends, and the host with it (55 bytes are enough). Ours is about 1 KB, some thirty tags and
+    nothing that starts with "<!". Looked at letter by letter as the reader will see it, so no odd encoding slips by. */
+static bool isPlainState(const void *data, int size)
+{
+    if (size <= 8 || size > 65536)
+        return false;
+    const auto text = juce::String::fromUTF8(static_cast<const char *>(data) + 8, size - 8);
+    int tags = 0;
+    for (auto p = text.getCharPointer(); !p.isEmpty();)
+        if (p.getAndAdvance() == '<' && (*p == '!' || ++tags > 200))
+            return false;
+    return true;
+}
+
 void RiemannProcessor::setStateInformation(const void *data, int size)
 {
+    if (!isPlainState(data, size))
+        return;
     auto xml = getXmlFromBinary(data, size);
     if (!xml || !xml->hasTagName(params.state.getType()))
         return;
