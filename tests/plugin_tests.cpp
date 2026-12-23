@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <set>
 
 using namespace riemann;
 
@@ -108,7 +109,7 @@ static int presetAt(const char *id)
 struct Host : juce::AudioPlayHead
 {
     bool absent = false, song = true, playing = false;
-    double bpm = 124, ppq = 0;
+    double bpm = 124, ppq = 0, loopTo = 0; // loopTo: it loops from the song's start to there, its buffers run over the end
     juce::Optional<PositionInfo> getPosition() const override
     {
         if (absent)
@@ -120,6 +121,8 @@ struct Host : juce::AudioPlayHead
             i.setPpqPosition(ppq);
             i.setIsPlaying(playing);
             i.setTimeSignature(TimeSignature{4, 4});
+            i.setIsLooping(loopTo > 0);
+            i.setLoopPoints(LoopPoints{0, loopTo});
         }
         return i;
     }
@@ -172,6 +175,8 @@ struct Track
                 sound.insert(sound.end(), buffer.getReadPointer(c), buffer.getReadPointer(c) + size);
             if (host.playing)
                 host.ppq += size / sr * host.bpm / 60;
+            if (host.loopTo > 0 && host.ppq >= host.loopTo && !p->isNonRealtime())
+                host.ppq -= host.loopTo;
         }
         return top;
     }
@@ -874,6 +879,77 @@ static void hands()
         t.run(0.1);
         check("the host stopping lets a pressed chord go (" + juce::String(on) + ", " + juce::String(stopped) + "), starting presses it again (" + juce::String(again) + "); pressed with the song standing still it sounds (" + juce::String(hand) + "), until a panic (" + juce::String(panic) + "), and not after a new prepareToPlay",
               on == 5 && stopped == 0 && again == 5 && off == 0 && hand == 5 && panic == 0 && t.p->held == 0);
+    }
+    {
+        // The host goes round one bar: every pass has bar 1's chord (a tick on the loop's end was bar 2's in most hosts'
+        // buffers). An export with the loop switched on runs through it: bar 2 has its own.
+        const auto second = [](bool offline) {
+            Track t("pad", 512, true);
+            automate(*t.p, "play", 1);
+            t.p->setNonRealtime(offline);
+            t.host.loopTo = 4;
+            t.host.playing = true;
+            t.run(4 * 60.0 / 124 * 2.5);
+            std::set<int> bars[3];
+            for (auto &[at, m] : t.hits)
+                bars[std::min(2, int((at + 0.02) / (4 * 60.0 / 124)))].insert(m);
+            return std::pair{bars[1] == bars[0] && bars[2] == bars[0], bars[0].size() == 5 && bars[1].size() == 5 && bars[2].size() == 5};
+        };
+        const auto [round, full] = second(false);
+        const auto [same, fullToo] = second(true);
+        check("a loop of one bar: bar 1's chord on every pass; exported, the song goes on past it", round && full && !same && fullToo);
+    }
+    {
+        // Hall size moves under a song: the hall sounds on until it rests, exported as played (an export made a new one every
+        // block, each from silence: no tail at all while it moved)
+        const auto tail = [](bool offline, bool moves) {
+            Track t("pad", 512);
+            t.p->setByName("release", 0.05);
+            t.p->setByName("echo", 0);
+            t.p->setNonRealtime(offline);
+            t.host.playing = true;
+            t.run(1);
+            double sum = 0;
+            for (int i = 0; i < 200; ++i)
+            {
+                if (moves)
+                    automate(*t.p, "size", 0.4f + 0.002f * float(i));
+                t.sound.clear();
+                t.run(512 / 48000.0, i % 50 == 0 ? key(69, true) : i % 50 == 5 ? key(69, false) : juce::MidiBuffer{});
+                if (i % 50 > 35)
+                    for (float x : t.sound)
+                        sum += double(x) * x;
+            }
+            return 10 * std::log10(sum + 1e-20);
+        };
+        const double still = tail(true, false), moved = tail(true, true), live = tail(false, true);
+        check("Hall size moves: the tail stays, exported (" + juce::String(moved, 1) + " dB) as played (" + juce::String(live, 1) + "), as loud as with a hall that stands still (" + juce::String(still, 1) + ")",
+              still > -40 && std::abs(moved - still) < 3 && std::abs(live - moved) < 1);
+    }
+    {
+        // the face lets go (Hold off, another chord under Hold, Zeros a note): its own notes end, a clip's plays on
+        Track t("pad", 512, true);
+        t.host.playing = true;
+        t.run(0.2, key(48, true));
+        ask(*t.p, RiemannProcessor::Ask::noteOn, "k60", 60);
+        t.run(0.2);
+        const int both = t.p->held;
+        ask(*t.p, RiemannProcessor::Ask::allOff);
+        t.run(3);
+        const int one = t.p->held;
+        const float level = t.run(0.1);
+        check("the face lets go of its notes: the host's own plays on", both == 2 && one == 1 && level > 0.01f);
+    }
+    {
+        // the modulation wheel up, then a new prepareToPlay: the window shows the Height that sounds, the knob's
+        Track t("pad", 512, true);
+        juce::MidiBuffer wheel;
+        wheel.addEvent(juce::MidiMessage::controllerEvent(1, 1, 127), 0);
+        t.run(0.1, wheel);
+        const bool up = t.p->wheelHeight > 0;
+        t.prepare();
+        t.run(0.1);
+        check("the wheel's Height is forgotten with the instrument it was for, in the window too", up && t.p->wheelHeight < 0);
     }
     {
         // The song jumps back in the middle of Play's chord, while it runs: the first chord sounds as long as it did the

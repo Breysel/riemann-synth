@@ -148,7 +148,7 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     // The sound's thread only: what the echo playing or coming was made for, and when it was asked for (seconds of the
     // song); since when the tempo is what it is; prepareToPlay's hall, its echo's number and whether that echo was a
     // guess (made before the instance knew any song's tempo); the hall last asked for.
-    double echoTempo = -1, echoAskedAt = -1e9, lastBpm = -1, bpmSince = 0, madeHall = -1, askedHall = -1;
+    double echoTempo = -1, echoAskedAt = -1e9, lastBpm = -1, bpmSince = 0, madeHall = -1, askedHall = -1, restHall = -1, restSince = -1e9;
     int echoTime = -1, madeEchoId = 0;
     bool guessed = false;
     std::atomic<bool> heard{false};                    // the instance has known a song's tempo (from a host or a project)
@@ -161,7 +161,7 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     std::atomic<bool> missed{false};           // a request from the face did not fit the queue
     std::atomic<bool> letGo{false};            // the host stopped the plugin: every note ends at the next block
     void release();                            // every note, the pedal and the pitch wheel
-    void roomNow();
+    void roomNow(bool first);
     void roomAsk(bool first);
     void echoRule(bool first);
     std::bitset<128> down, sustained;

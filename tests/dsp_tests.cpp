@@ -560,6 +560,146 @@ int main()
         CHECK("the wheel under a held A4: " << rest << " Hz, up " << up << ", down " << down << ", back " << back, std::abs(rest - 440) < 3 && std::abs(up - 493.88) < 3 && std::abs(down - 392) < 3 && std::abs(back - rest) < 2);
         CHECK("and it glides: from sample to sample at most " << jump << " (a sine at 494 Hz this loud: " << level * 2 * 3.141592653589793 * 493.88 / 48000 << ")", jump < 1.05 * level * 2 * 3.141592653589793 * 493.88 / 48000);
     }
+    // ---------- notes that end too early (audit, 23 Dec) ----------
+    const auto plain = [&](const char *id) { // a preset without the room
+        auto in = std::make_unique<Instrument>(zeros, 48000);
+        for (auto &p : presets())
+            if (std::string(p.id) == id)
+                in->patch = p.patch;
+        in->dry = true;
+        in->synth.settings = in->patch.sound;
+        in->synth.reset();
+        return in;
+    };
+    const auto level = [](Instrument &in, double seconds) {
+        float l[Synth::block], r[Synth::block];
+        double sum = 0;
+        int n = 0;
+        for (; n < seconds * 48000; n += Synth::block)
+        {
+            in.process(l, r, Synth::block);
+            for (float x : l)
+                sum += double(x) * x;
+        }
+        return 10 * std::log10(sum / n + 1e-20);
+    };
+    {
+        // a bass note held while the chord above it changes, as many notes at once as the preset has: it is still there
+        // when the chords have gone. And with only held notes, one too many still takes the oldest.
+        std::string gone;
+        int asked = 0;
+        for (auto &p : presets())
+        {
+            if (p.patch.groove.groove != GrooveKind::held || p.patch.sound.decay > 0)
+                continue;
+            ++asked;
+            auto in = plain(p.id);
+            const int cap = p.patch.sound.voices <= 16 ? 8 : p.patch.sound.voices <= 32 ? 4 : 2, over = std::min(4, cap - 1);
+            const int chords[3][4] = {{60, 63, 67, 70}, {58, 62, 65, 69}, {56, 60, 63, 67}};
+            in->noteOn("bass", 36, 0.8);
+            level(*in, 1);
+            for (int k = 0; k < 6; ++k)
+            {
+                for (int i = 0; k && i < over; ++i)
+                    in->noteOff("m" + std::to_string(chords[(k - 1) % 3][i]));
+                for (int i = 0; i < over; ++i)
+                    in->noteOn("m" + std::to_string(chords[k % 3][i]), chords[k % 3][i], 0.8);
+                level(*in, 1);
+            }
+            for (int i = 0; i < over; ++i)
+                in->noteOff("m" + std::to_string(chords[2][i]));
+            level(*in, 6 * p.patch.sound.release);
+            if (level(*in, 0.5) < -40)
+                gone += std::string(" ") + p.id;
+        }
+        CHECK("a held bass note stays under changing chords, on all " << asked << " pads" << (gone.empty() ? "" : ": not on") << gone, asked >= 5 && gone.empty());
+    }
+    {
+        // Play on a pad, the tempo up from 120 to 132 a quarter of a second into bar 1: bar 2's chord sounds to its end
+        const auto bar2 = [&](double first) {
+            auto in = plain("pad");
+            Transport t;
+            t.playing = t.known = true;
+            t.tempo = first;
+            in->at(t);
+            in->play();
+            level(*in, 0.25);
+            t.quarters = 0.25 * first / 60;
+            t.tempo = 132;
+            in->at(t);
+            level(*in, (4 - t.quarters) * 60 / 132 + 1.2);
+            return level(*in, 0.5);
+        };
+        const double turned = bar2(120), steady = bar2(132);
+        CHECK("the tempo rises in bar 1: bar 2's chord is as loud near its end as at one tempo (" << turned << " and " << steady << " dB)", steady > -40 && std::abs(turned - steady) < 1.5);
+    }
+    // ---------- Play in a host's loop ----------
+    {
+        // Every pass begins with bar 1's chord, also where the loop is not a multiple of the four bars the chords take: the
+        // tick on the loop's end is its start's. The host cuts its buffer at the loop's end and goes back to its exact start,
+        // or carries over the part of a sample it was past it, or lets the buffer run over it. The first two also without
+        // saying that they loop.
+        const auto wrong = [&](int how, double beats, double bpm, int size, bool says, int &passes) {
+            auto in = plain("pad");
+            in->patch.sound.voices = 2;
+            std::vector<std::pair<double, int>> got;
+            in->player.shown = [&](const Hit &h) { got.push_back({h.at, h.midi}); };
+            in->play();
+            const double per = bpm / 60 / 48000;
+            std::vector<double> starts{0};
+            std::vector<float> l(size_t(size), 0.f), r(size_t(size), 0.f);
+            double q = 0;
+            long long at = 0;
+            while (starts.size() < 6)
+            {
+                int n = size;
+                if (how < 2)
+                    n = std::max(1, std::min(n, int(std::ceil((beats - q) / per - 1e-6))));
+                Transport t;
+                t.tempo = bpm;
+                t.playing = t.known = true;
+                t.quarters = q;
+                if (says)
+                    t.loopTo = beats;
+                in->at(t);
+                in->process(l.data(), r.data(), n);
+                at += n;
+                q += n * per;
+                if (q >= beats - 1e-9)
+                {
+                    q = how == 0 ? 0 : q - beats;
+                    starts.push_back(double(at) / 48000 - q / per / 48000);
+                }
+            }
+            const auto &want = chordNotes(in->player.progression[0]);
+            int bad = 0;
+            for (size_t p = 0; p + 1 < starts.size(); ++p)
+            {
+                int right = 0, any = 0;
+                for (auto &[when, m] : got)
+                    if (std::abs(when - starts[p]) < 0.02)
+                    {
+                        ++any;
+                        right += int(std::count(want.begin(), want.end(), m));
+                    }
+                ++passes;
+                bad += any != int(want.size()) || right != any;
+            }
+            return bad;
+        };
+        int said = 0, saidOf = 0, guessed = 0, guessedOf = 0;
+        for (int how : {0, 1, 2})
+            for (double beats : {3.0, 4.0, 6.0, 8.0, 12.0, 16.0})
+                for (double bpm : {126.0, 133.7})
+                    for (int size : {64, 512})
+                    {
+                        said += wrong(how, beats, bpm, size, true, saidOf);
+                        if (how < 2)
+                            guessed += wrong(how, beats, bpm, size, false, guessedOf);
+                    }
+        CHECK("a host that says it loops, 3 beats to 4 bars: each of " << saidOf << " passes begins with bar 1's chord (" << said << " don't)", said == 0);
+        CHECK("one that only jumps back: each of " << guessedOf << " passes too (" << guessed << " don't)", guessed == 0);
+    }
     // ---------- the chord buttons (what Chord 1 to 4 press: tests/plugin_tests.cpp) ----------
     {
         Player p;

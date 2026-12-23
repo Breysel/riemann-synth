@@ -229,9 +229,7 @@ void Convolver::takeOver(const Convolver &from)
 
 void Convolver::clear()
 {
-    std::fill(Xr.begin(), Xr.end(), 0.f);
-    std::fill(Xi.begin(), Xi.end(), 0.f);
-    std::fill(xZero.begin(), xZero.end(), 1);
+    std::fill(xZero.begin(), xZero.end(), 1); // a partition marked silent is never read, so what is in it may stay
     std::fill(accR.begin(), accR.end(), 0.f);
     std::fill(accI.begin(), accI.end(), 0.f);
     std::fill(last.begin(), last.end(), 0.f);

@@ -129,6 +129,9 @@ double Synth::rand()
 
 void Synth::post(const Event &e)
 {
+    // a note that starts again before its end was due (the tempo rose): the end still lined up is the old one's
+    if (e.kind == Event::on && e.at >= 0)
+        queue.erase(std::remove_if(queue.begin(), queue.end(), [&](const Event &q) { return q.kind == Event::off && q.id == e.id && q.at > e.at; }), queue.end());
     if (e.at < 0 || e.at <= seconds())
         apply(e);
     else
@@ -140,8 +143,9 @@ void Synth::apply(const Event &m)
     if (m.kind == Event::on)
     {
         const int cap = settings.voices <= 16 ? 8 : settings.voices <= 32 ? 4 : 2; // the wider the stack, the fewer notes at once
-        // the notes not on their way out: one with this id is let go; how many of them sound
-        Note *first = nullptr;
+        // the notes not on their way out: one with this id is let go; how many of them sound; the oldest, and the oldest
+        // that sounds but is let go
+        Note *first = nullptr, *let = nullptr;
         int sounding = 0;
         for (Note *n : live)
             if (!n->gone)
@@ -155,11 +159,16 @@ void Synth::apply(const Event &m)
                 }
                 if (n->held || n->env > 0.05)
                     ++sounding;
+                if (!let && !n->held && n->env > 0.05)
+                    let = n;
             }
+        // one too many: the oldest that is let go makes room, and only if all are held the oldest of those (a bass note
+        // held under changing chords was cut by the second chord, for the tail of the first)
         if (sounding >= cap && first)
         {
-            first->gone = true;
-            first->held = false;
+            Note *old = let ? let : first;
+            old->gone = true;
+            old->held = false;
         }
         // And never more than three times that many in all, quiet tails counted: fast notes on a slow attack never grow
         // loud enough to count above, and would pile up without end.

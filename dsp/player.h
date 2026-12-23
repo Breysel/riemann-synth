@@ -260,9 +260,8 @@ class Player
         clock = false;
         starting = false;
     }
-    /** The song jumped while it ran: a chord of the old place is let go, or it sounds on over the new one, and its end,
-        lined up already, cuts a chord with the same notes short (every export after the first began that way). At a
-        loop's end on a bar line there is nothing to let go: whatever a groove plays has ended by then. */
+    /** The song jumped while it ran, not by whole bars: a chord of the old place is let go, or it sounds on over the new
+        one, and its end, lined up already, cuts that short (every export after the first began that way). */
     void leavePlace() { send(Event::flush, "", 0, 0, -1); }
 
     /** the host stopped: the own clock takes over at the tick that was next, for a groove by hand (and for Play when

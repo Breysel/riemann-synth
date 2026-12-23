@@ -438,7 +438,8 @@ void RiemannProcessor::prepareToPlay(double sampleRate, int)
     roomTempo = tempo.load();
     next->room.setHall(roomHall);
     next->room.setEcho(roomTime, 60.0 / roomTempo / 4);
-    madeHall = askedHall = roomHall;
+    madeHall = askedHall = restHall = roomHall;
+    restSince = -1e9;
     echoTime = roomTime;
     echoTempo = roomTempo;
     echoAskedAt = -1e9;
@@ -450,6 +451,7 @@ void RiemannProcessor::prepareToPlay(double sampleRate, int)
     hallNow = echoNow = false;
     inst = std::move(next);
     lastHeight = raw[0]->load();
+    wheelHeight = -1; // the new instrument knows of no wheel
     fresh = true; // the first block knows the song's tempo (a new instance knows 124 bpm)
     down.reset();
     sustained.reset();
@@ -457,12 +459,18 @@ void RiemannProcessor::prepareToPlay(double sampleRate, int)
     buttonsAsTheyAre();
 }
 
-/** An export: the hall the settings ask for, made here and now if it is not the one playing */
-void RiemannProcessor::roomNow()
+/** An export: the hall the settings ask for, made on the spot if it is not the one playing. While Hall size moves, the old
+    one sounds on until it has rested 120 ms of the song, as played: a new hall every block had no tail at all. */
+void RiemannProcessor::roomNow(bool first)
 {
     std::lock_guard<std::mutex> lock(roomLock);
-    const double hall = hallSeconds(inst->patch.size);
-    if (std::abs(hall - roomHall) > 1e-6)
+    const double hall = hallSeconds(inst->patch.size), now = inst->seconds();
+    if (hall != restHall)
+    {
+        restHall = hall;
+        restSince = now;
+    }
+    if (std::abs(hall - roomHall) > 1e-6 && (first || now - restSince > 0.12 - 1e-9))
     {
         inst->room.setHall(hall);
         roomHall = hall;
@@ -747,6 +755,8 @@ void RiemannProcessor::clean()
     echoAskedAt = -1e9;
     lastBpm = -1;
     bpmSince = 0;
+    restHall = hallSeconds(inst->patch.size);
+    restSince = -1e9;
 }
 
 void RiemannProcessor::release()
@@ -831,6 +841,12 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
                 t.known = true;
                 t.quarters = *q;
                 t.playing = pos->getIsPlaying();
+                // an export runs through a loop's end, whatever the loop switch says
+                if (auto loop = pos->getLoopPoints(); loop && pos->getIsLooping() && !isNonRealtime())
+                {
+                    t.loopFrom = loop->ppqStart;
+                    t.loopTo = loop->ppqEnd;
+                }
             }
         }
     tempo = float(t.tempo);
@@ -838,7 +854,7 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
     // an export runs faster than the clock: a new hall, echo time or tempo is worked out here and now, so the song
     // sounds the same exported as played, and the same on every export
     if (isNonRealtime())
-        roomNow();
+        roomNow(fresh);
     else
         roomAsk(fresh);
     echoRule(fresh);
@@ -851,7 +867,7 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
         {
         case Ask::noteOn: inst->noteOn(a.id, a.midi, a.v); break;
         case Ask::noteOff: inst->noteOff(a.id, true); break;
-        case Ask::allOff: inst->allOff(); break;
+        case Ask::allOff: inst->player.offHand(); break; // Hold off, another chord under Hold: never the host's own notes
         case Ask::chords: // the buttons are other chords now: what they hold is let go, as on the face
             if (a.count > 0)
             {
