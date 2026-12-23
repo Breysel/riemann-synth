@@ -1,6 +1,6 @@
 // The plugin's own code, driven as a host would but without one: its programs and saved state, its knobs' texts,
-// MIDI in, a preset played through processBlock against the same notes through the plain instrument, and Play
-// against the host's transport.
+// MIDI in, a preset played through processBlock against the same notes through the plain instrument, Play against the
+// host's transport, and Play, Hold, the octave switch and the chord buttons as the host's parameters.
 #include "../plugin/src/Processor.h"
 
 #include <juce_events/juce_events.h>
@@ -202,15 +202,15 @@ static void playFollowsTheHost()
     {
         // pressed while the host stands still: on, waiting, and silent
         Track a("pad", 512, true);
-        a.p->playing = 1; // Play on the face (Editor.cpp)
+        a.p->setByName("play", 1); // Play on the face (Editor.cpp)
         const float level = a.run(2);
-        check("Play pressed with the host stopped: on and waiting (" + juce::String(a.p->playing.load()) + ", " + juce::String(a.p->waits.load()) + "), no note in 2 s (" + juce::String(int(a.hits.size())) + "), silent (peak " + juce::String(level, 7) + ")",
-              a.p->playing == 1 && a.p->waits == 1 && a.hits.empty() && level < 1e-6f);
+        check("Play pressed with the host stopped: on and waiting (" + juce::String(int(a.p->playing())) + ", " + juce::String(a.p->waits.load()) + "), no note in 2 s (" + juce::String(int(a.hits.size())) + "), silent (peak " + juce::String(level, 7) + ")",
+              a.p->playing() && a.p->waits == 1 && a.hits.empty() && level < 1e-6f);
     }
     {
         // the host starts in the middle of bar 2: the chords from there on, on the song's sixteenths (an arp in sixteenths)
         Track b("trance", 128);
-        b.p->playing = 1;
+        b.p->setByName("play", 1);
         b.run(1);
         const size_t waited = b.hits.size();
         const double from = b.now(), start = 6.37;
@@ -235,7 +235,7 @@ static void playFollowsTheHost()
         // the host stops in the middle of a held chord (Supersaw pad: each chord lasts almost a bar), in host buffers of
         // 512: the chord is let go at once and its tail rings out; then nothing; Play stays on, and plays again with the song
         Track c("pad", 512, true);
-        c.p->playing = 1;
+        c.p->setByName("play", 1);
         c.host.playing = true;
         c.run(3); // bar 2's chord began at 1.94 s and would sound until 3.8 s
         const size_t before = c.hits.size();
@@ -248,7 +248,7 @@ static void playFollowsTheHost()
         c.run(1);
         const float tail = c.run(2);
         check("the host stops in the middle of a chord: " + juce::String(sounding) + " notes sounding, " + juce::String(left) + " left " + juce::String(juce::roundToInt(gone * 1000)) + " ms later (two buffers and the release), " + juce::String(int(c.hits.size() - before)) + " new notes in 3 s, then silence (peak " + juce::String(tail, 7) + "), Play still on and waiting",
-              sounding > 0 && left == 0 && c.hits.size() == before && tail < 1e-6f && c.p->playing == 1 && c.p->waits == 1);
+              sounding > 0 && left == 0 && c.hits.size() == before && tail < 1e-6f && c.p->playing() && c.p->waits == 1);
         const double ppq = c.host.ppq, again = c.now();
         c.host.playing = true;
         c.run(2.5);
@@ -260,7 +260,7 @@ static void playFollowsTheHost()
     {
         // notes held by hand with a groove play on the own clock while the host stands still, Play on or off; let go, quiet
         Track d("trance", 128);
-        d.p->playing = on ? 1 : 0;
+        d.p->setByName("play", on ? 1 : 0);
         d.run(0.5);
         d.run(2, chord(true));
         const int held = int(d.hits.size());
@@ -280,7 +280,7 @@ static void playFollowsTheHost()
             e.host.absent = true;
         else
             e.host.song = false;
-        e.p->playing = 1;
+        e.p->setByName("play", 1);
         e.run(2);
         check(juce::String(kind == 0 ? "no playhead" : kind == 1 ? "a playhead with no position" : "a position with no song in it (JUCE's standalone)") + ", Play on: it runs by itself, " + juce::String(int(e.hits.size())) + " arp notes in 2 s, not waiting",
               e.hits.size() >= 15 && e.p->waits == 0);
@@ -289,13 +289,13 @@ static void playFollowsTheHost()
         // saved with the project: Play on comes back on (waiting while the host stands still, playing once it runs, and
         // through a new prepareToPlay); a project from before 5 Dec has no Play in it and loads with Play off
         Track f("pad", 512);
-        f.p->playing = 1;
+        f.p->setByName("play", 1);
         juce::MemoryBlock saved;
         f.p->getStateInformation(saved);
         Track g("trance", 512); // the instance was something else before
         g.p->setStateInformation(saved.getData(), int(saved.getSize()));
         g.prepare();
-        const bool back = g.p->playing == 1 && g.p->getCurrentProgram() == presetAt("pad");
+        const bool back = g.p->playing() && g.p->getCurrentProgram() == presetAt("pad");
         g.run(1);
         const size_t quiet = g.hits.size();
         g.host.playing = true;
@@ -315,19 +315,19 @@ static void playFollowsTheHost()
             juce::AudioProcessor::copyXmlToBinary(*xml, old);
         }
         Track h("pad", 512);
-        h.p->playing = 1; // on in the instance before
+        h.p->setByName("play", 1); // on in the instance before
         h.p->setStateInformation(old.getData(), int(old.getSize()));
         h.host.playing = true;
         h.run(3);
         check("a project saved without Play loads with Play off, and the host starting does not start the chords (" + juce::String(int(h.hits.size())) + " notes in 3 s)",
-              had && h.p->playing == 0 && h.hits.empty());
+              had && !h.p->playing() && h.hits.empty());
     }
     {
         // an export (faster than real time) plays what playing plays: Play on, the host standing still, then from bar 1
         auto bounce = [](bool offline) {
             Track x("trance", 512);
             x.p->setNonRealtime(offline);
-            x.p->playing = 1;
+            x.p->setByName("play", 1);
             x.run(0.5);
             x.host.playing = true;
             x.run(4);
@@ -397,7 +397,7 @@ static void octaveSwitch()
                     t.p->setByName("shift", shift);
                     t.host.absent = !transport;
                     t.host.playing = transport;
-                    t.p->playing = 1;
+                    t.p->setByName("play", 1);
                     t.run(4.5);
                     return t.hits;
                 };
@@ -458,7 +458,7 @@ static void octaveSwitch()
         // Play's chord ringing when the switch moves (Supersaw pad, the host playing): let go at once; the next bar's
         // chord comes an octave up
         Track e("pad", 512, true);
-        e.p->playing = 1;
+        e.p->setByName("play", 1);
         e.host.playing = true;
         e.run(3); // bar 2's chord began at 1.94 s and would ring until 3.8 s
         const size_t before = e.hits.size();
@@ -489,8 +489,8 @@ static void octaveSwitch()
         g.p->setStateInformation(saved.getData(), int(saved.getSize()));
         g.prepare();
         g.run(0.5, key(60, true));
-        const bool back = g.p->shift == -2 && int(g.p->settings()["shift"]) == -2 && g.p->positions()[21] == -2.f && g.p->getCurrentProgram() == presetAt("pad");
-        check("a project saved with the switch at -2 reopens with it (" + juce::String(g.p->shift.load()) + ", the window told " + g.p->settings()["shift"].toString() + "): the host's C4 sounds " + names(g.hits),
+        const bool back = g.p->shift() == -2 && int(g.p->settings()["shift"]) == -2 && g.p->positions()[21] == -2.f && g.p->getCurrentProgram() == presetAt("pad");
+        check("a project saved with the switch at -2 reopens with it (" + juce::String(g.p->shift()) + ", the window told " + g.p->settings()["shift"].toString() + "): the host's C4 sounds " + names(g.hits),
               back && g.hits.size() == 1 && g.hits[0].second == 36);
 
         auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), int(saved.getSize()));
@@ -506,8 +506,8 @@ static void octaveSwitch()
         h.run(0.2);
         h.p->setStateInformation(old.getData(), int(old.getSize()));
         h.run(0.5, key(60, true));
-        check("a project saved without the switch loads with none (" + juce::String(h.p->shift.load()) + "), also over an instance at +1 that is running: C4 sounds " + names(h.hits),
-              had && h.p->shift == 0 && h.hits.size() == 1 && h.hits[0].second == 60);
+        check("a project saved without the switch loads with none (" + juce::String(h.p->shift()) + "), also over an instance at +1 that is running: C4 sounds " + names(h.hits),
+              had && h.p->shift() == 0 && h.hits.size() == 1 && h.hits[0].second == 60);
     }
     {
         // the switch takes a host's note past MIDI's range: it is not played, no other note sounds in its place, its
@@ -547,7 +547,7 @@ static void octaveSwitch()
         {
             Track x(id, 512);
             x.p->setByName("shift", shift);
-            x.p->playing = 1;
+            x.p->setByName("play", 1);
             x.host.playing = true;
             x.run(4);
             const float peak = loudest(x.sound);
@@ -558,11 +558,394 @@ static void octaveSwitch()
     }
 }
 
+/** a parameter moved as a host's automation moves it: on the sound's thread, before the block */
+static void automate(RiemannProcessor &p, const char *id, float x)
+{
+    auto *q = p.params.getParameter(id);
+    q->setValue(x);
+    q->sendValueChangedMessageToListeners(x);
+}
+static void ask(RiemannProcessor &p, RiemannProcessor::Ask::Kind kind, const juce::String &id = {}, int midi = 69, float v = 0.75f)
+{
+    RiemannProcessor::Ask a;
+    a.kind = kind;
+    id.copyToUTF8(a.id, sizeof(a.id));
+    a.midi = midi;
+    a.v = v;
+    p.ask(a);
+}
+
+/** Play, the chord buttons, Hold and the octave switch as the host's parameters (testers, Dec: to map a controller to
+    them and to automate them). A chord parameter does what the face's button does, with the window closed. */
+static void hands()
+{
+    const auto &chordIds = ids::hands + 3;
+    {
+        RiemannProcessor p;
+        juce::StringArray got, want{"height", "shape", "bright", "phase", "attack", "decay", "release", "width", "reverb", "size", "echo", "etime", "voices", "late", "groove", "order", "rhythm", "rate", "oct", "play", "hold", "octave", "chord1", "chord2", "chord3", "chord4"};
+        bool hints = true;
+        for (auto *q : p.getParameters())
+        {
+            auto *w = dynamic_cast<juce::AudioProcessorParameterWithID *>(q);
+            got.add(w->paramID);
+            hints = hints && w->getVersionHint() == (got.size() > 19 ? 2 : 1);
+        }
+        check("the first beta's 19 parameters in their order, then Play, Hold, Octave and Chord 1 to 4 (" + juce::String(got.size()) + ")", got == want && hints);
+    }
+    {
+        // against the face's own notes (web/riemann-synth.js, handChord, sent as the window sends them), sample by sample
+        juce::String bad;
+        int tried = 0;
+        const std::vector<int> progression{1, 1, 4, 4, 6, 6, 7, 7}, steps{1, 4, 6, 7};
+        for (int g = 0; g < 5; ++g)
+            for (int voices : {16, 64})
+                for (int shift : {0, -1})
+                    for (int n = 0; n < 4; ++n)
+                    {
+                        if (n > 0 && (voices == 64 || shift != 0) && n != 2)
+                            continue;
+                        const int up = n % 2, cap = voices == 16 ? 8 : 2, count = g == 0 || g == 4 ? std::min(cap, 5) : 4;
+                        auto run = [&](bool face) {
+                            Track t("pad", 512, true);
+                            t.p->setChords(progression);
+                            t.p->setByName("groove", g);
+                            t.p->setByName("voices", voices);
+                            t.p->setByName("up", up);
+                            t.p->setByName("shift", shift);
+                            t.run(0.1);
+                            for (bool down : {true, false})
+                            {
+                                if (!face)
+                                    automate(*t.p, chordIds[n], down ? 1.f : 0.f);
+                                else
+                                    for (int i = 0; i < count; ++i)
+                                    {
+                                        const int m = chordNotes(steps[size_t(n)])[size_t(i)] + 12 * (up + shift + (g == 1 ? 1 : 0));
+                                        ask(*t.p, down ? RiemannProcessor::Ask::noteOn : RiemannProcessor::Ask::noteOff, "c" + juce::String(steps[size_t(n)]) + ":" + juce::String(m), m);
+                                    }
+                                t.run(1);
+                            }
+                            return std::move(t.sound);
+                        };
+                        const auto a = run(false), b = run(true);
+                        ++tried;
+                        if (a != b || loudest(a) < 0.01f)
+                            bad << " groove " << g << ", " << voices << " zeros, shift " << shift << ", chord " << n + 1;
+                    }
+        check("Chord 1 to 4 sound the same samples as the face's buttons, in every groove, two numbers of zeros, up and shifted (" + juce::String(tried) + " tried)" + bad, bad.isEmpty());
+    }
+    {
+        Track t("pad", 512, true);
+        t.p->setChords({1, 7});
+        t.run(0.1);
+        automate(*t.p, "chord3", 1);
+        t.run(0.5);
+        const bool none = t.hits.empty() && t.p->held == 0;
+        automate(*t.p, "chord2", 1);
+        t.run(0.5);
+        check("with two chords on the face Chord 3 does nothing; Chord 2 is the second (" + names(t.hits) + "), its button lit", none && t.hits.size() == 5 && t.hits[0].second == chordNotes(7)[0] && t.p->chordsDown == 1 << 7);
+    }
+    {
+        // whatever moves while it sounds, letting go ends what was started: nothing held, nothing sounding
+        juce::String left;
+        for (auto &[what, move] : std::vector<std::pair<const char *, std::function<void(RiemannProcessor &)>>>{
+                 {"another preset", [](RiemannProcessor &p) { p.setCurrentProgram(presetAt("wide")); }},
+                 {"an arp preset", [](RiemannProcessor &p) { p.setCurrentProgram(presetAt("trance")); }},
+                 {"the groove", [](RiemannProcessor &p) { p.setByName("groove", 1); }},
+                 {"the octave switch", [](RiemannProcessor &p) { p.setByName("shift", 1); }},
+                 {"the preset's octave", [](RiemannProcessor &p) { p.setByName("up", 1); }},
+                 {"the chords", [](RiemannProcessor &p) { p.setChords({1, 5}); }},
+                 {"the zeros a note", [](RiemannProcessor &p) { p.setByName("voices", 64); }},
+                 {"Hold", [](RiemannProcessor &p) { p.setByName("hold", 1); }}})
+            for (const char *preset : {"pad", "trance"})
+            {
+                Track t(preset, 512, true);
+                automate(*t.p, "chord2", 1);
+                t.run(0.5);
+                const int before = t.p->held.load();
+                move(*t.p);
+                t.run(0.2);
+                automate(*t.p, "chord2", 0);
+                t.run(0.1);
+                const int held = t.p->held.load();
+                t.run(8);
+                if (before == 0 || held != 0 || t.p->notes != 0 || t.p->chordsDown != 0)
+                    left << " " << what << " on " << preset << " (" << before << ", " << held << ", " << t.p->notes.load() << ")";
+            }
+        check("a chord let go ends as it began, whatever moved in between" + left, left.isEmpty());
+    }
+    {
+        // Hold, by parameter alone: a press latches, letting go does nothing, the same again lets it go, another replaces it
+        Track t("pad", 512, true);
+        auto tap = [&](const char *id) {
+            automate(*t.p, id, 1);
+            t.run(0.1);
+            automate(*t.p, id, 0);
+            t.run(0.1);
+            return t.p->chordsDown.load();
+        };
+        automate(*t.p, "hold", 1);
+        const int one = tap("chord1"), off = tap("chord1"), again = tap("chord1"), two = tap("chord2");
+        const int held = t.p->held.load();
+        automate(*t.p, "hold", 0);
+        t.run(0.1);
+        check("Hold on: Chord 1 tapped stays, tapped again ends, tapped once more stays, Chord 2 takes its place (" + juce::String(held) + " notes); Hold off ends it (" + juce::String(t.p->held.load()) + ")",
+              one == 1 << 1 && off == 0 && again == 1 << 1 && two == 1 << 6 && held == 5 && t.p->held == 0 && t.p->chordsDown == 0);
+    }
+    {
+        // the face and the host at the same chord, the window open or closed: what the face latched the host lets go
+        Track t("pad", 512, true);
+        auto latch = [&] { // as the window tells it: the chord's notes on, and its list of what is held
+            for (int m : chordNotes(1))
+            {
+                const juce::String id = "c1:" + juce::String(m);
+                ask(*t.p, RiemannProcessor::Ask::noteOn, id, m);
+                t.p->faceHeld.emplace_back(id.toStdString(), m, 0.75f);
+            }
+            t.run(0.1);
+        };
+        t.p->setByName("hold", 1);
+        t.run(0.1);
+        latch();
+        ask(*t.p, RiemannProcessor::Ask::noteOn, "k72", 72);
+        t.run(0.1, key(48, true));
+        const int before = t.p->held.load();
+        const bool quiet = !t.p->letGoOfFace();
+        automate(*t.p, "chord1", 1);
+        t.run(0.1);
+        const int same = t.p->held.load();
+        const bool told = t.p->letGoOfFace() && t.p->faceHeld.empty() && !t.p->letGoOfFace();
+        automate(*t.p, "chord1", 0);
+        latch();
+        automate(*t.p, "chord2", 1);
+        t.run(0.1);
+        const int other = t.p->held.load();
+        automate(*t.p, "chord2", 0);
+        t.p->letGoOfFace();
+        ask(*t.p, RiemannProcessor::Ask::noteOn, "k72", 72);
+        t.run(0.1);
+        automate(*t.p, "hold", 0);
+        t.run(0.1);
+        const int after = t.p->held.load();
+        const bool toldToo = t.p->letGoOfFace();
+        t.run(0.1, key(48, false));
+        check("a chord and a key latched on the face, the host's C3 held (" + juce::String(before) + "): Chord 1 lets both go (" + juce::String(same) + " left, the face told), Chord 2 replaces the face's chord (" + juce::String(other) + "), Hold off ends all but the host's note (" + juce::String(after) + ")",
+              before == 7 && quiet && same == 1 && told && other == 6 && after == 1 && toldToo && t.p->held == 0);
+    }
+    {
+        // a program is the sound's: it leaves the hands alone
+        RiemannProcessor p;
+        p.prepareToPlay(48000, 512);
+        p.setByName("play", 1);
+        p.setByName("hold", 1);
+        p.setByName("shift", -2);
+        automate(p, "chord3", 1);
+        bool same = true;
+        for (int i = 0; i < p.getNumPrograms(); ++i)
+        {
+            p.setCurrentProgram(i);
+            same = same && p.playing() && p.holding() && p.shift() == -2 && p.params.getParameter("chord3")->getValue() == 1;
+        }
+        check("every program leaves Play, Hold, the octave switch and a pressed chord as they are", same);
+    }
+    {
+        // a project: Play and the switch come back, Hold and the chords open off, also if a file says otherwise; and one
+        // from the first beta, which has Play and the switch by name and none of the parameters
+        Track a("pad", 512, true);
+        a.p->setByName("play", 1);
+        a.p->setByName("shift", 2);
+        a.p->setByName("hold", 1);
+        automate(*a.p, "chord1", 1);
+        a.run(0.2);
+        juce::MemoryBlock saved;
+        a.p->getStateInformation(saved);
+        const auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), int(saved.getSize()));
+        auto opened = [&](const juce::XmlElement &from) {
+            juce::MemoryBlock state;
+            juce::AudioProcessor::copyXmlToBinary(from, state);
+            auto t = std::make_unique<Track>("trance", 512, true);
+            t->run(0.2);
+            automate(*t->p, "chord2", 1); // the instance was in the middle of something
+            t->run(0.2);
+            t->p->setStateInformation(state.getData(), int(state.getSize()));
+            t->run(0.1);
+            t->hits.clear();
+            t->run(1);
+            return t;
+        };
+        auto fine = [&](Track &t, bool on, int shift) {
+            bool off = !t.p->holding();
+            for (int i = 0; i < 4; ++i)
+                off = off && t.p->params.getParameter(chordIds[i])->getValue() == 0;
+            const bool silent = t.hits.empty() && t.p->held == 0 && t.p->notes == 0;
+            automate(*t.p, "chord1", 1);
+            t.run(0.2);
+            return off && silent && t.p->playing() == on && t.p->shift() == shift && t.hits.size() == 5 && t.hits[0].second == 53 + 12 * shift;
+        };
+        const bool now = fine(*opened(*xml), true, 2);
+        juce::XmlElement parked(*xml), beta(*xml), older(*xml);
+        for (auto *c : parked.getChildIterator())
+            if (c->getStringAttribute("id").startsWith("chord") || c->getStringAttribute("id") == "hold")
+                c->setAttribute("value", 1.0);
+        for (auto *id : ids::hands)
+            beta.removeChildElement(beta.getChildByAttribute("id", id), true);
+        older = beta;
+        older.removeAttribute("play");
+        older.removeAttribute("shift");
+        const bool said = fine(*opened(parked), true, 2), old = fine(*opened(beta), true, 2), oldest = fine(*opened(older), false, 0);
+        check("a project opens with Play on, the switch at +2, Hold and the chords off, silent until a chord is pressed; also one that says a chord is pressed, one from the first beta, and one from before 5 Dec (Play off, no switch)",
+              beta.getNumChildElements() == 19 && xml->getIntAttribute("play") == 1 && xml->getIntAttribute("shift") == 2 && now && said && old && oldest);
+    }
+    {
+        // An automation plays the same every time: played and exported, wherever the parameters stood before (the song
+        // stopped on a pressed chord), after a new prepareToPlay or a reset. Chord 1 stands on On from the song's start.
+        auto song = [](bool offline, int before) {
+            Track t("trance", 512);
+            t.p->setNonRealtime(offline);
+            if (before > 0) // the song played before, and stopped in the middle of the first chord
+            {
+                automate(*t.p, "chord1", 1);
+                t.host.playing = true;
+                t.run(0.6);
+                t.host.playing = false;
+                t.run(0.5);
+            }
+            if (before == 2)
+                t.p->reset();
+            else
+                t.prepare();
+            t.run(8 * 512 / 48000.0);
+            t.host.ppq = 0;
+            t.host.playing = true;
+            const double from = t.now();
+            t.hits.clear();
+            std::vector<std::pair<long long, int>> out;
+            for (int b = 0; b < 400; ++b)
+            {
+                for (auto &[at, id, x] : std::vector<std::tuple<int, const char *, float>>{{0, "chord1", 1.f}, {90, "chord1", 0.f}, {90, "chord2", 1.f}, {180, "chord2", 0.f}, {180, "hold", 1.f}, {200, "chord3", 1.f}, {210, "chord3", 0.f}, {300, "hold", 0.f}, {320, "octave", 0.8f}, {330, "chord4", 1.f}, {390, "chord4", 0.f}})
+                    if (at == b)
+                        automate(*t.p, id, x);
+                t.run(512 / 48000.0);
+            }
+            const long long start = before == 2 ? (long long)std::llround(from * 48000) : (long long)std::llround(8 * 512.0);
+            for (auto &[at, m] : t.hits)
+                out.push_back({(long long)std::llround(at * 48000) - start, m});
+            return out;
+        };
+        const auto first = song(false, 0);
+        bool same = true;
+        for (bool offline : {false, true})
+            for (int before : {0, 1, 2})
+                same = same && song(offline, before) == first;
+        check("chords, Hold and the octave automated: the same " + juce::String(int(first.size())) + " notes at the same samples played and exported, wherever the parameters stood before", first.size() > 25 && same);
+    }
+    {
+        // the host stops on a pressed chord: it is let go; the host starts: it is pressed again. Off while it stands still: nothing
+        Track t("pad", 512, true);
+        t.host.playing = true;
+        automate(*t.p, "chord1", 1);
+        t.run(0.5);
+        const int on = t.p->held.load();
+        t.host.playing = false;
+        t.run(0.1);
+        const int stopped = t.p->held.load();
+        t.host.playing = true;
+        t.run(0.1);
+        const int again = t.p->held.load();
+        t.host.playing = false;
+        t.run(0.1);
+        automate(*t.p, "chord1", 0);
+        t.host.playing = true;
+        t.run(0.1);
+        const int off = t.p->held.load();
+        t.host.playing = false;
+        automate(*t.p, "chord1", 1); // by hand, the song standing still: it sounds
+        t.run(0.1);
+        automate(*t.p, "chord1", 0);
+        t.run(0.1);
+        automate(*t.p, "chord1", 1);
+        t.run(0.1);
+        const int hand = t.p->held.load();
+        t.run(0.1, [] { juce::MidiBuffer m; m.addEvent(juce::MidiMessage::allNotesOff(1), 0); return m; }());
+        const int panic = t.p->held.load();
+        t.prepare();
+        t.run(0.1);
+        check("the host stopping lets a pressed chord go (" + juce::String(on) + ", " + juce::String(stopped) + "), starting presses it again (" + juce::String(again) + "); pressed with the song standing still it sounds (" + juce::String(hand) + "), until a panic (" + juce::String(panic) + "), and not after a new prepareToPlay",
+              on == 5 && stopped == 0 && again == 5 && off == 0 && hand == 5 && panic == 0 && t.p->held == 0);
+    }
+    {
+        // a bypass turns Play off: at once for the sound, the state and the face, though its parameter follows only from
+        // the window's thread; Play pressed again plays
+        Track t("trance", 512, true);
+        t.host.playing = true;
+        automate(*t.p, "play", 1);
+        t.run(1);
+        const size_t before = t.hits.size();
+        juce::MidiBuffer none;
+        t.p->processBlockBypassed(t.buffer, none);
+        const bool off = !t.p->playing();
+        juce::MemoryBlock saved;
+        t.p->getStateInformation(saved);
+        const auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), int(saved.getSize()));
+        const bool says = xml->getIntAttribute("play", -1) == 0 && xml->getChildByAttribute("id", "play")->getDoubleAttribute("value", -1) == 0;
+        t.hits.clear();
+        t.run(1);
+        const size_t after = t.hits.size();
+        t.p->setByName("play", 1);
+        t.run(1);
+        check("a bypass turns Play off (" + juce::String(int(before)) + " notes, then " + juce::String(int(after)) + "), the saved state agrees, and Play pressed again plays (" + juce::String(int(t.hits.size())) + ")",
+              before > 4 && off && says && after == 0 && t.hits.size() > 4);
+    }
+}
+
+/** The pitch wheel (a tester, Dec: it did nothing): two semitones up and down, and back in the middle after "reset all
+    controllers", a stop, a bypass and a new prepareToPlay. The bend itself is dsp-tests' */
+static void pitchWheel()
+{
+    auto wheel = [](int at) {
+        juce::MidiBuffer m;
+        m.addEvent(juce::MidiMessage::pitchWheel(1, at), 0);
+        return m;
+    };
+    // a note after the wheel was moved and `back` done, against one with the wheel never touched
+    auto after = [&](int at, const std::function<void(Track &)> &back) {
+        Track t("pad", 512, true);
+        t.run(0.1);
+        if (at >= 0)
+            t.run(0.1, wheel(at));
+        else
+            t.run(0.1);
+        back(t);
+        t.sound.clear();
+        t.run(1, key(69, true));
+        return std::move(t.sound);
+    };
+    auto send = [](Track &t, const juce::MidiMessage &m) {
+        juce::MidiBuffer b;
+        b.addEvent(m, 0);
+        t.run(0.1, b);
+    };
+    const auto nothing = [](Track &) {};
+    juce::String wrong;
+    for (auto &[what, back] : std::vector<std::pair<const char *, std::function<void(Track &)>>>{
+             {"the wheel let go", [&](Track &t) { t.run(0.1, wheel(8192)); }},
+             {"reset all controllers", [&](Track &t) { send(t, juce::MidiMessage::allControllersOff(1)); }},
+             {"a reset", [](Track &t) { t.p->reset(); t.run(0.1); }},
+             {"a new prepareToPlay", [](Track &t) { t.prepare(); }},
+             {"a bypass", [](Track &t) { juce::MidiBuffer none; t.p->processBlockBypassed(t.buffer, none); }}})
+        if (after(16383, back) != after(-1, back))
+            wrong << " " << what;
+    const bool bends = after(16383, nothing) != after(-1, nothing) && after(0, nothing) != after(-1, nothing) && after(8192, nothing) == after(-1, nothing);
+    check("the pitch wheel bends a note, and is back in the middle, sample for sample, after it is let go, reset all controllers, a reset, a new prepareToPlay and a bypass" + (wrong.isEmpty() ? wrong : ": not after" + wrong), bends && wrong.isEmpty());
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
     playFollowsTheHost();
     octaveSwitch();
+    hands();
+    pitchWheel();
     {
         RiemannProcessor p;
         check("33 programs, the first is Prime cascade", p.getNumPrograms() == 33 && p.getProgramName(0) == "Prime cascade");

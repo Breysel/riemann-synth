@@ -1432,6 +1432,41 @@ void checkHeldOnClose(Plugin &e)
         result("4d.focus-lost", n == 0, "keydown 'a' on the face, then the page lost focus (blur, visibilitychange) and no keyup came: " + juce::String(n) + " note(s) still sounding " + num(releaseOf(e) * 1.4 + 0.8, 1) + " s later");
         shutEditor(e);
     }
+    // 4e: Hold, the octave switch and the chord buttons moved by the host (its parameters), and by the face
+    {
+        Link l;
+        reopen(l);
+        auto shows = [&] { return js(e, "(() => { const r = document.querySelector('[data-synth]'), S = r.synth.state; return [S.hold, S.shift, S.playing, [...r.querySelectorAll('[data-chord]')].map((b) => +(b.getAttribute('aria-pressed') === 'true')).join(''), S.held.size].join(' '); })()").value.toString(); };
+        juce::StringArray seen{shows()};
+        setParam(e, "hold", 1);
+        setParam(e, "octave", 0.8f);
+        setParam(e, "chord2", 1);
+        setParam(e, "chord2", 0); // within a block: may be missed, but nothing hangs
+        sleepMs(200);
+        setParam(e, "chord2", 1);
+        sleepMs(300);
+        seen.add(shows()); // Hold on, an octave up, the second chord lit
+        js(e, PRESS);
+        js(e, LIFT);
+        sleepMs(300);
+        const size_t latched = faceHeldOf(e);
+        setParam(e, "hold", 0);
+        sleepMs(300);
+        seen.add(shows()); // all let go
+        const auto left = waitSilent(e, releaseWait(e));
+        const size_t still = faceHeldOf(e);
+        setParam(e, "chord2", 0);
+        const int begun = e.gestures.begins.load(), ended = e.gestures.ends.load();
+        js(e, "document.querySelector('[data-synth] #rs-hold').click(); document.querySelector('[data-synth] #rs-octDn').click(); 'ok'");
+        sleepMs(300);
+        const float hold = paramOf(e, "hold"), octave = paramOf(e, "octave");
+        const int moves = e.gestures.begins.load() - begun, closed = e.gestures.ends.load() - ended;
+        js(e, "document.querySelector('[data-synth] #rs-hold').click(); 'ok'");
+        sleepMs(300);
+        result("4e.hands", seen[0] == "false 0 false 0000 0" && seen[1].startsWith("true 1 false 0100") && latched == 1 && seen[2] == "false 1 false 0000 0" && left.first == 0 && left.second == 0 && still == 0 && hold == 1 && std::abs(octave - 0.6f) < 0.01f && moves == 2 && closed == 2 && paramOf(e, "hold") == 0,
+               "the face (Hold, octave, Play, chords lit, notes held): " + seen.joinIntoString("; ") + "; a key latched " + juce::String(int(latched)) + ", after the host turned Hold off " + juce::String(left.first) + " notes, " + juce::String(left.second) + " held, the face's list " + juce::String(int(still)) + "; Hold and - clicked on the face: the host's Hold " + num(hold, 1) + ", Octave " + num(octave, 1) + ", gestures begun " + juce::String(moves) + ", ended " + juce::String(closed));
+        shutEditor(e);
+    }
 }
 
 // ======================================================================================================================

@@ -69,9 +69,9 @@ python3 tests/zeros.py                  # the zero tables against an independent
 ## In a host
 
 - MIDI notes play it. A groove (Stabs, Pulse, Arp) plays the notes you hold in the host's tempo, on the host's bars.
-- The modulation wheel moves Height. The sustain pedal holds.
+- The modulation wheel moves Height, the pitch wheel bends two semitones. The sustain pedal holds.
 - The − and + by the face's keys are the synth's octave switch, from three octaves down to two up: the keys, the chord buttons, Play's chords and the host's MIDI notes all move with it. A preset leaves it where it is; the project saves it.
-- Every knob is a parameter a host can automate; the 33 presets are the plugin's programs.
+- Every knob is a parameter a host can automate, and so are Play, Hold, the octave switch and the chord buttons (Chord 1 to 4), so a controller can be mapped to them; the 33 presets are the plugin's programs.
 - Play on the face runs the preset's groove over a chord progression while the host plays, for trying a sound without a clip. Pressed with the host stopped, it reads Waiting and starts with the host's play button. Notes you hold play their groove with the host stopped too.
 - The window's bottom right corner makes it bigger or smaller, from 60% to 200%; a double-click there brings back its normal size. Your computer remembers it for every project.
 - The first time its window opens in a host, and once a day after that, the plugin asks brumm.club whether there is a new version or news. It sends nothing but the request itself: nothing about you, your music or the version you have ([privacy](https://brumm.club/privacy#plugin-news)).

@@ -10,7 +10,7 @@
 #include <bitset>
 #include <mutex>
 
-class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
+class RiemannProcessor : public juce::AudioProcessor, private juce::Thread, private juce::AsyncUpdater
 {
   public:
     RiemannProcessor();
@@ -43,10 +43,10 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     juce::AudioProcessorValueTreeState params;
 
     // ---------- for the face ----------
-    /** Something the face asks the sound to do; taken at the next block. (Play and Stop set `playing`.) */
+    /** Something the face asks the sound to do; taken at the next block. */
     struct Ask
     {
-        enum Kind { noteOn, noteOff, allOff, play, stop, chords } kind = allOff;
+        enum Kind { noteOn, noteOff, allOff, chords } kind = allOff;
         char id[16] = {};
         int midi = 69;
         float v = 0.8f;
@@ -62,7 +62,8 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     }
     /** the preset whose settings these are; under zero once something was changed by hand */
     void applyPreset(int index);
-    /** a knob, by the web version's name and value ("height", 1009): sets the host's parameter */
+    /** a knob, by the web version's name and value ("height", 1009): sets the host's parameter. Also "play" and "hold"
+        (0 or 1), and "shift", the octave switch. */
     void setByName(const juce::String &name, double value);
     /** every setting, by the web version's names and values */
     juce::var settings() const;
@@ -70,24 +71,48 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     static int choiceIndex(const juce::String &name, const juce::String &id);
     /** the chords Play runs through, by step of the scale */
     void setChords(const std::vector<int> &steps);
-    /** the positions of all the host's parameters, and the three settings that are no parameters, to see which one moved */
-    std::array<float, 22> positions() const
+    /** where everything the face shows as a setting stands, to see which one moved: the sound's parameters, the two
+        settings that are none, the octave switch and Hold. `parameterId` is each one's name on the face. */
+    std::array<float, 23> positions() const
     {
-        std::array<float, 22> out{};
-        for (size_t i = 0; i < raw.size(); ++i)
+        std::array<float, 23> out{};
+        for (size_t i = 0; i < SOUND; ++i)
             out[i] = raw[i]->load();
         out[19] = float(follow.load());
         out[20] = float(up.load());
-        out[21] = float(shift.load());
+        out[21] = float(shift());
+        out[22] = holding() ? 1.f : 0.f;
         return out;
     }
     static const char *parameterId(int index);
 
+    // ---------- what the player's hands do: the last seven parameters, for the face, a controller or an automation ----------
+    // Not a preset's: choosing one leaves them. Play and the octave switch are saved with the project; Hold and the
+    // chord buttons are what a hand does at the moment: a project always opens with them off.
+    /** Play on or off. A bypass turns it off; its parameter then follows from the window's thread (handleAsyncUpdate),
+        never from the sound's, and until it has, this is what counts. */
+    bool playing() const { return raw[PLAY]->load() > 0.5f && !playCut.load(); }
+    /** Hold: a chord button or a key of the face pressed now sounds until it is pressed again */
+    bool holding() const { return raw[HOLD]->load() > 0.5f; }
+    /** The octave switch (the face's − and +), −3 to +2: the player's own, so a program leaves it. The face shifts its
+        keys and chord buttons itself; the sound shifts the host's notes, the chord parameters and Play's chords, and
+        lets go of what sounds when it moves (processBlock). */
+    int shift() const;
+    /** The host let go of what the face holds (Hold turned off, a chord pressed over it, a panic): true once each time.
+        The window's thread only; faceHeld is then empty, and the face is to be told. */
+    bool letGoOfFace()
+    {
+        const int n = letGoes.load();
+        const bool any = n != letGoesSeen;
+        letGoesSeen = n;
+        if (any)
+            faceHeld.clear();
+        return any;
+    }
+    std::atomic<int> chordsDown{0}; // the chord parameters sounding, a bit for each step of the scale: their buttons are lit
+
     riemann::Ring<riemann::Shown, 256> hits; // notes as they start, for the picture
     std::atomic<int> notes{0}, held{0}, voices{0}; // voices: the zeros sounding in all notes (tests/stress, heavy)
-    /** Play on (1) or off (0), as the face, a reopened project or a bypass (off) left it; saved with the project. The
-        sound takes it over at its next block, also into a new instrument after prepareToPlay. */
-    std::atomic<int> playing{0};
     /** the host tells where its song is, and it stands still: Play's chords wait for it (the face's button reads Waiting) */
     std::atomic<int> waits{0};
     std::atomic<long long> tick{0};
@@ -95,12 +120,7 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     std::atomic<int> program{0};
     // two things a preset says that are no knobs: a note's height follows its pitch, and the octave Play's chords sit in
     std::atomic<int> follow{0}, up{0};
-    /** The octave switch (the face's − and +), −3 to +2: the player's own, not a preset's, so a program leaves it; saved
-        with the project, no parameter. The face shifts its keys and chord buttons itself; the sound shifts the host's
-        notes and Play's chords, and lets go of what sounds when it moves (processBlock). */
-    std::atomic<int> shift{0};
     std::vector<int> progression{1, 6, 3, 7}; // the face's thread only; the sound has its own copy
-    bool hold = false;
     std::vector<std::tuple<std::string, int, float>> faceHeld; // what the face holds, to give back when its window reopens
 
     static juce::String text(const juce::String &id, float x);
@@ -109,8 +129,15 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
     riemann::Patch patch() const;
     void run() override;
+    void handleAsyncUpdate() override;
     void midi(const juce::MidiMessage &);
     void octaveNow();
+    void buttonsNow(const riemann::Transport &);
+    void press(size_t button, bool hold);
+    void lift(size_t button);
+    bool sounds(size_t button) const;
+    void buttonsAsTheyAre();
+    void offHand();
 
     zeta::Zeros zeros;
     std::unique_ptr<riemann::Instrument> inst;
@@ -134,12 +161,28 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     bool pedal = false, bypassed = false, fresh = true;
     std::atomic<bool> missed{false};           // a request from the face did not fit the queue
     std::atomic<bool> letGo{false};            // the host stopped the plugin: every note ends at the next block
-    void release();                            // every note, the pedal and the wheel
+    void release();                            // every note, the pedal and the pitch wheel
     void roomNow();
     void roomAsk(bool first);
     void echoRule(bool first);
     std::bitset<128> down, sustained;
-    std::array<std::atomic<float> *, 19> raw{};
+    // every parameter's value, in the order of layout(): the sound's 19, then the player's seven
+    static constexpr size_t SOUND = 19, PLAY = 19, HOLD = 20, OCTAVE = 21, CHORDS = 22;
+    std::array<std::atomic<float> *, 26> raw{};
+    std::atomic<bool> playCut{false};          // a bypass turned Play off, and its parameter does not say so yet
+    std::atomic<int> letGoes{0};               // how often the host let go of what the face holds (letGoOfFace)
+    int letGoesSeen = 0;                       // the window's thread only
+    /** A chord button as the host presses it, Chord 1 to 4: the sound's thread only. */
+    struct Button
+    {
+        bool on = false;                       // its parameter, as last seen
+        bool latched = false;                  // pressed with Hold on: letting go does nothing
+        bool spent = false;                    // on, but not to be pressed again when the host starts (buttonsNow)
+        int step = 0, count = 0;               // the chord it started, and its notes: they end as they began, whatever moved since
+        std::array<int, 5> notes{};
+    };
+    std::array<Button, 4> buttons;
+    bool heldOn = false, hostRan = false;      // Hold, and the host's transport, as the last block saw them
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RiemannProcessor)
 };
@@ -150,4 +193,6 @@ namespace ids
 inline const char *const knobs[] = {"height", "shape", "bright", "phase", "attack", "decay", "release", "width", "reverb", "size", "echo"};
 // choices
 inline const char *const choices[] = {"etime", "voices", "late", "groove", "order", "rhythm", "rate", "oct"};
+// the player's hands
+inline const char *const hands[] = {"play", "hold", "octave", "chord1", "chord2", "chord3", "chord4"};
 } // namespace ids

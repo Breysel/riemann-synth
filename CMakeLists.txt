@@ -55,6 +55,83 @@ endif()
 # ---------- the plugin ----------
 add_subdirectory(libs/JUCE EXCLUDE_FROM_ALL)
 
+# A VST3 gets its MIDI controllers as parameters. JUCE makes one for each of 130 controllers on each of 16 channels,
+# 2,080 in all, and Ableton Live leaves its device panel empty for a plugin with more than 64 and mixes up which one an
+# automation moves. This plugin needs six controllers and ignores the channel: one parameter for each, shared by all
+# channels, and one that takes every other controller and does nothing. (JUCE's switch for all this would take the
+# pitch wheel, the modulation wheel and the pedal away.) They keep the ids JUCE gave them on channel 1.
+# JUCE itself stays as it is: the one file with that code is copied into the build, changed there, and built instead.
+set(vst3_client "${CMAKE_CURRENT_SOURCE_DIR}/libs/JUCE/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3")
+set(vst3_ours "${CMAKE_CURRENT_BINARY_DIR}/vst3-client/juce_audio_plugin_client_VST3")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vst3_client}.cpp")
+file(READ "${vst3_client}.cpp" text)
+string(REPLACE "\r\n" "\n" text "${text}")
+set(theirs [=[
+        for (int c = 0, p = 0; c < numMIDIChannels; ++c)
+        {
+            for (int i = 0; i < Vst::kCountCtrlNumber; ++i, ++p)
+            {
+                midiControllerToParameter[c][i] = static_cast<Vst::ParamID> (p) + parameterToMidiControllerOffset;
+                parameterToMidiController[p].channel = c;
+                parameterToMidiController[p].ctrlNumber = i;
+
+                parameters.addParameter (new Vst::Parameter (toString ("MIDI CC " + String (c) + "|" + String (i)),
+                                         static_cast<Vst::ParamID> (p) + parameterToMidiControllerOffset, nullptr, 0, 0,
+                                         0, Vst::kRootUnitId));
+            }
+        }
+]=])
+set(ours [=[
+        // Riemann Synth (CMakeLists.txt): one parameter for each controller it uses, shared by all channels
+        const auto share = [this] (int number, const char* name, double rest)
+        {
+            const auto id = static_cast<Vst::ParamID> (number) + parameterToMidiControllerOffset;
+
+            for (auto& channel : midiControllerToParameter)
+                for (int i = 0; i < Vst::kCountCtrlNumber; ++i)
+                    if (number == i || number == 0)
+                        channel[i] = id;
+
+            if (number != 0)
+            {
+                parameterToMidiController[number].channel = 0;
+                parameterToMidiController[number].ctrlNumber = number;
+            }
+
+            // no flags, as JUCE's: not kIsHidden, which also says read only, and a host then could not write to it
+            parameters.addParameter (new Vst::Parameter (toString (String (name)), id, nullptr, rest, 0, 0, Vst::kRootUnitId));
+        };
+
+        share (0, "MIDI other controllers", 0.0); // first: the ones below take theirs back from it
+        share (Vst::kCtrlModWheel, "MIDI mod wheel", 0.0);
+        share (Vst::kCtrlSustainOnOff, "MIDI sustain pedal", 0.0);
+        share (Vst::kCtrlAllSoundsOff, "MIDI all sound off", 0.0);
+        share (Vst::kCtrlResetAllCtrlers, "MIDI reset controllers", 0.0);
+        share (Vst::kCtrlAllNotesOff, "MIDI all notes off", 0.0);
+        share (Vst::kPitchBend, "MIDI pitch wheel", 0.5);
+]=])
+string(FIND "${text}" "${theirs}" found)
+if(found EQUAL -1)
+  message(FATAL_ERROR "JUCE's VST3 wrapper (${vst3_client}.cpp) no longer makes its MIDI parameters the way this file expects (initialiseMidiControllerMappings). Look at what JUCE changed, and fix the text in CMakeLists.txt: without it the plugin has 2,080 more parameters and Ableton Live can't show or automate them.")
+endif()
+string(REPLACE "${theirs}" "${ours}" text "${text}")
+# written only when it is new, so configuring again builds nothing again; the Mac's .mm only includes the .cpp beside it
+set(before "")
+if(EXISTS "${vst3_ours}.cpp")
+  file(READ "${vst3_ours}.cpp" before)
+  string(REPLACE "\r\n" "\n" before "${before}")
+endif()
+if(NOT text STREQUAL before)
+  file(WRITE "${vst3_ours}.cpp" "${text}")
+endif()
+configure_file("${vst3_client}.mm" "${vst3_ours}.mm" COPYONLY)
+get_target_property(sources juce_audio_plugin_client_VST3 INTERFACE_SOURCES)
+string(REPLACE "${vst3_client}." "${vst3_ours}." swapped "${sources}")
+if(swapped STREQUAL sources)
+  message(FATAL_ERROR "JUCE no longer builds its VST3 wrapper from ${vst3_client}.cpp: CMakeLists.txt has to find where its source is now.")
+endif()
+set_target_properties(juce_audio_plugin_client_VST3 PROPERTIES INTERFACE_SOURCES "${swapped}")
+
 set(FORMATS VST3)
 if(APPLE)
   list(APPEND FORMATS AU)
@@ -166,6 +243,14 @@ target_sources(settings-tests PRIVATE tests/settings_tests.cpp)
 target_link_libraries(settings-tests PRIVATE juce::juce_data_structures)
 target_compile_definitions(settings-tests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
 add_test(NAME settings-tests COMMAND settings-tests)
+
+# the built VST3 loaded by a VST3 host: its parameters, and the MIDI controllers through them
+juce_add_console_app(vst3-check PRODUCT_NAME "vst3-check")
+target_sources(vst3-check PRIVATE tests/vst3_check.cpp)
+target_link_libraries(vst3-check PRIVATE juce::juce_audio_processors_headless juce::juce_recommended_config_flags)
+target_compile_definitions(vst3-check PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+add_dependencies(vst3-check RiemannSynth_VST3)
+add_test(NAME vst3-check COMMAND vst3-check "$<TARGET_GENEX_EVAL:RiemannSynth_VST3,$<TARGET_PROPERTY:RiemannSynth_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 
 # the window with the plugin behind it, for scripts/window-check.sh: only where the Linux build has the web face
 if(RIEMANN_LINUX_WEB)

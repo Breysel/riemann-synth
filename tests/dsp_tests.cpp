@@ -487,6 +487,86 @@ int main()
         CHECK("all 33 presets play, none over full scale", fine && presets().size() == 33);
     }
 
+    // ---------- the pitch wheel ----------
+    {
+        // a semitone of `bend` from the note's start is the note a semitone up, also through a jump of Height, where the
+        // old voices cross-fade with the new. In the middle alone: the sides lose their bottom by the note, not by the wheel
+        auto note = [&](double midi, double bend, bool jump) {
+            Synth s(zeros, 48000);
+            s.settings.width = 0;
+            s.reset();
+            s.bend = bend;
+            Event e;
+            e.f = 440 * std::pow(2.0, (midi - 69) / 12);
+            s.post(e);
+            std::vector<float> out(Synth::block * 300), r(Synth::block);
+            for (int b = 0; b < 300; ++b)
+            {
+                if (jump && b == 100)
+                    s.settings.height = 4000;
+                s.render(out.data() + b * Synth::block, r.data());
+            }
+            return out;
+        };
+        auto apart = [](const std::vector<float> &a, const std::vector<float> &b) {
+            float most = 0;
+            for (size_t i = 0; i < a.size(); ++i)
+                most = std::max(most, std::abs(a[i] - b[i]));
+            return most;
+        };
+        CHECK("bent two semitones up a note is the note two semitones up, two down the one below", apart(note(69, 2, false), note(71, 0, false)) < 1e-4f && apart(note(69, -2, false), note(67, 0, false)) < 1e-4f && apart(note(69, 0, false), note(71, 0, false)) > 0.05f);
+        CHECK("so are the voices that fade while Height jumps", apart(note(69, 2, true), note(71, 0, true)) < 1e-4f);
+    }
+    {
+        // Moved under a held note it glides there and back: a sine near 440 Hz, counted by its crossings of zero, with no
+        // jump from sample to sample larger than the higher note's own
+        Synth s(zeros, 48000);
+        s.settings.width = 0;
+        s.settings.shape = 0;
+        s.settings.height = 6000;
+        s.settings.bright = 16000;
+        s.reset();
+        Event e;
+        e.v = 0.5;
+        s.post(e);
+        float last = 0;
+        double jump = 0, level = 0;
+        auto pitch = [&](double seconds) {
+            int up = 0, samples = 0;
+            float l[Synth::block], r[Synth::block];
+            for (; samples < seconds * 48000; samples += Synth::block)
+            {
+                s.render(l, r);
+                for (float x : l)
+                {
+                    up += last < 0 && x >= 0;
+                    jump = std::max(jump, double(std::abs(x - last)));
+                    level = std::max(level, double(std::abs(x)));
+                    last = x;
+                }
+            }
+            return up * 48000.0 / samples;
+        };
+        const double rest = pitch(1);
+        s.bend = 2;
+        pitch(0.3);
+        const double up = pitch(1);
+        s.bend = -2;
+        pitch(0.3);
+        const double down = pitch(1);
+        s.bend = 0;
+        pitch(0.3);
+        const double back = pitch(1);
+        CHECK("the wheel under a held A4: " << rest << " Hz, up " << up << ", down " << down << ", back " << back, std::abs(rest - 440) < 3 && std::abs(up - 493.88) < 3 && std::abs(down - 392) < 3 && std::abs(back - rest) < 2);
+        CHECK("and it glides: from sample to sample at most " << jump << " (a sine at 494 Hz this loud: " << level * 2 * 3.141592653589793 * 493.88 / 48000 << ")", jump < 1.05 * level * 2 * 3.141592653589793 * 493.88 / 48000);
+    }
+    // ---------- the chord buttons (what Chord 1 to 4 press: tests/plugin_tests.cpp) ----------
+    {
+        Player p;
+        p.progression = {1, 1, 4, 4, 6, 6, 7, 7};
+        CHECK("the buttons of 1 1 4 4 6 6 7 7 are 1, 4, 6 and 7, and there is no fifth", p.button(1) == 1 && p.button(2) == 4 && p.button(3) == 6 && p.button(4) == 7 && p.button(5) == 0);
+    }
+
     std::cout << (failures ? "\nFAILED: " + std::to_string(failures) : std::string("\nAll passed.")) << "\n";
     return failures ? 1 : 0;
 }
