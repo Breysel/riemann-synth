@@ -434,13 +434,13 @@
     if (v === v) { turn("height", posOf("height", v)); readoutOff(); }
   }
   function wireKnob(k) {
-    let drag = null, lastTap = 0;
+    let drag = null, lastTap = -Infinity;                    // the page's clock starts at 0: a first press right after it opened is no second tap
     queueMicrotask(() => {
       const d = knobs[k].dial;
       d.addEventListener("pointerdown", (e) => {
         e.preventDefault(); if (e.pointerType === "mouse") d.focus({ preventScroll: true }); d.setPointerCapture(e.pointerId);
         const now = performance.now();
-        if (now - lastTap < 320 && S.base[k] !== undefined) { turn(k, posOf(k, S.base[k])); lastTap = 0; drag = null; readoutOff(); return; }
+        if (now - lastTap < 320 && S.base[k] !== undefined) { turn(k, posOf(k, S.base[k])); lastTap = -Infinity; drag = null; readoutOff(); return; }
         lastTap = now;
         drag = { x: e.clientX, y: e.clientY, pos: posOf(k), px: (e.pointerType === "mouse" ? 260 : 190) * (KN[k].map.steps ? 0.5 : 1), moved: false, phase: P.phase };
         tell({ t: "grab", k });
@@ -450,7 +450,7 @@
         if (!drag) return;
         if (letUp(e)) { end(e); return; }
         const dd = e.clientX - drag.x - (e.clientY - drag.y);
-        if (Math.abs(dd) > 3) { drag.moved = true; lastTap = 0; }
+        if (Math.abs(dd) > 3) { drag.moved = true; lastTap = -Infinity; }
         turn(k, drag.pos + (dd * 1000) / drag.px * (e.shiftKey ? 0.15 : 1));
       });
       const end = (e) => {

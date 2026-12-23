@@ -397,6 +397,17 @@ for (const [width, height, scale] of [[988, 681, 1], [790, 545, 1.5625], [593, 4
   await close();
 }
 
+// ---------- the first press after it opened ----------
+{
+  // the page's clock starts at 0, and a knob's second tap within 0.32 s sets it back: the first press was taken for one
+  const { page, close, told } = await plugin();
+  await page.evaluate(() => { performance.now = () => 100; });
+  const [x, y] = await page.evaluate(() => { const r = document.querySelector('.knob[data-k="width"] .dial').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+  await page.mouse.move(x, y); await page.mouse.down(); const t = await told(); await page.mouse.up();
+  check("a knob pressed a tenth of a second after the window opened is held, not set back", t.length === 1 && t[0].t === "grab" && t[0].k === "width", JSON.stringify(t));
+  await close();
+}
+
 // ---------- the window is no browser tab ----------
 // A browser's own keys do nothing in it, and what the host should get is left alone. WebView2 has them and passes the host
 // none of its keys; a Mac's web view has none, and gives the host what the page leaves (Cmd+S saves the song).
@@ -1088,7 +1099,7 @@ const say = (r) => Object.entries(r).map(([k, v]) => `${k}s ${v.made} of ${v.due
   const r = inTime(T.notes, T.moves, T.frames, set, T.from, T.to);
   check(`the plugin's window: Mika nods on the plugin's notes and hops on their primes as they are heard (${say(r)})`, fine(r) && r.nod.due > 10 && r.hop.due > 10, JSON.stringify(r));
   // reduced motion keeps him still
-  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.emulateMedia({ reducedMotion: "reduce" }); await page.waitForTimeout(400);       // a nod or hop begun before ends first
   await page.evaluate(() => { window.__T.moves.length = 0; const t = performance.now(); window.__say({ t: "now", hits: [[72, 0.02, 0.2], [75, 0.3, 0.2]], notes: 1, playing: true, tick: 0, wheel: 3000, sent: t }); });
   await page.waitForTimeout(900);
   check("with reduced motion he keeps still", await page.evaluate(() => window.__T.moves.length === 0 && document.querySelector("#rs-mika").getAnimations({ subtree: true }).length === 0));
