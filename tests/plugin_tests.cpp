@@ -558,11 +558,53 @@ static void octaveSwitch()
     }
 }
 
+/** The pitch wheel (a tester, Dec: it did nothing): two semitones up and down, and back in the middle after "reset all
+    controllers", a stop, a bypass and a new prepareToPlay. The bend itself is dsp-tests' */
+static void pitchWheel()
+{
+    auto wheel = [](int at) {
+        juce::MidiBuffer m;
+        m.addEvent(juce::MidiMessage::pitchWheel(1, at), 0);
+        return m;
+    };
+    // a note after the wheel was moved and `back` done, against one with the wheel never touched
+    auto after = [&](int at, const std::function<void(Track &)> &back) {
+        Track t("pad", 512, true);
+        t.run(0.1);
+        if (at >= 0)
+            t.run(0.1, wheel(at));
+        else
+            t.run(0.1);
+        back(t);
+        t.sound.clear();
+        t.run(1, key(69, true));
+        return std::move(t.sound);
+    };
+    auto send = [](Track &t, const juce::MidiMessage &m) {
+        juce::MidiBuffer b;
+        b.addEvent(m, 0);
+        t.run(0.1, b);
+    };
+    const auto nothing = [](Track &) {};
+    juce::String wrong;
+    for (auto &[what, back] : std::vector<std::pair<const char *, std::function<void(Track &)>>>{
+             {"the wheel let go", [&](Track &t) { t.run(0.1, wheel(8192)); }},
+             {"reset all controllers", [&](Track &t) { send(t, juce::MidiMessage::allControllersOff(1)); }},
+             {"a reset", [](Track &t) { t.p->reset(); t.run(0.1); }},
+             {"a new prepareToPlay", [](Track &t) { t.prepare(); }},
+             {"a bypass", [](Track &t) { juce::MidiBuffer none; t.p->processBlockBypassed(t.buffer, none); }}})
+        if (after(16383, back) != after(-1, back))
+            wrong << " " << what;
+    const bool bends = after(16383, nothing) != after(-1, nothing) && after(0, nothing) != after(-1, nothing) && after(8192, nothing) == after(-1, nothing);
+    check("the pitch wheel bends a note, and is back in the middle, sample for sample, after it is let go, reset all controllers, a reset, a new prepareToPlay and a bypass" + (wrong.isEmpty() ? wrong : ": not after" + wrong), bends && wrong.isEmpty());
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
     playFollowsTheHost();
     octaveSwitch();
+    pitchWheel();
     {
         RiemannProcessor p;
         check("33 programs, the first is Prime cascade", p.getNumPrograms() == 33 && p.getProgramName(0) == "Prime cascade");

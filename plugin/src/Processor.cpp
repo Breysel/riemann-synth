@@ -57,6 +57,8 @@ int indexOf(const int *list, int count, int value)
 }
 /** the octave switch's reach, as the face's − and + (web/riemann-synth.js, octave) */
 constexpr int SHIFT_LO = -3, SHIFT_HI = 2;
+/** how far the pitch wheel bends, up and down, in semitones */
+constexpr double BEND = 2;
 /** a host's note in the player, by its own key: its note-off ends what its note-on started, wherever the octave switch is */
 std::string keyId(int n) { return "m" + std::to_string(n); }
 juce::String seconds(double s) { return s < 1 ? juce::String(juce::roundToInt(s * 1000)) + " ms" : juce::String(s, 1) + " s"; }
@@ -508,6 +510,11 @@ void RiemannProcessor::midi(const juce::MidiMessage &m)
         else
             inst->noteOff(keyId(n));
     }
+    else if (m.isPitchWheel()) // 0 to 16,383, 8,192 in the middle: bends everything the synth plays
+    {
+        const int at = m.getPitchWheelValue() - 8192;
+        inst->synth.bend = BEND * at / (at > 0 ? 8191 : 8192);
+    }
     else if (m.isController() && m.getControllerNumber() == 1) // the modulation wheel moves Height
     {
         inst->wheel = knob::height.to(m.getControllerValue() / 127.0);
@@ -533,6 +540,7 @@ void RiemannProcessor::midi(const juce::MidiMessage &m)
         sustained.reset();
         if (m.isResetAllControllers())
         {
+            inst->synth.bend = 0;
             inst->wheel = -1;
             wheelHeight = -1;
         }
@@ -559,7 +567,10 @@ void RiemannProcessor::octaveNow()
 void RiemannProcessor::release()
 {
     if (inst)
+    {
         inst->allOff();
+        inst->synth.bend = 0;
+    }
     pedal = false;
     down.reset();
     sustained.reset();

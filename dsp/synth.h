@@ -44,6 +44,7 @@ class Synth
     Synth(const zeta::Zeros &zeros, double sampleRate);
 
     Settings settings;                              // read at the start of every block
+    double bend = 0;                                // the pitch wheel, in semitones: moves every voice's pitch, nothing else (the plugin's alone, the web page has no wheel)
     void post(const Event &e);                      // as the worklet's port: applied at the next block if due
     /** One block of left and right. */
     void render(float *left, float *right);
@@ -88,7 +89,7 @@ class Synth
     void apply(const Event &e);
     double rand();
     double stack(const std::vector<float> &g, Stack &map, Memo &memo, Note &note, double T, double W, double kc, double from, double to, bool side, double reach, double main);
-    void voicesInto(Stack &map, double f0, float *buf);
+    void voicesInto(Stack &map, double f0, double f1, float *buf);
     Note *newNote();
 
     const zeta::Zeros &zeros;
@@ -100,7 +101,7 @@ class Synth
     std::vector<Note *> live, spare;                // the notes sounding, in the order they started; the ones free
     std::vector<Event> queue, due;
     std::uint32_t seed = 20261127u;
-    double logH, width, shape, bright;
+    double logH, width, shape, bright, bent;        // bent: where the pitch wheel's glide is, in semitones
     bool fadeOn = false;
     long long fadeT = 0, fadeN = 1;
     long long blocks = 0;

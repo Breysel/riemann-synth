@@ -112,6 +112,7 @@ void Synth::reset()
     width = settings.width;
     shape = settings.shape;
     bright = settings.bright;
+    bent = bend;
     fadeOn = false;
     blocks = 0;
     voiceCount = 0;
@@ -314,17 +315,19 @@ double Synth::stack(const std::vector<float> &g, Stack &map, Memo &memo, Note &n
     return loud;
 }
 
-void Synth::voicesInto(Stack &map, double f0, float *buf)
+/** One block of a note's voices, the note at `f0`, or gliding from it to `f1` (the pitch wheel moving). */
+void Synth::voicesInto(Stack &map, double f0, double f1, float *buf)
 {
     const int n = block;
-    const double top = 0.45 * sr, all = shape;
+    const double top = 0.45 * sr, all = shape, highest = std::max(f0, f1);
+    const bool glides = f1 != f0;
     size_t keep = 0; // a voice whose level reached nothing goes: the ones before it close up, in order
     for (size_t at = 0; at < map.size(); ++at)
     {
         Voice &v = map[at];
         const double shape = all * v.saw; // a voice far from the note is a sine
         const bool mix = shape > 0.001 && shape < 0.999;
-        const double f = f0 * v.ratio, dw = (v.to - v.w) / n;
+        const double f = highest * v.ratio, dw = (v.to - v.w) / n;
         if (f >= top || (v.w < 1e-5 && v.to < 1e-5))
         {
             v.w = v.to;
@@ -343,20 +346,27 @@ void Synth::voicesInto(Stack &map, double f0, float *buf)
             v.mip = std::min(MIPS - 1, std::max(0, MIPS - 1 - int(std::floor(std::log2(top / f)))));
         }
         const double *sw = tab.saw[size_t(v.mip)].data(), *sn = tab.sine.data(), *one = shape > 0.999 ? sw : sn;
-        const double inc = (f * TAB) / sr, a = 1 - shape;
+        const double a = 1 - shape;
         double ph = v.ph, w = v.w;
-        for (int i = 0; i < n; ++i)
-        {
-            const int j = int(ph);
-            const double fr = ph - j;
-            const double *s = sn + 2 * j, *q = sw + 2 * j, *o = one + 2 * j; // value, and step to the next
-            const double x = mix ? a * (s[0] + s[1] * fr) + shape * (q[0] + q[1] * fr) : o[0] + o[1] * fr;
-            buf[i] = float(double(buf[i]) + w * x);
-            w += dw;
-            ph += inc;
-            if (ph >= TAB)
-                ph -= TAB;
-        }
+        auto play = [&](double inc, auto next) { // inc: how far a sample moves along the table; next: what it is a sample later
+            for (int i = 0; i < n; ++i)
+            {
+                const int j = int(ph);
+                const double fr = ph - j;
+                const double *s = sn + 2 * j, *q = sw + 2 * j, *o = one + 2 * j; // value, and step to the next
+                const double x = mix ? a * (s[0] + s[1] * fr) + shape * (q[0] + q[1] * fr) : o[0] + o[1] * fr;
+                buf[i] = float(double(buf[i]) + w * x);
+                w += dw;
+                ph += inc;
+                inc = next(inc);
+                if (ph >= TAB)
+                    ph -= TAB;
+            }
+        };
+        if (glides)
+            play((f0 * v.ratio * TAB) / sr, [more = ((f1 - f0) * v.ratio * TAB) / sr / n](double inc) { return inc + more; });
+        else
+            play((f * TAB) / sr, [](double inc) { return inc; });
         v.ph = ph;
         v.w = v.to;
         if (v.to != 0)
@@ -443,6 +453,14 @@ void Synth::render(float *L, float *R)
     width += (p.width - width) * k1;
     shape += (p.shape - shape) * k1;
     bright += (p.bright - bright) * k1;
+    // The pitch wheel glides the same way, and within a block too: a block at a time would be a small step in pitch 375
+    // times a second. At rest in the middle the pitch is multiplied by exactly 1. With nothing sounding yet it is there at once.
+    if (bent != bend && (std::abs(bend - bent) < 1e-4 || std::all_of(live.begin(), live.end(), [](const Note *note) { return note->fresh; })))
+        bent = bend;
+    auto pitch = [](double semitones) { return semitones == 0 ? 1.0 : std::exp2(semitones / 12); };
+    const double p0 = pitch(bent);
+    bent += (bend - bent) * k1;
+    const double p1 = pitch(bent);
     const double T = std::exp(logH);
     /** the window of zeros around a height: where it sits among zeta's zeros and the sister's, and how far "near" reaches */
     struct Frame
@@ -480,8 +498,8 @@ void Synth::render(float *L, float *R)
         const double loudM = stack(Z, note.mid, note.memoMid, note, w.T, W, w.kc, -1e9, 1e9, false, w.reach, w.main);
         const double loudS = stack(Lz, note.side, note.memoSide, note, w.T, w.Ws, w.jc, w.jLo, w.jHi, true, w.reach, w.main);
         note.fresh = false;
-        voicesInto(note.mid, note.f, nm);
-        voicesInto(note.side, note.f, ns);
+        voicesInto(note.mid, note.f * p0, note.f * p1, nm);
+        voicesInto(note.side, note.f * p0, note.f * p1, ns);
         voiceCount += int(note.mid.size() + note.side.size());
         const bool was = note.fading;
         if (was)
@@ -492,8 +510,8 @@ void Synth::render(float *L, float *R)
                 v.to = v.w;
             for (auto &v : note.wasSide)
                 v.to = v.w;
-            voicesInto(note.wasMid, note.f, om);
-            voicesInto(note.wasSide, note.f, os);
+            voicesInto(note.wasMid, note.f * p0, note.f * p1, om);
+            voicesInto(note.wasSide, note.f * p0, note.f * p1, os);
             if (!fadeOn)
             {
                 note.fading = false;

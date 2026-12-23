@@ -134,7 +134,7 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     bool pedal = false, bypassed = false, fresh = true;
     std::atomic<bool> missed{false};           // a request from the face did not fit the queue
     std::atomic<bool> letGo{false};            // the host stopped the plugin: every note ends at the next block
-    void release();                            // every note, the pedal and the wheel
+    void release();                            // every note, the pedal and the pitch wheel
     void roomNow();
     void roomAsk(bool first);
     void echoRule(bool first);
