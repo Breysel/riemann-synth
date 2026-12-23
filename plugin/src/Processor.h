@@ -119,7 +119,16 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     std::atomic<int> program{0};
     // two things a preset says that are no knobs: a note's height follows its pitch, and the octave Play's chords sit in
     std::atomic<int> follow{0}, up{0};
-    std::vector<int> progression{1, 6, 3, 7}; // the face's thread only; the sound has its own copy
+    /** Play's chords: up to eight steps of the scale, 1 to 7, three bits each from the first on. One number, for the face, the
+        window's timer and a host that loads a project meet here on different threads; the sound has its own copy. */
+    std::atomic<int> chordSteps{01 | 06 << 3 | 03 << 6 | 07 << 9};
+    std::vector<int> progression() const
+    {
+        std::vector<int> steps;
+        for (int s = chordSteps.load(); s > 0; s >>= 3)
+            steps.push_back(s & 7);
+        return steps;
+    }
     std::vector<std::tuple<std::string, int, float>> faceHeld; // what the face holds, to give back when its window reopens
 
     static juce::String text(const juce::String &id, float x);

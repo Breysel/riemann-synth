@@ -339,7 +339,7 @@ void RiemannProcessor::getStateInformation(juce::MemoryBlock &to)
     else
         state.removeProperty("tempo", nullptr);
     juce::StringArray steps;
-    for (int s : progression)
+    for (int s : progression())
         steps.add(juce::String(s));
     state.setProperty("chords", steps.joinIntoString(","), nullptr);
     if (auto xml = state.createXml())
@@ -410,12 +410,16 @@ void RiemannProcessor::setStateInformation(const void *data, int size)
 
 void RiemannProcessor::setChords(const std::vector<int> &steps)
 {
-    progression = steps;
     Ask a;
     a.kind = Ask::chords;
     a.count = int(juce::jmin(size_t(8), steps.size()));
+    int all = 0;
     for (int i = 0; i < a.count; ++i)
+    {
         a.steps[i] = steps[size_t(i)];
+        all |= a.steps[i] << 3 * i;
+    }
+    chordSteps = all;
     ask(a);
 }
 
@@ -431,7 +435,7 @@ void RiemannProcessor::prepareToPlay(double sampleRate, int)
     next->patch = p;
     next->synth.settings = p.sound;
     next->synth.reset();
-    next->player.progression = progression;
+    next->player.progression = progression();
     next->player.shift = shift();
     roomHall = hallSeconds(p.size);
     roomTime = p.etime;

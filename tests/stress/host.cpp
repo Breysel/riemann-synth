@@ -724,7 +724,7 @@ int state(int rounds, uint64_t seed)
                     firstDiff = a.p->getParameters()[i]->getName(32).toStdString();
             }
         sameParams += params;
-        sameExtras += a.p->follow.load() == b.p->follow.load() && a.p->up.load() == b.p->up.load() && a.p->shift() == b.p->shift() && a.p->progression == b.p->progression && a.p->getCurrentProgram() == b.p->getCurrentProgram();
+        sameExtras += a.p->follow.load() == b.p->follow.load() && a.p->up.load() == b.p->up.load() && a.p->shift() == b.p->shift() && a.p->progression() == b.p->progression() && a.p->getCurrentProgram() == b.p->getCurrentProgram();
         a.prepare(48000, 512);
         b.prepare(48000, 512);
         a.head.playing = b.head.playing = true;

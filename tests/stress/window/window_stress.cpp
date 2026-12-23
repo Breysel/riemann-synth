@@ -889,7 +889,7 @@ std::vector<Case> cases()
     all.push_back({"2.wrong-types-prog", "'prog' with steps of the wrong type", "E({ t: 'prog', steps: '1,2,3' }); E({ t: 'prog', steps: { a: 1 } }); E({ t: 'prog', steps: [[1], [2]] }); E({ t: 'prog', steps: [null, true] })",
                    [](Plugin &p, juce::String &why) {
                        std::vector<int> prog;
-                       onMsg([&] { prog = p.proc->progression; });
+                       onMsg([&] { prog = p.proc->progression(); });
                        juce::String s;
                        for (int x : prog)
                            s << x << " ";
@@ -955,7 +955,7 @@ std::vector<Case> cases()
                    "E({ t: 'prog', steps: [] }); E({ t: 'prog', steps: Array.from({ length: 1000 }, (_, i) => 1 + (i % 7)) }); E({ t: 'prog', steps: [1, 2, 3, 4, 5, 6, 7, 1, 2] })",
                    [](Plugin &p, juce::String &why) {
                        size_t n = 0;
-                       onMsg([&] { n = p.proc->progression.size(); });
+                       onMsg([&] { n = p.proc->progression().size(); });
                        const int before = tapErrors(p);
                        emit(p, "E({ t: 'hello' })");
                        sleepMs(500);
@@ -967,7 +967,7 @@ std::vector<Case> cases()
                    "E({ t: 'prog', steps: [1, 6, 3, 99] }); E({ t: 'prog', steps: [0] }); E({ t: 'prog', steps: [8, -1] }); E({ t: 'prog', steps: ['x'] }); E({ t: 'play' })",
                    [](Plugin &p, juce::String &why) {
                        std::vector<int> prog;
-                       onMsg([&] { prog = p.proc->progression; });
+                       onMsg([&] { prog = p.proc->progression(); });
                        juce::String s;
                        for (int x : prog)
                            s << x << " ";

@@ -23,7 +23,6 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         setResizeLimits(juce::roundToInt(WIDE * 0.6), juce::roundToInt(HIGH * 0.6), WIDE * 2, HIGH * 2);
         resizeTo(remembered.scale());
         web.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
-        synth.progression.reserve(8); // the timer reads it: a host that loads a project on another thread then only overwrites it
         shown = synth.positions();
         riemann::Shown old;
         while (synth.hits.pop(old)) // notes from before this window opened
@@ -146,9 +145,9 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     /** the chords as the plugin has them, from now on the ones the face shows */
     juce::var chords()
     {
-        shownChords = synth.progression;
+        shownChords = synth.chordSteps;
         juce::Array<juce::var> steps;
-        for (int s : shownChords)
+        for (int s : synth.progression())
             steps.add(s);
         return steps;
     }
@@ -334,10 +333,10 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
                 for (auto &s : *list) // a chord is a step of the scale, 1 to 7, and there are at most eight
                     if ((s.isInt() || s.isInt64() || s.isDouble()) && double(s) >= 1 && double(s) <= 7 && steps.size() < 8)
                         steps.push_back(int(s));
-            if (!steps.empty() && steps != synth.progression)
+            if (!steps.empty() && steps != synth.progression())
             {
                 synth.setChords(steps);
-                shownChords = steps;
+                shownChords = synth.chordSteps;
                 // no parameter moved: the host learns here that there is something to save, and to undo
                 synth.updateHostDisplay(juce::AudioProcessorListener::ChangeDetails{}.withNonParameterStateChanged(true));
             }
@@ -388,7 +387,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             tell(m);
         }
         const auto now = synth.positions();
-        if (now != shown || synth.progression != shownChords) // the chords: a host's undo, or a project loaded under the open window
+        if (now != shown || synth.chordSteps != shownChords) // the chords: a host's undo, or a project loaded under the open window
         {
             const juce::var all = synth.settings();
             auto *p = new juce::DynamicObject();
@@ -402,7 +401,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             auto *m = new juce::DynamicObject();
             m->setProperty("t", "params");
             m->setProperty("p", juce::var(p));
-            if (synth.progression != shownChords)
+            if (synth.chordSteps != shownChords)
                 m->setProperty("prog", chords());
             if (const int pr = synth.program.load(); pr != program)
             {
@@ -446,7 +445,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     RiemannProcessor &synth;
     juce::WebBrowserComponent web;
     std::array<float, 23> shown{};
-    std::vector<int> shownChords;
+    int shownChords = 0;
     static inline int putAways = 0; // how often a message was put away, in all windows of this host
     int saidAway = 0;
     juce::StringArray grabbed;
