@@ -402,9 +402,9 @@ for (const [width, height, scale] of [[988, 681, 1], [790, 545, 1.5625], [593, 4
   check("a link to the synth's own releases is fine", o.say === "Version 0.1.2 is out.", o.text);
 
   // the ? panel says what it asks, and where the rest is
-  o = await opened({ ask: false, then: async ({ page, told }) => { await page.click("#rs-why"); const last = await page.evaluate(() => { const e = document.querySelector("#rs-explain"); return { text: e.lastElementChild.textContent, cut: e.scrollHeight > e.clientHeight + 1 }; }); await page.click("#rs-explain button"); return { last, told: await told() }; } });
+  o = await opened({ ask: false, then: async ({ page, told }) => { await page.click("#rs-why"); const last = await page.evaluate(() => { const e = document.querySelector("#rs-explain"); return { text: e.lastElementChild.textContent, cut: e.scrollHeight > e.clientHeight + 1 }; }); for (const b of await page.locator("#rs-explain button").all()) await b.click(); return { last, told: await told() }; } });
   check("the ? panel ends with what the plugin asks and what it sends, all of it in view", o.more.last.text === "When its window opens, the plugin asks brumm.club whether there is a new version or news. It sends nothing about you or your music. Privacy" && !o.more.last.cut, JSON.stringify(o.more));
-  check("its Privacy opens the notice in the browser, through the plugin", o.more.told.length === 1 && o.more.told[0].t === "open" && o.more.told[0].url === "https://brumm.club/privacy#plugin-news", JSON.stringify(o.more.told));
+  check("its links open the page and the privacy notice in the browser, through the plugin", o.more.told.every((m) => m.t === "open") && o.more.told.map((m) => m.url.replace("https://brumm.club/", "")).join() === "learn/riemann-synth#knobs,learn/riemann-synth#knobs,learn/riemann-synth#why,privacy#plugin-news", JSON.stringify(o.more.told));
 
   // the plain web page has none of it
   const { page, close } = await open(`${server.url}web/index.html`);

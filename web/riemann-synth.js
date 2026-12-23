@@ -1289,13 +1289,14 @@
     if (ask && !asked) { asked = asking = true; const fresh = await askClub(); asking = false; tell({ t: "asked", text: fresh }); text = fresh || text; }
     bubble(newsIn(text));
   }
+  /** a link in the window's text: a button, as the plugin opens it in the browser and the web view stays where it is */
+  const opens = (text, url) => { const b = Object.assign(document.createElement("button"), { type: "button", textContent: text }); b.addEventListener("click", () => tell({ t: "open", url })); return b; };
   function windowUp() {
     const me = document.createElement("div"); me.className = "me";
     me.innerHTML = `<button type="button" id="rs-write" data-help="Something broken, or something you like? This opens a small form on brumm.club.">Write to Daniel</button><span id="rs-version"></span>`;
     $(".tools").append(me); $("#write").addEventListener("click", () => tell({ t: "open", url: `${HOME}#write` }));
-    const asks = document.createElement("p"), more = Object.assign(document.createElement("button"), { type: "button", textContent: "Privacy" });
-    asks.append("When its window opens, the plugin asks brumm.club whether there is a new version or news. It sends nothing about you or your music. ", more); $("#explain").append(asks);
-    more.addEventListener("click", () => tell({ t: "open", url: "https://brumm.club/privacy#plugin-news" }));
+    const asks = document.createElement("p");
+    asks.append("When its window opens, the plugin asks brumm.club whether there is a new version or news. It sends nothing about you or your music. ", opens("Privacy", "https://brumm.club/privacy#plugin-news")); $("#explain").append(asks);
     gripCorner();
     fit(); window.addEventListener("resize", fit);
     // focus, keys and wheels find nothing to scroll (plugin/ui/index.html); whatever still does is put back
@@ -1427,10 +1428,10 @@
   // ---------- start ----------
   preset(PRESETS[0].id, false);
   status("Press Play, or flip through the presets.", "", true);
-  // the ? panel links into the page around the synth on brumm.club; away from it they lead there, and in the plugin nowhere
+  // the ? panel links into the page around the synth on brumm.club; away from it, and in the plugin, they lead there
   for (const a of root.querySelectorAll('a[href^="#"]')) {
-    if (NATIVE) a.replaceWith(...a.childNodes);
-    else if (!document.getElementById(a.getAttribute("href").slice(1))) { a.href = `https://brumm.club/learn/riemann-synth${a.getAttribute("href")}`; a.target = "_blank"; a.rel = "noopener"; }
+    if (NATIVE) a.replaceWith(opens(a.textContent, HOME + a.getAttribute("href")));
+    else if (!document.getElementById(a.getAttribute("href").slice(1))) { a.href = HOME + a.getAttribute("href"); a.target = "_blank"; a.rel = "noopener"; }
   }
   if (NATIVE) {
     // no MIDI or WAV button: the host has both
