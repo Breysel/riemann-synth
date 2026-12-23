@@ -73,6 +73,8 @@ python3 tests/zeros.py                  # the zero tables against an independent
 - The − and + by the face's keys are the synth's octave switch, from three octaves down to two up: the keys, the chord buttons, Play's chords and the host's MIDI notes all move with it. A preset leaves it where it is; the project saves it.
 - Every knob is a parameter a host can automate; the 33 presets are the plugin's programs.
 - Play on the face runs the preset's groove over a chord progression while the host plays, for trying a sound without a clip. Pressed with the host stopped, it reads Waiting and starts with the host's play button. Notes you hold play their groove with the host stopped too.
+- The window's bottom right corner makes it bigger or smaller, from 60% to 200%; a double-click there brings back its normal size. Your computer remembers it for every project.
+- The first time its window opens in a host, and once a day after that, the plugin asks brumm.club whether there is a new version or news. It sends nothing but the request itself: nothing about you, your music or the version you have ([privacy](https://brumm.club/privacy#plugin-news)).
 - Where to find it: hosts list it under its maker, Daniel Breyer. Ableton Live shows VST3 plugins only once Settings, Plug-Ins, "Use VST3 Plug-In System Folders" is on (then Rescan); Live 11 nests it under VST3, Daniel Breyer.
 
 ## Licence

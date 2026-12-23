@@ -102,11 +102,11 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # the version: a tag's (v0.1.1-beta.2 is 0.1.1), else 0.1.0; the label says which build it is
+      # the version: a tag's (v0.1.1-beta.2 is 0.1.1), else 0.1.1; the label says which build it is
       - name: Version
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; V="${V%%-*}"; LABEL="${GITHUB_REF_NAME#v}"; else V=0.1.0; LABEL="0.1.0-build.${GITHUB_RUN_NUMBER}"; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; V="${V%%-*}"; LABEL="${GITHUB_REF_NAME#v}"; else V=0.1.1; LABEL="0.1.1-build.${GITHUB_RUN_NUMBER}"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
           echo "LABEL=$LABEL" >> "$GITHUB_ENV"
 
@@ -270,11 +270,11 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # the version: a tag's (v0.1.1-beta.2 is 0.1.1), else 0.1.0; the label says which build it is
+      # the version: a tag's (v0.1.1-beta.2 is 0.1.1), else 0.1.1; the label says which build it is
       - name: Version
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; V="${V%%-*}"; LABEL="${GITHUB_REF_NAME#v}"; else V=0.1.0; LABEL="0.1.0-build.${GITHUB_RUN_NUMBER}"; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; V="${V%%-*}"; LABEL="${GITHUB_REF_NAME#v}"; else V=0.1.1; LABEL="0.1.1-build.${GITHUB_RUN_NUMBER}"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
           echo "LABEL=$LABEL" >> "$GITHUB_ENV"
 
