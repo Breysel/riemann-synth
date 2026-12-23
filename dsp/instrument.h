@@ -132,6 +132,7 @@ class Instrument
     {
         synth.reset();
         room.clear();
+        player.startOver();
         avail = 0;
         hosted = false;
     }
@@ -185,6 +186,8 @@ class Instrument
                     if (edge > hostEnd)
                         player.host(hostEnd, edge, edge, t0);
                 }
+                if (hosted)
+                    player.leavePlace();
                 player.host(transport.quarters - half, to, q, t0);
                 hostEnd = to;
             }

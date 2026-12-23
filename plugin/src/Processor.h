@@ -128,6 +128,7 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
     riemann::Patch patch() const;
     void run() override;
+    void clean();
     void midi(const juce::MidiMessage &);
     void octaveNow();
     void buttonsNow(const riemann::Transport &);

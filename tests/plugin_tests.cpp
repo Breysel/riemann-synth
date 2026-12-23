@@ -828,7 +828,8 @@ static void hands()
                         automate(*t.p, id, x);
                 t.run(512 / 48000.0);
             }
-            const long long start = before == 2 ? (long long)std::llround(from * 48000) : (long long)std::llround(8 * 512.0);
+            // a reset in an export starts the synth's clock over, as a new prepareToPlay does; one while playing leaves it
+            const long long start = before == 2 && !offline ? (long long)std::llround(from * 48000) : (long long)std::llround(8 * 512.0);
             for (auto &[at, m] : t.hits)
                 out.push_back({(long long)std::llround(at * 48000) - start, m});
             return out;
@@ -873,6 +874,83 @@ static void hands()
         t.run(0.1);
         check("the host stopping lets a pressed chord go (" + juce::String(on) + ", " + juce::String(stopped) + "), starting presses it again (" + juce::String(again) + "); pressed with the song standing still it sounds (" + juce::String(hand) + "), until a panic (" + juce::String(panic) + "), and not after a new prepareToPlay",
               on == 5 && stopped == 0 && again == 5 && off == 0 && hand == 5 && panic == 0 && t.p->held == 0);
+    }
+    {
+        // The song jumps back in the middle of Play's chord, while it runs: the first chord sounds as long as it did the
+        // first time (its predecessor's end, lined up already, cut it off after a second)
+        Track t("pad", 512, true);
+        t.p->setByName("release", 0.05);
+        automate(*t.p, "play", 1);
+        t.host.playing = true;
+        const auto level = [](const Track &t, double from, double to) {
+            double sum = 0;
+            const size_t a = size_t(from * t.sr) * 2 / size_t(t.size * 2) * size_t(t.size * 2), b = size_t(to * t.sr) * 2 / size_t(t.size * 2) * size_t(t.size * 2);
+            for (size_t i = a; i < b; ++i)
+                sum += double(t.sound[i]) * t.sound[i];
+            return 10 * std::log10(sum / double(b - a) + 1e-20);
+        };
+        t.run(9.2); // bar 5 began at 7.74 s and holds the first bar's chord again
+        const double first = level(t, 0.7, 1.8);
+        t.host.ppq = 0;
+        t.sound.clear();
+        t.run(2);
+        const double after = level(t, 0.7, 1.8);
+        check("the song jumps back while Play's chord sounds: the first chord is as loud after a second as at the start (" + juce::String(first, 1) + ", then " + juce::String(after, 1) + " dB)", first > -40 && std::abs(first - after) < 1);
+    }
+    {
+        // the tempo changes while the synth is bypassed, long into a song: the echo is the new tempo's at once
+        const auto note = [](Track &t) {
+            t.sound.clear();
+            t.run(3, key(60, true));
+            return t.sound;
+        };
+        Track was("pluck", 512), fresh("pluck", 512);
+        for (Track *t : {&was, &fresh})
+        {
+            t->p->setNonRealtime(true);
+            t->p->setByName("echo", 0.6);
+        }
+        was.run(4, key(60, true));
+        was.host.bpm = 110; // the last new echo is asked for at 4 s
+        was.run(1);
+        juce::MidiBuffer none;
+        for (int i = 0; i < 20; ++i)
+            was.p->processBlockBypassed(was.buffer, none);
+        was.host.bpm = fresh.host.bpm = 93;
+        const auto after = note(was), ought = note(fresh);
+        check("a tempo changed during a bypass: the echo has the new one at once, sample for sample as in a new synth", after == ought);
+    }
+    {
+        // One export after another, as REAPER makes them: a reset between them, the transport never seen to stop, no new
+        // prepareToPlay. Sample for sample the same, with hall and echo, also where chance picks the arp's notes.
+        juce::String wrong;
+        for (const char *id : {"pad", "pcascade", "trance", "primes"})
+            for (const bool chance : {false, true})
+            {
+                Track t("glass", 512);
+                t.p->setCurrentProgram(presetAt(id)); // picked after prepareToPlay, no sound since
+                if (chance)
+                {
+                    t.p->setByName("groove", 3);
+                    t.p->setByName("order", 6);
+                }
+                automate(*t.p, "play", 1);
+                t.p->setNonRealtime(true);
+                t.host.playing = true;
+                std::vector<float> first;
+                for (int pass = 0; pass < 3; ++pass)
+                {
+                    t.p->reset();
+                    t.host.ppq = 0;
+                    t.sound.clear();
+                    t.run(5.3);
+                    if (pass == 0)
+                        first = t.sound;
+                    else if (t.sound != first)
+                        wrong << " " << id << (chance ? " (random arp)" : "") << " pass " << pass + 1;
+                }
+            }
+        check("the same song exported three times in a row is the same three times" + (wrong.isEmpty() ? wrong : ": not" + wrong), wrong.isEmpty());
     }
     {
         // A bypass, as an automation makes one in the middle of a song: silence and no notes while it lasts, then Play

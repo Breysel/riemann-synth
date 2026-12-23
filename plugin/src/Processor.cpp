@@ -736,6 +736,19 @@ void RiemannProcessor::buttonsAsTheyAre()
     hostRan = false;
 }
 
+/** As a new one, with the settings as they are now (a preset picked since the last block would glide in from the one
+    before). The sound's clock begins at 0 again, so what was timed by it does too: or the echo waits to follow a new
+    tempo until the clock has caught up with where it was. */
+void RiemannProcessor::clean()
+{
+    inst->patch = patch();
+    inst->synth.settings = inst->patch.sound;
+    inst->reset();
+    echoAskedAt = -1e9;
+    lastBpm = -1;
+    bpmSince = 0;
+}
+
 void RiemannProcessor::release()
 {
     if (inst)
@@ -783,11 +796,13 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
     if (bypassed) // back from a bypass: no tail of what rang when it began
     {
         bypassed = false;
-        inst->reset();
+        clean();
     }
     if (letGo.exchange(false))
     {
         release();
+        if (isNonRealtime()) // a new export: nothing of the last one in it, no tail, no arp half way
+            clean();
         for (auto &b : buttons)
             b.latched = b.spent = false;
         hostRan = false;

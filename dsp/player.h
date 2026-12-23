@@ -119,6 +119,15 @@ class Player
     /** the random arp order draws from this; the web version's render uses the same numbers */
     void seedRandom(std::uint32_t s) { rnd = s; }
     void resetArp() { arpI = 0; }
+    /** the clock, the arp and chance as in a new one: the sound's own clock begins at 0 again (Instrument::reset) */
+    void startOver()
+    {
+        clock = starting = false;
+        next = 0;
+        arpI = 0;
+        arpLast = -1;
+        rnd = 7;
+    }
 
     // ---------- notes by hand: held straight away, or handed to the groove ----------
     void on(const std::string &id, int midi, double v, double now)
@@ -251,6 +260,11 @@ class Player
         clock = false;
         starting = false;
     }
+    /** The song jumped while it ran: a chord of the old place is let go, or it sounds on over the new one, and its end,
+        lined up already, cuts a chord with the same notes short (every export after the first began that way). At a
+        loop's end on a bar line there is nothing to let go: whatever a groove plays has ended by then. */
+    void leavePlace() { send(Event::flush, "", 0, 0, -1); }
+
     /** the host stopped: the own clock takes over at the tick that was next, for a groove by hand (and for Play when
         no host's transport is followed). Play's chords stop with the host: what they hold and had lined up is let go,
         and their tails ring out. */

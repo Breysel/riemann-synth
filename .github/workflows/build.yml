@@ -364,6 +364,7 @@ jobs:
             echo "- The host's list of parameters holds the synth's own controls, no longer two thousand MIDI entries beside them."
             echo "- The window can be resized at its bottom right corner, and fits when Windows is set to 125% or more."
             echo "- It takes about a quarter less of the processor."
+            echo "- With Play on, a second export no longer begins with its first chord cut short, and an automated bypass no longer silences the rest of the song."
             echo "- When its window opens, it asks brumm.club whether there is a new version or news. It sends nothing about you or your music: https://brumm.club/privacy#plugin-news"
             echo
             echo "- **Mac:** open the .pkg. It installs into /Library/Audio/Plug-Ins (VST3 and Components). Needs macOS 13 or newer; on macOS 11 and 12, Safari 16 or newer (the plugin's window is drawn by the system's WebKit). $(sed 's/^Mac: //' out/signing.txt | tr '\n' ' ')"
