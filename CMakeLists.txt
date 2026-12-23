@@ -160,6 +160,13 @@ target_link_libraries(plugin-tests PRIVATE RiemannSynth riemann-dsp juce::juce_a
 target_compile_definitions(plugin-tests PRIVATE ZEROS_FILE="${CMAKE_CURRENT_SOURCE_DIR}/zeta/zeros.f32")
 add_test(NAME plugin-tests COMMAND plugin-tests)
 
+# what the plugin remembers on a computer (plugin/src/Settings.h)
+juce_add_console_app(settings-tests PRODUCT_NAME "settings-tests")
+target_sources(settings-tests PRIVATE tests/settings_tests.cpp)
+target_link_libraries(settings-tests PRIVATE juce::juce_data_structures)
+target_compile_definitions(settings-tests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+add_test(NAME settings-tests COMMAND settings-tests)
+
 # the window with the plugin behind it, for scripts/window-check.sh: only where the Linux build has the web face
 if(RIEMANN_LINUX_WEB)
   juce_add_gui_app(window-check PRODUCT_NAME "window-check" ${WEB_ARGS})

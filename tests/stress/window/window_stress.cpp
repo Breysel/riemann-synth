@@ -11,6 +11,7 @@
 // check failed, 3 if something hung. tests/stress/window/run.sh runs it under xvfb and also fails on a JUCE assertion,
 // a leak report or a sanitizer report on stderr. Nothing here changes the plugin.
 #include "../../../plugin/src/Processor.h"
+#include "../../../plugin/src/Settings.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -991,6 +992,50 @@ std::vector<Case> cases()
                        why = "now groove " + s["groove"].toString() + ", order " + s["order"].toString() + ", rhythm " + s["rhythm"].toString() + ", rate " + s["rate"].toString() + ", oct " + s["oct"].toString() + ", up " + s["up"].toString();
                        return true;
                    }});
+    all.push_back({"2.window-size", "'size' out of order, with odd numbers, then dragged to 0.8 and dropped",
+                   "E({ t: 'size' }); E({ t: 'size', k: 'to', v: 1.05 }); E({ t: 'size', k: 'drop' }); E({ t: 'size', k: 'grab' }); for (const v of [1e308, -1e308, 0, 'NaN', 'x', null, [1], 100, 0.001]) E({ t: 'size', k: 'to', v });"
+                   "E({ t: 'size', k: 'normal' }); E({ t: 'size', k: 'grab' }); for (let v = 1; v > 0.8; v -= 0.01) E({ t: 'size', k: 'to', v }); E({ t: 'size', k: 'to', v: 0.8 }); E({ t: 'size', k: 'drop' })",
+                   [](Plugin &p, juce::String &why) {
+                       auto size = [&] {
+                           juce::Point<int> s;
+                           onMsg([&] { s = {p.editor->getWidth(), p.editor->getHeight()}; });
+                           return s;
+                       };
+                       const auto small = size();
+                       const auto page = jsJson(p, "JSON.stringify([innerWidth, innerHeight, Math.round(document.querySelector('.syn').getBoundingClientRect().width)])");
+                       shutEditor(p);
+                       openEditor(p);
+                       waitLinked(p, ms(), 15000);
+                       const auto again = size();
+                       emit(p, "E({ t: 'size', k: 'normal' })");
+                       sleepMs(300);
+                       const auto normal = size();
+                       why = "dropped at " + small.toString() + ", the page " + juce::JSON::toString(page, true) + "; opened again at " + again.toString() + "; normal " + normal.toString();
+                       return small == juce::Point<int>(790, 545) && again == small && normal == juce::Point<int>(988, 681) && int(page[0]) == 790 && int(page[1]) == 545 && std::abs(int(page[2]) - 784) <= 1;
+                   }, 900});
+    all.push_back({"2.window-news", "'asked' and 'gone' with odd payloads; 'gone' twice; 'nonews' twice",
+                   "E({ t: 'asked' }); E({ t: 'asked', text: 5 }); E({ t: 'asked', text: { a: 1 } }); E({ t: 'asked', text: 'x'.repeat(100000) }); E({ t: 'gone' }); E({ t: 'gone', id: 'two words' }); E({ t: 'gone', id: 'x'.repeat(5000) }); E({ t: 'gone', id: ['v1'] }); E({ t: 'gone', id: 'v0.0.1' }); E({ t: 'gone', id: 'v0.0.1' }); E({ t: 'nonews', on: 'x' }); E({ t: 'nonews' })",
+                   [](Plugin &p, juce::String &why) {
+                       emit(p, "window.__news = null; window.__JUCE__.backend.addEventListener('rs', (m) => { if (m.t === 'state') window.__news = m; }); E({ t: 'hello' })");
+                       sleepMs(400);
+                       const auto m = jsJson(p, "JSON.stringify(window.__news && { version: window.__news.version, news: window.__news.news })");
+                       int times = 0;
+                       if (auto *gone = m["news"]["gone"].getArray())
+                           for (auto &id : *gone)
+                               times += id.toString() == "v0.0.1" ? 1 : 0;
+                       why = "the plugin says " + juce::JSON::toString(m, true).substring(0, 160);
+                       return times == 1 && bool(m["news"]["none"]) && m["news"]["text"].toString().length() < 100 && m["version"].toString().containsChar('.');
+                   }});
+    // run.sh puts a stand-in for the browser first in the path, which writes down what it is asked to open
+    if (const char *opened = std::getenv("OPENED"))
+        all.push_back({"2.window-open", "'open' with addresses that are not brumm.club or the synth's GitHub, then one that is",
+                       "for (const url of [undefined, '', 5, {}, 'https://evil.example/', 'http://brumm.club/', 'https://brumm.club.evil.example/', 'https://brumm.club@evil.example/', 'file:///etc/passwd', 'https://brumm.club/$(touch x)', 'https://github.com/Breysel/riemann-synth/../../evil']) E({ t: 'open', url });"
+                       "E({ t: 'open', url: 'https://brumm.club/learn/riemann-synth#write' })",
+                       [file = juce::File(juce::String(opened))](Plugin &, juce::String &why) {
+                           sleepMs(500);
+                           why = "opened: " + file.loadFileAsString().trim().replace("\n", ", ");
+                           return file.loadFileAsString().trim() == "https://brumm.club/learn/riemann-synth#write";
+                       }});
     all.push_back({"2.grab-drop", "grab and drop out of order: drop before grab, grab twice, drop twice, grab unknown",
                    "E({ t: 'drop', k: 'height' }); E({ t: 'grab', k: 'height' }); E({ t: 'grab', k: 'height' }); E({ t: 'set', k: 'height', v: 1200 }); E({ t: 'drop', k: 'height' }); E({ t: 'drop', k: 'height' }); E({ t: 'grab', k: 'follow' }); E({ t: 'grab', k: 'nope' }); E({ t: 'drop', k: 'nope' })",
                    [](Plugin &p, juce::String &why) {
@@ -1580,6 +1625,7 @@ class App : public juce::JUCEApplication
     bool moreThanOneInstanceAllowed() override { return true; }
     void initialise(const juce::String &) override
     {
+        LastAnswer::inThisHost().keep(R"({"latest":{"version":"0.0.1"}})"); // so that no window asks the real brumm.club
         for (auto &a : getCommandLineParameterArray())
         {
             const auto key = a.upToFirstOccurrenceOf("=", false, false), value = a.fromFirstOccurrenceOf("=", false, false);

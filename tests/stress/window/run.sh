@@ -29,6 +29,14 @@ export DISPLAY=":$N" WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_SANDBOX_TH
 # WebKit and GTK leak by design at exit; leaks are not what this looks for (JUCE's own leak detector still reports)
 export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0:exitcode=86}" UBSAN_OPTIONS="${UBSAN_OPTIONS:-print_stacktrace=1}"
 
+# a home of its own for the plugin's settings file, and a stand-in for the browser that writes down what it is asked to
+# open (2.window-open)
+rm -rf "$OUT/home" "$OUT/bin" "$OUT/opened.txt"
+mkdir -p "$OUT/home" "$OUT/bin"
+printf '#!/bin/sh\necho "$1" >>"$OPENED"\n' >"$OUT/bin/xdg-open"
+chmod +x "$OUT/bin/xdg-open"
+export HOME="$OUT/home" OPENED="$OUT/opened.txt" PATH="$OUT/bin:$PATH"
+
 START=$(date +%s)
 # timeout puts the program and its web views' helper processes in one process group, and ends all of them on time
 timeout -k 10 "$BUDGET" "$BIN" --shots="$OUT" --budget=$((BUDGET - 15)) "$@" >"$OUT/out.txt" 2>"$OUT/err.txt" &

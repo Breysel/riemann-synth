@@ -1190,7 +1190,7 @@
     }
   }
 
-  // ---------- NATIVE: the window's size ----------
+  // ---------- NATIVE: the window: its size, and what is new ----------
   // The face is laid out once, 988 by 681, and scaled to whatever viewport the window gives it, centred: plugin/src/
   // Editor.cpp keeps the window's shape, but nothing here relies on it (Reaper on Windows at 125%, Dec 2026: a window of
   // the right size with a page zoomed once more, so the left and the bottom were cut off). Nothing scrolls the page.
@@ -1229,11 +1229,76 @@
     root.append(grip);
   }
 
+  // A small file on brumm.club says which version is the latest, and sometimes a piece of news. The plugin says whether to
+  // ask (Settings.h, LastAnswer: the first window in a host, then once a day), what the last answer was and what the
+  // player put away; the page asks, sending nothing along, and Mika says it, one thing at a time. No answer, or an odd
+  // one: the last good one stands, nobody hears of it, and the next window asks again.
+  const NEWS = "https://brumm.club/plugin/riemann-synth.json", HOME = "https://brumm.club/learn/riemann-synth";
+  const ours = (url) => { try { const u = new URL(url).href; return u.length <= 300 && ["https://brumm.club/", "https://github.com/Breysel/riemann-synth"].some((s) => u.startsWith(s)) ? u : ""; } catch { return ""; } };
+  const short = (s, n) => { const t = typeof s === "string" ? s.replace(/\s+/g, " ").trim() : ""; return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t; };
+  const isNewer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 4; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0); return false; };
+  const isVersion = (v) => typeof v === "string" && /^\d{1,5}(\.\d{1,5}){0,3}$/.test(v);
+  let version = "", gone = new Set(), noNews = false, asked = false, asking = false, saying = "";
+  /** what there is to say of an answer: { id, say, link, url, news }, or null */
+  function newsIn(text) {
+    let a; try { a = JSON.parse(text); } catch { return null; }
+    const l = a?.latest, n = a?.news, out = [];
+    if (isVersion(l?.version) && isVersion(version) && isNewer(l.version, version)) out.push({ id: `v${l.version}`, say: `Version ${l.version} is out. ${short(l.say, 70)}`.trim(), link: short(l.link, 24) || "Get it", url: ours(l.url) });
+    if (!noNews && typeof n?.id === "string" && /^[\w.-]{1,60}$/.test(n.id)) out.push({ id: n.id, say: short(n.say, 70), link: short(n.link, 24) || "Have a look", url: ours(n.url), news: true });
+    return out.find((m) => m.say && m.url && !gone.has(m.id)) ?? null;
+  }
+  async function askClub() {
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 4000);
+    try {
+      const r = await fetch(NEWS, { credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal: stop.signal });
+      const text = r.ok ? await r.text() : "";
+      if (text.length > 4000 || !isVersion(JSON.parse(text)?.latest?.version)) return "";
+      return JSON.stringify(JSON.parse(text)).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+    } catch { return ""; } finally { clearTimeout(t); }
+  }
+  function bubble(m) {
+    if (saying === (m?.id ?? "")) return;                   // the host changed something meanwhile: he goes on saying it
+    saying = m?.id ?? "";
+    root.querySelector(".says")?.remove();
+    $("#write").parentElement.classList.toggle("away", !!m);
+    if (!m) return;
+    const says = document.createElement("div"), box = document.createElement("div"), p = document.createElement("p"), [link, x, stop] = ["link", "x", "stop"].map((name) => Object.assign(document.createElement("button"), { type: "button", className: name }));
+    says.className = m.say.length + m.link.length > 66 ? "says long" : "says"; says.setAttribute("role", "status");
+    link.textContent = m.link; x.setAttribute("aria-label", "Close"); stop.textContent = "No more news";
+    x.innerHTML = `<svg viewBox="0 0 10 10" aria-hidden="true"><path d="m1.5 1.5 7 7m0-7-7 7"/></svg>`;
+    const away = () => { gone.add(m.id); tell({ t: "gone", id: m.id }); bubble(null); };
+    link.addEventListener("click", () => { tell({ t: "open", url: m.url }); away(); });
+    x.addEventListener("click", away);
+    stop.addEventListener("click", () => { noNews = true; tell({ t: "nonews" }); bubble(null); });
+    p.append(x, m.say); box.append(p);
+    // news can be turned off for good on this computer, new versions only one by one
+    if (m.news) { const row = document.createElement("div"); row.append(link, stop); box.append(row); } else p.append(" ", link);
+    says.append(box); $(".tools").append(says);
+  }
+  async function heardNews({ ask, text, gone: put, none }) {
+    for (const id of Array.isArray(put) ? put : []) gone.add(id);
+    noNews ||= !!none;
+    if (asking) return;
+    // once per window: after no answer, or a 503, the next window that opens tries again
+    if (ask && !asked) { asked = asking = true; const fresh = await askClub(); asking = false; tell({ t: "asked", text: fresh }); text = fresh || text; }
+    bubble(newsIn(text));
+  }
   function windowUp() {
+    const me = document.createElement("div"); me.className = "me";
+    me.innerHTML = `<button type="button" id="rs-write" data-help="Something broken, or something you like? This opens a small form on brumm.club.">Write to Daniel</button><span id="rs-version"></span>`;
+    $(".tools").append(me); $("#write").addEventListener("click", () => tell({ t: "open", url: `${HOME}#write` }));
+    const asks = document.createElement("p"), more = Object.assign(document.createElement("button"), { type: "button", textContent: "Privacy" });
+    asks.append("When its window opens, the plugin asks brumm.club whether there is a new version or news. It sends nothing about you or your music. ", more); $("#explain").append(asks);
+    more.addEventListener("click", () => tell({ t: "open", url: "https://brumm.club/privacy#plugin-news" }));
     gripCorner();
     fit(); window.addEventListener("resize", fit);
     // focus, keys and wheels find nothing to scroll (plugin/ui/index.html); whatever still does is put back
     window.addEventListener("scroll", (e) => { const el = e.target === document ? document.scrollingElement : e.target; if (el && !el.matches(".explain, .sheet > div") && (el.scrollLeft || el.scrollTop)) el.scrollTo(0, 0); }, true);
+    NATIVE.addEventListener("rs", (m) => {
+      if (m.t !== "state") return;
+      version = String(m.version ?? ""); $("#version").textContent = version;
+      if (m.news) heardNews(m.news);
+    });
   }
 
   // ---------- the clock of the picture ----------

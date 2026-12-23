@@ -26,6 +26,31 @@ html .rs .screen canvas { border-radius: 11px 11px 0 0; }
 html .rs .explain { position: absolute; top: calc(100% + 3px); left: -3px; right: -3px; z-index: 5; max-height: 272px; overflow-y: auto; overscroll-behavior: contain; border: 3px solid var(--ink); border-radius: 0 0 14px 14px; box-shadow: 5px 5px 0 var(--ink); }
 html .rs .sheet { box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .55); }
 html .rs .sheet > div { max-height: 545px; overscroll-behavior: contain; }
+/* where the web page has its MIDI and WAV buttons, between the presets and Mika: a line to Daniel and the version, or
+   what Mika has to say. As wide as it takes for the presets to sit in the middle of the window. */
+html .rs .tools { position: relative; width: 165px; height: 46px; justify-content: flex-end; align-items: center; }
+html .rs .me { display: grid; justify-items: end; gap: 4px; color: var(--ink); }
+html .rs .me.away { visibility: hidden; }
+html .rs .me button { background: none; border: 0; padding: 0; font: 800 13px/1 var(--f-disp); letter-spacing: -.005em; border-bottom: 2px solid rgba(11, 14, 12, .28); padding-bottom: 2px; }
+html .rs .me button:hover { border-bottom-color: var(--ink); }
+html .rs .me span { font: 600 11px/1 var(--f-body); opacity: .62; font-variant-numeric: tabular-nums; }
+/* a bubble taller than the name row (a small window) hangs down over the screen's edge, never up out of the window */
+html .rs .says { position: absolute; right: 2px; top: -12px; min-height: 70px; width: max-content; max-width: 222px; display: grid; align-items: center; z-index: 6; }
+html .rs .says > div { background: var(--paper); color: var(--ink); border: 2px solid var(--ink); border-radius: 10px; box-shadow: 3px 3px 0 #000; padding: 6px 8px 7px 10px; }
+html .rs .says::after { content: ""; position: absolute; right: -7px; top: 29px; width: 10px; height: 10px; background: var(--paper); border: solid var(--ink); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+/* in a small window its words stay at 8.5 pixels, and the way to stop them at 9.5 */
+html .rs .says p { margin: 0; overflow-wrap: anywhere; font: 600 max(12.5px, 8.5px / var(--scale, 1))/1.25 var(--f-body); }
+html .rs .says .link { background: none; border: 0; padding: 0; font: 800 max(12.5px, 8.5px / var(--scale, 1))/1.25 var(--f-disp); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 2px; white-space: nowrap; }
+html .rs .says.long p, html .rs .says.long .link { font-size: max(12px, 8.5px / var(--scale, 1)); line-height: 1.18; }
+html .rs .says.long > div { padding: 4px 8px 5px 9px; }
+html .rs .says p + div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 10px; }
+html .rs .says .stop { background: none; border: 0; padding: 2px 0; font: 600 max(11px, 9.5px / var(--scale, 1))/1.2 var(--f-body); color: #56604f; white-space: nowrap; }
+html .rs .says .stop:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+html .rs .says .x { float: right; width: max(18px, 13px / var(--scale, 1)); height: max(18px, 13px / var(--scale, 1)); margin: -1px -3px 0 5px; padding: 4px; background: none; border: 0; border-radius: 5px; }
+html .rs .says .x:hover { background: #d3d8c7; }
+html .rs .says .x svg { display: block; width: 100%; height: 100%; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; fill: none; }
+/* the plugin's own line in the ? panel, and its link: a button, as a web view must not follow it itself */
+html .rs .explain p button { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: var(--pear); text-decoration: underline; text-underline-offset: 2px; }
 /* the corner that resizes the window, in the cabinet's shadow; it can be caught at every size */
 .grip { position: absolute; right: 0; bottom: 0; width: max(20px, 16px / var(--scale, 1)); height: max(20px, 16px / var(--scale, 1)); cursor: nwse-resize; touch-action: none; z-index: 40; }
 .grip svg { position: absolute; right: 2px; bottom: 2px; width: 11px; height: 11px; stroke: #7f8d7b; stroke-width: 1.6; stroke-linecap: round; fill: none; }

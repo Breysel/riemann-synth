@@ -135,9 +135,26 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         m->setProperty("playing", synth.playing.load() != 0);
         m->setProperty("waits", synth.waits.load() != 0);
         m->setProperty("build", RIEMANN_BUILD);
+        m->setProperty("version", JucePlugin_VersionString);
+        m->setProperty("news", news());
         tell(m);
         shown = synth.positions();
         ready = true;
+    }
+
+    /** what the page needs to say what is new: whether to ask brumm.club, the last answer, and what the player put away */
+    juce::var news()
+    {
+        const auto &last = LastAnswer::inThisHost();
+        juce::Array<juce::var> gone;
+        for (auto &id : remembered.gone())
+            gone.add(id);
+        auto *m = new juce::DynamicObject();
+        m->setProperty("ask", last.old());
+        m->setProperty("text", last.text());
+        m->setProperty("gone", gone);
+        m->setProperty("none", remembered.noNews());
+        return juce::var(m);
     }
 
     /** what the face says about its window, not about the sound */
@@ -163,6 +180,17 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
                     remember();
                 grip = 0;
             }
+        }
+        else if (t == "asked")
+            LastAnswer::inThisHost().keep(m["text"].toString());
+        else if (t == "gone")
+            remembered.putAway(m["id"].toString());
+        else if (t == "nonews")
+            remembered.stopNews();
+        else if (t == "open")
+        {
+            if (const juce::String url = m["url"].toString(); Settings::mayOpen(url))
+                juce::URL(url).launchInDefaultBrowser();
         }
         else
             return false;

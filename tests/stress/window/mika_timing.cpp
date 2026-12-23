@@ -15,6 +15,7 @@
 // About 16 minutes for every case. Measured 2 Dec 2026 (buffer 512): his nods and hops within 3 ms of the sound on
 // average and 99 to 100% within 15 ms, where they were 6 to 19 ms late on average with 35 to 40 ms of spread.
 #include "../../../plugin/src/Processor.h"
+#include "../../../plugin/src/Settings.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -278,6 +279,7 @@ class App : public juce::JUCEApplication, private juce::Timer
     const juce::String getApplicationVersion() override { return "0"; }
     void initialise(const juce::String &args) override
     {
+        LastAnswer::inThisHost().keep(R"({"latest":{"version":"0.0.1"}})"); // so that no window asks the real brumm.club
         for (auto &a : juce::StringArray::fromTokens(args, " ", "\""))
         {
             if (a.startsWith("--out="))

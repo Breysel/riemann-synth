@@ -1,8 +1,9 @@
 // What the plugin remembers on a computer, for every project: one small file per user, "Riemann Synth.settings" in the
-// usual application data folder, shared by all instances in all hosts. It holds the window's size. Only the
+// usual application data folder, shared by all instances in all hosts. It holds the player's own choices and nothing
+// else (brumm.club's privacy notice says so): the window's size, the messages put away, and "No more news". Only the
 // window (Editor.cpp) reads and writes it, on the message thread. Every call reads the file afresh and writes under a
 // lock between processes, so two hosts can't undo each other's words; a broken file counts as an empty one, and a file
-// that can't be written changes nothing.
+// that can't be written changes nothing. What brumm.club last answered is never written down: LastAnswer, below.
 #pragma once
 
 #include <juce_data_structures/juce_data_structures.h>
@@ -30,6 +31,35 @@ class Settings
     void setScale(double s)
     {
         change([&](juce::PropertySet &p) { p.setValue("scale", s); });
+    }
+
+    /** the messages put away, by their ids */
+    juce::StringArray gone() const { return juce::StringArray::fromTokens(read().getValue("gone"), " ", ""); }
+    void putAway(const juce::String &id)
+    {
+        if (id.isEmpty() || id.length() > 64 || id.containsAnyOf(" \t\r\n"))
+            return;
+        change([&](juce::PropertySet &p) {
+            auto ids = juce::StringArray::fromTokens(p.getValue("gone"), " ", "");
+            ids.addIfNotAlreadyThere(id);
+            while (ids.size() > 100) // the oldest are long out of the file on brumm.club
+                ids.remove(0);
+            p.setValue("gone", ids.joinIntoString(" "));
+        });
+    }
+
+    /** "No more news": this computer wants to hear of new versions only */
+    bool noNews() const { return read().getBoolValue("noNews", false); }
+    void stopNews()
+    {
+        change([&](juce::PropertySet &p) { p.setValue("noNews", true); });
+    }
+
+    /** The window opens these in the browser and nothing else: brumm.club and the synth's own pages on GitHub. */
+    static bool mayOpen(const juce::String &url)
+    {
+        return url.length() <= 300 && url.containsOnly("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#=&%+,") && !url.contains("..") && !url.containsIgnoreCase("%2e") &&
+               (url.startsWith("https://brumm.club/") || url.startsWith("https://github.com/Breysel/riemann-synth"));
     }
 
   private:
@@ -67,4 +97,39 @@ class Settings
 
     juce::File file;
     juce::InterProcessLock lock{"club.brumm.riemann-synth.settings"};
+};
+
+/** The last good answer of brumm.club about new versions and news. In memory only, shared by all windows of all instances
+    in one host and gone with it: the first window that opens asks, and later ones do only once the answer is a day old. */
+class LastAnswer
+{
+  public:
+    static LastAnswer &inThisHost()
+    {
+        static LastAnswer it;
+        return it;
+    }
+    void keep(const juce::String &text, juce::int64 now = juce::Time::currentTimeMillis())
+    {
+        const juce::ScopedLock sl(lock);
+        if (text.isEmpty() || text.length() > 8000) // no network, or an odd answer: the next window asks again
+            return;
+        last = text;
+        at = now;
+    }
+    juce::String text() const
+    {
+        const juce::ScopedLock sl(lock);
+        return last;
+    }
+    bool old(juce::int64 now = juce::Time::currentTimeMillis()) const
+    {
+        const juce::ScopedLock sl(lock);
+        return last.isEmpty() || now < at || now - at >= 24 * 3600 * 1000;
+    }
+
+  private:
+    juce::CriticalSection lock;
+    juce::String last;
+    juce::int64 at = 0;
 };
