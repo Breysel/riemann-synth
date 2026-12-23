@@ -1,6 +1,7 @@
 #include "Editor.h"
 
 #include "RiemannData.h"
+#include "Settings.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -15,7 +16,12 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     explicit Face(RiemannProcessor &p, const juce::WebBrowserComponent::Options &options) : AudioProcessorEditor(p), synth(p), web(options.withEventListener("rs", [this](const juce::var &m) { heard(m); }))
     {
         addAndMakeVisible(web);
-        setSize(988, height());
+        // The size is the player's: the corner in the page (a web view lies over JUCE's own) or a host that resizes the
+        // window itself, always in one shape. The page scales the face to whatever comes out (riemann-synth.js, fit).
+        setResizable(true, false);
+        getConstrainer()->setFixedAspectRatio(double(WIDE) / HIGH);
+        setResizeLimits(juce::roundToInt(WIDE * 0.6), juce::roundToInt(HIGH * 0.6), WIDE * 2, HIGH * 2);
+        resizeTo(remembered.scale());
         web.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
         shown = synth.positions();
         riemann::Shown old;
@@ -44,18 +50,30 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         }
     }
 
-    /** The face is 681 high. A laptop's screen can be shorter than that (1920 by 1080 at 150% leaves 672, less the
-        host's own frame), and what hangs below the screen can't be reached: the window is then as high as the
-        shortest screen allows, and the page gives the difference up (plugin/ui/index.html). */
-    static int height()
+    /** The largest the window may be on its screen, less the host's own frame: what hangs below can't be reached, the
+        corner first of all. Before it is on a screen, the one the pointer is on, where a host is about to open it. */
+    double largest() const
     {
-        int h = 681;
-        for (auto &d : juce::Desktop::getInstance().getDisplays().displays)
-            h = juce::jmin(h, d.userArea.getHeight() - 44);
-        return juce::jmax(596, h);
+        const auto &displays = juce::Desktop::getInstance().getDisplays();
+        const auto *d = getPeer() != nullptr ? displays.getDisplayForRect(getScreenBounds()) : displays.getDisplayForPoint(juce::Desktop::getMousePosition());
+        if (d == nullptr)
+            d = displays.getPrimaryDisplay();
+        return d == nullptr ? 1.0 : juce::jlimit(0.6, 2.0, juce::jmin(d->userArea.getWidth() / double(WIDE), (d->userArea.getHeight() - 44) / double(HIGH)));
+    }
+    /** the window at this size, or as near it as its screen allows */
+    void resizeTo(double scale)
+    {
+        scale = juce::jlimit(0.6, largest(), scale);
+        const juce::ScopedValueSetter<bool> mine(resizing, true);
+        setSize(juce::roundToInt(WIDE * scale), juce::roundToInt(HIGH * scale));
     }
 
-    void resized() override { web.setBounds(getLocalBounds()); }
+    void resized() override
+    {
+        web.setBounds(getLocalBounds());
+        byHost = byHost || !resizing;
+        still = 0;
+    }
     /** a window that was hidden missed what changed meanwhile: say it all again */
     void visibilityChanged() override
     {
@@ -122,6 +140,65 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         ready = true;
     }
 
+    /** what the face says about its window, not about the sound */
+    bool heardWindow(const juce::String &t, const juce::var &m)
+    {
+        if (t == "size") // the corner: grabbed, dragged to so many times the width it had, dropped; or back to normal
+        {
+            const juce::String k = m["k"].toString();
+            const double v = double(m["v"]);
+            if (k == "grab")
+                grip = getWidth() / double(WIDE);
+            else if (k == "to" && grip > 0 && std::isfinite(v))
+                resizeTo(grip * v);
+            else if (k == "normal")
+            {
+                resizeTo(1);
+                remembered.setScale(1); // also where this screen only has room for less
+                grip = 0;
+            }
+            else if (k == "drop")
+            {
+                if (grip > 0 && std::abs(getWidth() - grip * WIDE) > 0.5)
+                    remember();
+                grip = 0;
+            }
+        }
+        else
+            return false;
+        return true;
+    }
+    void remember() { remembered.setScale(getWidth() / double(WIDE)); }
+
+    /** the window has kept its size for a while */
+    void settled()
+    {
+        // a host that did not follow: rather a smaller window than one cut off at the host's edge
+        if (const auto *parent = getParentComponent())
+        {
+            const auto room = getLocalArea(parent, parent->getLocalBounds());
+            if (room.getWidth() >= 200 && (room.getWidth() < getWidth() - 2 || room.getHeight() < getHeight() - 2))
+            {
+                resizeTo(juce::jmin(room.getWidth() / double(WIDE), room.getHeight() / double(HIGH)));
+                byHost = false;
+            }
+        }
+        // the player resized it by the host's frame; what a host does while it opens the window is not his word
+        if (byHost && juce::Time::getMillisecondCounter() - opened > 2000 && std::abs(getWidth() - remembered.scale() * WIDE) > 3)
+            remember();
+        byHost = false;
+    }
+    /** a window that came to another screen, or whose screen changed, still fits it */
+    void checkScreen()
+    {
+        if (getPeer() == nullptr)
+            return;
+        const double most = largest();
+        if (std::abs(most - screen) > 0.001 && getWidth() > WIDE * most + 2)
+            resizeTo(most);
+        screen = most;
+    }
+
     void heard(const juce::var &m)
     {
         const juce::String t = m["t"].toString(), k = m["k"].toString();
@@ -152,6 +229,8 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             if (loose)
                 q->endChangeGesture();
         };
+        if (heardWindow(t, m))
+            return;
         if (t == "hello")
             hello();
         else if (t == "set")
@@ -234,6 +313,10 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     /** 120 times a second: the notes that started, and anything the host changed */
     void timerCallback() override
     {
+        if (++still == 70 && grip == 0) // 0.6 s
+            settled();
+        if (still % 60 == 0 && grip == 0)
+            checkScreen();
         if (!ready)
             return;
         const auto now = synth.positions();
@@ -293,6 +376,13 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     std::array<float, 22> shown{};
     juce::StringArray grabbed;
     bool ready = false;
+    // the window: its natural size, what the computer remembers of it, and where a resize stands
+    static constexpr int WIDE = 988, HIGH = 681;
+    Settings remembered;
+    bool resizing = false, byHost = false;
+    double grip = 0, screen = 0; // the scale when the corner was grabbed (0: it isn't); the largest this screen allows
+    int still = 0;               // ticks of the timer since the size last changed
+    const juce::uint32 opened = juce::Time::getMillisecondCounter();
     int lastNotes = -1, lastPlaying = -1, lastWaits = -1, program = -1;
     float lastWheel = -2;
     long long lastTick = -1;

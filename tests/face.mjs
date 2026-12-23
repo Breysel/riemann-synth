@@ -39,7 +39,8 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
   check("and that the preset was changed by hand", s.preset === "" && s.last === "pad" && await page.evaluate(() => document.querySelector("#rs-pTitle").textContent === "Supersaw pad" && !document.querySelector("#rs-pMod").hidden));
   check("the chords are the plugin's", await page.evaluate(() => [...document.querySelectorAll("[data-chord]")].map((b) => b.textContent).join(" ") === "Fm7 B♭m7"));
   await page.waitForTimeout(900);
-  check("putting that on the face told the plugin nothing, and the hellos stop", (await told()).length === 0);
+  t = await told();
+  check("putting that on the face told the plugin nothing, and the hellos stop", t.length === 0, JSON.stringify(t));
 
   // a preset picked on the face
   await page.click("#rs-next");
@@ -155,13 +156,101 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
   await close();
 }
 
-// ---------- a window shorter than the face: a small laptop screen (plugin/src/Editor.cpp picks the height) ----------
-for (const h of [672, 640, 628, 596]) {
-  const init = () => { window.__JUCE__ = { backend: { emitEvent() {}, addEventListener: () => [0, 0], removeEventListener() {} } }; };
-  const { page, errors, close } = await open(`${server.url}plugin/ui/index.html`, { width: 988, height: h, init });
-  await page.waitForTimeout(500);
-  const m = await page.evaluate(() => { const r = document.querySelector(".syn").getBoundingClientRect(), all = [...document.querySelectorAll(".rs .knob, .rs .wk, .rs .seg button, .rs .chord, .rs .play")].filter((e) => e.offsetParent); return { bottom: Math.round(r.bottom), screen: Math.round(document.querySelector(".rs .screen canvas").getBoundingClientRect().height), lowest: Math.round(Math.max(...all.map((e) => e.getBoundingClientRect().bottom))), n: all.length }; });
-  check(`at ${h} high everything is inside the window and the screen keeps ${m.screen} px`, m.bottom + 8 <= h && m.lowest <= h - 8 && m.screen >= 132 && m.n > 30 && errors.length === 0, JSON.stringify(m) + errors.join(" | "));
+// ---------- the window in any size (plugin/src/Editor.cpp keeps its shape; the page takes what it gets) ----------
+// The face is laid out once, 988 by 681, and scaled to the viewport. 790 by 545 at 1.5625 is what a tester's window was
+// in Reaper on Windows at 125% (Dec 2026): the right size with a page zoomed once more, cut off at the left and bottom.
+/** the plugin's window with a stand-in that records what the face says; `news` is the state's, and brumm.club answers `answer` */
+const plugin = async ({ width = 988, height = 681, scale = 1, state = {}, answer = null } = {}) => {
+  const init = () => {
+    const listeners = []; window.__told = [];
+    window.__say = (m) => { for (const f of listeners) f(m); };
+    window.__JUCE__ = { backend: { emitEvent: (id, m) => window.__told.push(m), addEventListener: (id, f) => { listeners.push(f); return [id, listeners.length]; }, removeEventListener() {} } };
+  };
+  const { page, errors, close } = await open(`${server.url}plugin/ui/index.html`, { width, height, scale, init });
+  const asked = [];
+  await page.route((url) => url.hostname !== "127.0.0.1", async (route) => { asked.push({ url: route.request().url(), headers: await route.request().allHeaders() }); if (answer) await answer(route); else await route.abort(); });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForFunction(() => document.querySelector("[data-synth]").synth.zeros);
+  await page.evaluate((m) => window.__say(m), { t: "state", p: { shift: 0 }, preset: "pcascade", prog: [1, 6, 3, 7], held: [], hold: false, playing: false, waits: false, version: "0.1.1", ...state });
+  const told = () => page.evaluate(() => window.__told.splice(0).filter((m) => m.t !== "hello"));
+  await told();
+  return { page, errors, close, asked, told, say: (m) => page.evaluate((m) => window.__say(m), m) };
+};
+for (const [width, height, scale] of [[988, 681, 1], [790, 545, 1.5625], [593, 409, 1], [593, 409, 2], [1976, 1362, 1], [900, 500, 1], [500, 900, 1]]) {
+  const { page, errors, close, told } = await plugin({ width, height, scale }), s = Math.min(width / 988, height / 681), what = `at ${width} by ${height}${scale === 1 ? "" : `, ${scale} pixels each`}`;
+  await page.waitForTimeout(200);
+  const m = await page.evaluate(() => {
+    const all = [...document.querySelectorAll(".rs .syn, .rs .syn .knob, .rs .syn .wk, .rs .syn button, .rs .mika, .rs .grip")].filter((e) => e.getClientRects().length), r = all.map((e) => e.getBoundingClientRect()), cv = document.querySelector("canvas"), face = r[0];
+    return { n: all.length, left: Math.min(...r.map((x) => x.left)), top: Math.min(...r.map((x) => x.top)), right: Math.max(...r.map((x) => x.right)), bottom: Math.max(...r.map((x) => x.bottom)), wide: face.width, at: [face.left, face.top], canvas: [cv.width, cv.height], css: [cv.clientWidth, cv.clientHeight], dpr: devicePixelRatio };
+  });
+  check(`${what} the face is ${Math.round(s * 100)}% of its size, in the middle, all ${m.n} controls inside the window`, m.n > 60 && Math.abs(m.wide - 980 * s) < 1 && Math.abs(m.at[0] - (width - 988 * s) / 2) <= 1 && Math.abs(m.at[1] - (height - 681 * s) / 2) <= 1 && m.left >= 0 && m.top >= 0 && m.right <= width + 0.5 && m.bottom <= height + 0.5, JSON.stringify(m));
+  check(`${what} the screen is drawn in the window's own pixels (${m.canvas.join(" by ")})`, m.css[0] === 952 && Math.abs(m.canvas[0] - 952 * scale * s) <= 1 && Math.abs(m.canvas[1] - m.css[1] * scale * s) <= 1, JSON.stringify(m));
+  // whatever wants to scroll the page
+  const still = () => page.evaluate(() => [scrollX, scrollY, ...[document.documentElement, document.body, document.querySelector(".window"), document.querySelector("[data-synth]"), document.querySelector(".syn")].flatMap((e) => [e.scrollLeft, e.scrollTop])]);
+  await page.evaluate(() => { const b = [...document.querySelectorAll(".rs button")].filter((e) => e.offsetParent); b[b.length - 1].focus(); document.querySelector('.knob[data-k="etime"] .dial').focus(); });
+  for (const k of ["End", "PageDown", "Space", "ArrowDown", "Tab"]) await page.keyboard.press(k);
+  await page.mouse.move(width / 2, height / 2); await page.mouse.wheel(300, 900);
+  await page.evaluate(() => { document.querySelector(".grip").scrollIntoView(); window.scrollTo(500, 500); document.body.scrollTop = 400; document.querySelector(".window").scrollTop = 400; });
+  await page.waitForTimeout(100);
+  const put = await still();
+  check(`${what} nothing scrolls the page: focus, keys, the wheel, a script`, put.every((x) => x === 0), JSON.stringify(put));
+  await page.evaluate(() => document.activeElement.blur()); await told();
+  // the hand meets what it sees
+  const box = (sel) => page.evaluate((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, l: r.left, t: r.top }; }, sel);
+  const knob = await box('.knob[data-k="width"] .dial');
+  await page.mouse.move(knob.x, knob.y); await page.mouse.down(); await page.mouse.move(knob.x + 26, knob.y, { steps: 4 }); await page.mouse.up();
+  let t = await told();
+  const turned = t.filter((x) => x.t === "set").pop();
+  check(`${what} a knob dragged is that knob, a tenth of its way for a tenth of the drag`, t[0]?.t === "grab" && t[0].k === "width" && turned?.k === "width" && Math.abs(turned.v - (1.51 + 0.2)) < 0.02 && t[t.length - 1].t === "drop", JSON.stringify(t));
+  const g = await box('[data-key="7"]'), a = await box('[data-key="9"]');
+  await page.mouse.move(g.x, g.t + g.h * 0.85); await page.mouse.down(); await page.mouse.move(a.x, a.t + a.h * 0.85, { steps: 6 }); await page.mouse.up();
+  t = await told();
+  check(`${what} a key pressed and slid to the next plays the two under the pointer`, t.map((x) => `${x.t} ${x.id}`).join(", ") === "on k67, off k67, on k69, off k69", JSON.stringify(t));
+  // a tap on the line takes Height there, a drag moves it as far as the pointer goes
+  const cv = await box("canvas"), W = 952, pad = 12, hAt = (x) => Math.exp(Math.log(14.134725) + ((x - pad) / (W - 2 * pad)) * Math.log(6000 / 14.134725));
+  await page.mouse.move(cv.l + 400 * s, cv.t + 20 * s); await page.mouse.down(); await page.mouse.up();
+  const tapped = (await told()).filter((x) => x.k === "height").pop();
+  await page.mouse.move(cv.l + 400 * s, cv.t + 100 * s); await page.mouse.down(); await page.mouse.move(cv.l + 500 * s, cv.t + 100 * s, { steps: 5 }); await page.mouse.up();
+  const dragged = (await told()).filter((x) => x.k === "height").pop();
+  check(`${what} a tap on the line and a drag on the screen take Height where the pointer is`, Math.abs(tapped?.v / hAt(400) - 1) < 0.02 && Math.abs(dragged?.v / hAt(500) - 1) < 0.03, JSON.stringify({ tapped, dragged, want: [hAt(400), hAt(500)] }));
+  // the explanation and the list fit, and the list scrolls to its end
+  await page.click("#rs-why"); await page.click("#rs-pname");
+  const inside = await page.evaluate(() => ["#rs-explain", "#rs-sheet > div"].map((q) => document.querySelector(q).getBoundingClientRect()).every((r) => r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5));
+  const list = await box("#rs-sheet > div");
+  await page.mouse.move(list.x, list.y); for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 900); await page.waitForTimeout(150);
+  await page.click('[data-pick="dark"]');
+  t = await told();
+  check(`${what} the explanation and the presets' list are inside the window, and its last preset can be reached and picked`, inside && t[t.length - 1]?.t === "preset" && t[t.length - 1].id === "dark" && (await still()).every((x) => x === 0), JSON.stringify({ inside, last: t[t.length - 1] }));
+  check("no script error", errors.length === 0, errors.join(" | "));
+  await close();
+}
+{
+  // the window resized under the page: the face follows, and is as it was when the size is
+  const { page, close, told } = await plugin();
+  const at = () => page.evaluate(() => [...document.querySelectorAll(".rs .syn button, .rs .knob")].map((e) => { const r = e.getBoundingClientRect(); return `${r.left.toFixed(1)},${r.top.toFixed(1)}`; }).join(" "));
+  const was = await at(), canvas = await page.evaluate(() => document.querySelector("canvas").width);
+  await page.setViewportSize({ width: 1482, height: 1022 }); await page.waitForTimeout(150);
+  const big = await page.evaluate(() => ({ w: document.querySelector(".syn").getBoundingClientRect().width, c: document.querySelector("canvas").width }));
+  await page.setViewportSize({ width: 988, height: 681 }); await page.waitForTimeout(150);
+  check("a window made half as large again and put back: the face and its screen follow, and end as they were", Math.abs(big.w - 1470) < 1 && Math.abs(big.c - 1428) <= 1 && (await at()) === was && (await page.evaluate(() => document.querySelector("canvas").width)) === canvas, JSON.stringify(big));
+
+  // the corner: it tells the plugin how many times as wide as when it was grabbed, at most once a frame
+  const c = await page.evaluate(() => { const r = document.querySelector(".grip").getBoundingClientRect(); return { x: r.right - 5, y: r.bottom - 5, focus: document.querySelector(".grip").tabIndex }; });
+  await page.mouse.move(c.x, c.y);
+  check("over the corner the status line says what it does, and it takes no focus", /Drag to make the window bigger or smaller/.test(await page.evaluate(() => document.querySelector("#rs-status span").textContent)) && c.focus === -1);
+  await told(); await page.mouse.down();
+  const began = await page.evaluate(() => performance.now());
+  await page.mouse.move(c.x - 98.8, c.y - 68.1, { steps: 60 }); await page.waitForTimeout(60);
+  const frames = (await page.evaluate(() => performance.now()) - began) / 16;
+  let t = await told();
+  const sizes = t.filter((m) => m.k === "to");
+  check(`the corner dragged a tenth of the window inwards: grabbed, then 0.9 times the width (${sizes.length} words)`, t[0].t === "size" && t[0].k === "grab" && sizes.length >= 1 && sizes.length <= frames + 2 && Math.abs(sizes[sizes.length - 1].v - 0.9) < 0.003, JSON.stringify(t.slice(-3)));
+  await page.mouse.move(c.x + 98.8, c.y); await page.mouse.up();
+  t = await told();
+  check("dragged to the side alone, the corner stays nearest the pointer; let go, it says so", t[t.length - 1].k === "drop" && Math.abs(t[t.length - 2].v - (1 + 0.1 * (988 ** 2 / (988 ** 2 + 681 ** 2)))) < 0.003, JSON.stringify(t));
+  await page.mouse.dblclick(c.x, c.y);
+  t = await told();
+  check("double-clicked: back to the normal size", t[t.length - 1].t === "size" && t[t.length - 1].k === "normal" && !t.some((m) => m.k === "to"), JSON.stringify(t));
   await close();
 }
 

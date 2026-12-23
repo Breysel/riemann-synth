@@ -745,8 +745,9 @@
     if (S.playing) $("#play").classList.remove("invite");
     if (!S.playing || waiting) for (const b of root.querySelectorAll("[data-chord]")) b.classList.remove("now");
     if (waiting && said.text !== WAITING) status(WAITING, "ok", true);
-    else if (!waiting && said.text === WAITING) { const pr = byId(S.preset); status(pr ? pr.say : "Play a note, or press Play.", "ok", true); }
+    else if (!waiting && said.text === WAITING) status(sayPreset(), "ok", true);
   }
+  const sayPreset = () => byId(S.preset)?.say ?? "Play a note, or press Play.";
   async function play() {
     if (NATIVE) { S.playing = true; tell({ t: "play" }); playView(); return; }
     const lbl = $("#playLbl");
@@ -955,11 +956,13 @@
   // ---------- the screen ----------
   const cv = $("#scr"), g = cv.getContext("2d");
   let W = 0, H = 0, lay = null, ruler = null, cur = null, curKey = "";
+  let scale = 1, ratio = 1;                               // how large the plugin's window shows the face (NATIVE, fit); 1 on the web page
   const css = getComputedStyle(root), col = (n) => css.getPropertyValue(n).trim();
   const C = { pear: col("--pear"), ice: col("--ice"), coral: col("--coral"), fg: col("--fg"), sub: col("--sub"), mute: col("--mute"), line: col("--line"), auto: col("--auto"), glass: col("--glass") };
   const FD = "'Bricolage Grotesque', system-ui, sans-serif";
   function resize() {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    ratio = window.devicePixelRatio || 1;
+    const dpr = NATIVE ? Math.min(4, ratio * scale) : Math.min(2, ratio);
     W = cv.clientWidth; H = cv.clientHeight;
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const pad = 12, rB = 44, zT = 54, zH = Math.round((H - zT) * 0.48), tT = zT + zH + 12;
@@ -1120,21 +1123,23 @@
     if (y < (tT + lay.tB) / 2) return "Started in step, the voices add up to the explicit formula: quiet, except at the log of each prime power.";
     return "Primes one above a multiple of four come in on the left, three above on the right: the sister function's sign.";
   }
+  /** where on the screen the pointer is, in the face's own pixels */
+  const onScreen = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale]; };
   cv.addEventListener("pointermove", (e) => {
     if (e.pointerType !== "mouse" || (sdrag && sdrag.moved)) return;
-    const r = cv.getBoundingClientRect(); status(screenWhy(e.clientX - r.left, e.clientY - r.top), "help");
+    status(screenWhy(...onScreen(e)), "help");
   });
   cv.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") unhelp(); });
 
   // drag the screen sideways to move Height; a tap on the line jumps there
   let sdrag = null;
   cv.addEventListener("pointerdown", (e) => {
-    const r = cv.getBoundingClientRect(), y = e.clientY - r.top, x = e.clientX - r.left;
+    const [x, y] = onScreen(e);
     sdrag = { x: e.clientX, pos: posOf("height"), onLine: y < lay.rB + 4, x0: x, moved: false, id: e.pointerId };
   });
   cv.addEventListener("pointermove", (e) => {
     if (!sdrag || e.pointerId !== sdrag.id) return;
-    const dx = e.clientX - sdrag.x;
+    const dx = (e.clientX - sdrag.x) / scale;
     if (!sdrag.moved && Math.abs(dx) < 4) return;
     if (!sdrag.moved) { sdrag.moved = true; try { cv.setPointerCapture(e.pointerId); } catch { /* fine */ } status(KN.height.help, "help"); }
     turn("height", sdrag.pos + (dx * 1000) / (W - 2 * lay.pad));
@@ -1143,7 +1148,7 @@
     if (!sdrag || e.pointerId !== sdrag.id) return;
     if (!sdrag.moved && e.type === "pointerup") {
       if (sdrag.onLine) turn("height", KN.height.map.from(clamp(hAt(sdrag.x0), H_MIN, H_MAX)));
-      if (e.pointerType !== "mouse") { const r = cv.getBoundingClientRect(); status(screenWhy(e.clientX - r.left, e.clientY - r.top), "help"); clearTimeout(helpT); helpT = setTimeout(unhelp, 6000); }
+      if (e.pointerType !== "mouse") { status(screenWhy(...onScreen(e)), "help"); clearTimeout(helpT); helpT = setTimeout(unhelp, 6000); }
     }
     sdrag = null; readoutOff();
   };
@@ -1185,9 +1190,56 @@
     }
   }
 
+  // ---------- NATIVE: the window's size ----------
+  // The face is laid out once, 988 by 681, and scaled to whatever viewport the window gives it, centred: plugin/src/
+  // Editor.cpp keeps the window's shape, but nothing here relies on it (Reaper on Windows at 125%, Dec 2026: a window of
+  // the right size with a page zoomed once more, so the left and the bottom were cut off). Nothing scrolls the page.
+  const WIDE = 988, HIGH = 681;
+  function fit() {
+    const w = innerWidth, h = innerHeight; if (!w || !h) return;
+    scale = Math.min(w / WIDE, h / HIGH);
+    if (Math.abs(scale - 1) < 1 / HIGH) scale = 1;        // a pixel lost to a host's rounding: as drawn, not resampled
+    const x = Math.max(0, Math.floor((w - WIDE * scale) / 2)), y = Math.max(0, Math.floor((h - HIGH * scale) / 2));
+    root.style.transform = scale === 1 && !x && !y ? "" : `translate(${x}px, ${y}px) scale(${scale})`;
+    root.style.setProperty("--scale", scale);
+    resize();
+  }
+  /** the corner that resizes the window: it tells the plugin how many times as wide as when it was grabbed, and double-clicked, back to normal */
+  function gripCorner() {
+    const grip = document.createElement("div"); let from = null, by = 1, frame = 0;
+    grip.className = "grip"; grip.dataset.help = "Drag to make the window bigger or smaller. Double-click for its normal size.";
+    grip.innerHTML = `<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M11 2 2 11M11 7 7 11"/></svg>`;
+    const send = () => { frame = 0; tell({ t: "size", k: "to", v: by }); };
+    grip.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      // the pointer's place on the computer's screen: the window's own moves under it while it is resized
+      e.preventDefault(); grip.setPointerCapture(e.pointerId); from = { x: e.screenX, y: e.screenY, w: WIDE * scale, h: HIGH * scale }; by = 1;
+      tell({ t: "size", k: "grab" });
+    });
+    grip.addEventListener("pointermove", (e) => {
+      if (!from) return;
+      // the corner goes to the point on the window's diagonal nearest the pointer; one word a frame is enough
+      by = 1 + ((e.screenX - from.x) * from.w + (e.screenY - from.y) * from.h) / (from.w ** 2 + from.h ** 2);
+      if (!frame) frame = requestAnimationFrame(send);
+    });
+    const end = () => { if (!from) return; from = null; if (frame) { cancelAnimationFrame(frame); send(); } tell({ t: "size", k: "drop" }); };
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) grip.addEventListener(type, end);
+    grip.addEventListener("dblclick", () => tell({ t: "size", k: "normal" }));
+    grip.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") unhelp(); });
+    root.append(grip);
+  }
+
+  function windowUp() {
+    gripCorner();
+    fit(); window.addEventListener("resize", fit);
+    // focus, keys and wheels find nothing to scroll (plugin/ui/index.html); whatever still does is put back
+    window.addEventListener("scroll", (e) => { const el = e.target === document ? document.scrollingElement : e.target; if (el && !el.matches(".explain, .sheet > div") && (el.scrollLeft || el.scrollTop)) el.scrollTo(0, 0); }, true);
+  }
+
   // ---------- the clock of the picture ----------
   function frame(ts) {
     const now = nowA();
+    if (NATIVE && ratio !== window.devicePixelRatio) resize();      // the window went to a screen with other pixels
     if (ts - lastFrame > 4 && ts - lastFrame < 50) frameLen += 0.1 * ((ts - lastFrame) / 1000 - frameLen);
     lastFrame = ts;
     // he nods on each new note (a chord is one), looked ahead to the frame nearest it
@@ -1273,7 +1325,7 @@
         if (m.preset !== undefined && byId(m.preset)) { S.last = m.preset; S.base = Object.fromEntries(Object.keys(KN).map((k) => [k, byId(m.preset).p[k]])); }
         S.preset = isPreset(byId(S.last)) ? S.last : "";
         presetView(); grooveView(); allKnobs(); keysView(); dirty = true;
-        if (m.t === "state") { linked = true; const pr = byId(S.preset); status(S.playing && S.waits ? WAITING : pr ? pr.say : "Play a note, or press Play.", "ok", true); }
+        if (m.t === "state") { linked = true; status(S.playing && S.waits ? WAITING : sayPreset(), "ok", true); }
       } else if (m.t === "now") {
         // the notes that started since the last word, and where the plugin is
         // `sent` is the plugin's clock: the fastest message of the last 3 s shows what the two clocks are apart, and
@@ -1307,6 +1359,7 @@
     // no MIDI or WAV button: the host has both
     $("#midi").hidden = true; $("#wav").hidden = true;
     NATIVE.addEventListener("rs", fromPlugin);
+    windowUp();
     S.ready = true;
     // hello, until the plugin has answered: a web view that is still coming up may not carry the first one
     const hello = () => { if (!linked) { NATIVE.emitEvent("rs", { t: "hello" }); setTimeout(hello, 400); } };
