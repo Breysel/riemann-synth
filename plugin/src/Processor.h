@@ -10,7 +10,7 @@
 #include <bitset>
 #include <mutex>
 
-class RiemannProcessor : public juce::AudioProcessor, private juce::Thread, private juce::AsyncUpdater
+class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
 {
   public:
     RiemannProcessor();
@@ -89,9 +89,8 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread, priv
     // ---------- what the player's hands do: the last seven parameters, for the face, a controller or an automation ----------
     // Not a preset's: choosing one leaves them. Play and the octave switch are saved with the project; Hold and the
     // chord buttons are what a hand does at the moment: a project always opens with them off.
-    /** Play on or off. A bypass turns it off; its parameter then follows from the window's thread (handleAsyncUpdate),
-        never from the sound's, and until it has, this is what counts. */
-    bool playing() const { return raw[PLAY]->load() > 0.5f && !playCut.load(); }
+    /** Play on or off */
+    bool playing() const { return raw[PLAY]->load() > 0.5f; }
     /** Hold: a chord button or a key of the face pressed now sounds until it is pressed again */
     bool holding() const { return raw[HOLD]->load() > 0.5f; }
     /** The octave switch (the face's − and +), −3 to +2: the player's own, so a program leaves it. The face shifts its
@@ -129,7 +128,6 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread, priv
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
     riemann::Patch patch() const;
     void run() override;
-    void handleAsyncUpdate() override;
     void midi(const juce::MidiMessage &);
     void octaveNow();
     void buttonsNow(const riemann::Transport &);
@@ -169,7 +167,6 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread, priv
     // every parameter's value, in the order of layout(): the sound's 19, then the player's seven
     static constexpr size_t SOUND = 19, PLAY = 19, HOLD = 20, OCTAVE = 21, CHORDS = 22;
     std::array<std::atomic<float> *, 26> raw{};
-    std::atomic<bool> playCut{false};          // a bypass turned Play off, and its parameter does not say so yet
     std::atomic<int> letGoes{0};               // how often the host let go of what the face holds (letGoOfFace)
     int letGoesSeen = 0;                       // the window's thread only
     /** A chord button as the host presses it, Chord 1 to 4: the sound's thread only. */

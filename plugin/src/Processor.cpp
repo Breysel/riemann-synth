@@ -185,7 +185,6 @@ RiemannProcessor::RiemannProcessor()
 RiemannProcessor::~RiemannProcessor()
 {
     stopThread(4000);
-    cancelPendingUpdate();
 }
 
 bool RiemannProcessor::isBusesLayoutSupported(const BusesLayout &layouts) const { return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo(); }
@@ -272,10 +271,7 @@ void RiemannProcessor::setByName(const juce::String &name, double value)
     else if (name == "hold")
         pick("hold", value > 0.5 ? 1 : 0);
     else if (name == "play")
-    {
         pick("play", value > 0.5 ? 1 : 0);
-        playCut = false; // after its parameter: a Play that a bypass turned off does not come back for a moment
-    }
     else if (name == "groove" || name == "order" || name == "rhythm" || name == "rate")
         pick(name.toRawUTF8(), juce::roundToInt(value));
 }
@@ -391,7 +387,6 @@ void RiemannProcessor::setStateInformation(const void *data, int size)
     if (!next.empty())
         setChords(next);
     params.replaceState(state);
-    playCut = false;
     // a project with something that is no number in it: that parameter goes back to where it starts
     for (auto *q : getParameters())
         if (!std::isfinite(q->getValue()))
@@ -540,8 +535,6 @@ void RiemannProcessor::run()
     while (!threadShouldExit())
     {
         wait(120);
-        if (playCut.load()) // a bypass turned Play off: its parameter is moved from the window's thread
-            triggerAsyncUpdate();
         std::lock_guard<std::mutex> lock(roomLock);
         if (!inst)
             continue;
@@ -743,13 +736,6 @@ void RiemannProcessor::buttonsAsTheyAre()
     hostRan = false;
 }
 
-/** The window's thread: Play's parameter goes off after a bypass turned Play off. */
-void RiemannProcessor::handleAsyncUpdate()
-{
-    if (playCut.load())
-        setByName("play", 0);
-}
-
 void RiemannProcessor::release()
 {
     if (inst)
@@ -765,7 +751,9 @@ void RiemannProcessor::release()
 }
 
 /** Bypassed, a host hands the notes over but wants no sound. A note-off that falls in the bypass must not be lost, or
-    its note plays on for good afterwards: so everything is let go when the bypass starts, and nothing is taken in. */
+    its note plays on for good afterwards: so everything is let go when the bypass starts, and nothing is taken in.
+    Play stays on and goes on after it, at the song's place: a bypass that turned it off left a song with an automated
+    bypass silent from the second pass on, an export from start to end (audit, 23 Dec). */
 void RiemannProcessor::processBlockBypassed(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midiMessages)
 {
     buffer.clear();
@@ -774,11 +762,6 @@ void RiemannProcessor::processBlockBypassed(juce::AudioBuffer<float> &buffer, ju
     {
         bypassed = true;
         release();
-        if (raw[PLAY]->load() > 0.5f)
-        {
-            playCut = true;
-            notify();
-        }
         if (inst)
             inst->stop();
     }
@@ -867,10 +850,8 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
         release();
     octaveNow();
     buttonsNow(t);
-    // Play as the face, the host, a reopened project or a bypass left it. With the host's transport known, its chords
+    // Play as the face, the host or a reopened project left it, again after a bypass. With the host's transport known, its chords
     // sound only while the host plays (dsp/player.h, followHost); a new instrument (prepareToPlay) takes Play over.
-    if (playCut.load() && raw[PLAY]->load() <= 0.5f)
-        playCut = false;
     if (const bool on = playing(); on != inst->player.playing())
     {
         if (on)

@@ -875,27 +875,40 @@ static void hands()
               on == 5 && stopped == 0 && again == 5 && off == 0 && hand == 5 && panic == 0 && t.p->held == 0);
     }
     {
-        // a bypass turns Play off: at once for the sound, the state and the face, though its parameter follows only from
-        // the window's thread; Play pressed again plays
+        // A bypass, as an automation makes one in the middle of a song: silence and no notes while it lasts, then Play
+        // goes on at the song's place, and it is still on in the project. The song a second time sounds the same.
+        const auto pass = [](Track &t) {
+            juce::MidiBuffer none;
+            std::array<size_t, 3> n{};
+            t.host.playing = false;
+            t.run(2);
+            t.host.playing = true;
+            t.host.ppq = 0;
+            t.hits.clear();
+            t.run(2);
+            n[0] = t.hits.size();
+            float level = 0;
+            for (int i = 0; i < 100; ++i)
+            {
+                t.p->processBlockBypassed(t.buffer, none);
+                level = juce::jmax(level, t.buffer.getMagnitude(0, t.size));
+                t.host.ppq += t.size / t.sr * t.host.bpm / 60;
+            }
+            n[1] = t.hits.size() - n[0] + (level > 0 ? 1000 : 0);
+            t.run(4);
+            n[2] = t.hits.size() - n[0];
+            return n;
+        };
         Track t("trance", 512, true);
-        t.host.playing = true;
         automate(*t.p, "play", 1);
-        t.run(1);
-        const size_t before = t.hits.size();
-        juce::MidiBuffer none;
-        t.p->processBlockBypassed(t.buffer, none);
-        const bool off = !t.p->playing();
+        const auto first = pass(t);
         juce::MemoryBlock saved;
         t.p->getStateInformation(saved);
         const auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), int(saved.getSize()));
-        const bool says = xml->getIntAttribute("play", -1) == 0 && xml->getChildByAttribute("id", "play")->getDoubleAttribute("value", -1) == 0;
-        t.hits.clear();
-        t.run(1);
-        const size_t after = t.hits.size();
-        t.p->setByName("play", 1);
-        t.run(1);
-        check("a bypass turns Play off (" + juce::String(int(before)) + " notes, then " + juce::String(int(after)) + "), the saved state agrees, and Play pressed again plays (" + juce::String(int(t.hits.size())) + ")",
-              before > 4 && off && says && after == 0 && t.hits.size() > 4);
+        const bool on = t.p->playing() && xml->getIntAttribute("play", -1) == 1 && xml->getChildByAttribute("id", "play")->getDoubleAttribute("value", -1) == 1;
+        const auto second = pass(t);
+        check("a bypass in the middle of a song with Play on: " + juce::String(int(first[0])) + " notes, " + juce::String(int(first[1])) + " while it lasts, " + juce::String(int(first[2])) + " after it, Play still on; the song again: " + juce::String(int(second[0])) + ", " + juce::String(int(second[1])) + ", " + juce::String(int(second[2])),
+              first[0] > 8 && first[1] == 0 && first[2] > 16 && on && second == first);
     }
 }
 
@@ -978,6 +991,36 @@ int main()
                 same = same && p.getParameters()[k]->getValue() == other.getParameters()[k]->getValue();
         }
         check("a saved state comes back as it was, for every program", same);
+    }
+    {
+        // A project as the released beta 2 wrote it, letter for letter (23 Dec, from its VST3: program 22, six knobs moved
+        // at random). It has no Play, Hold, octave or chords in it.
+        const juce::String beta =
+            R"(<?xml version="1.0" encoding="UTF-8"?> <riemann program="22" follow="0" up="0" tempo="124.0" chords="1,6,3,7"><PARAM id="attack" value="0.0"/>)"
+            R"(<PARAM id="bright" value="1.0"/><PARAM id="decay" value="0.4894581735134125"/><PARAM id="echo" value="0.1700000017881393"/>)"
+            R"(<PARAM id="etime" value="1.0"/><PARAM id="groove" value="3.0"/><PARAM id="height" value="0.9554682970046997"/><PARAM id="late" value="0.0"/>)"
+            R"(<PARAM id="oct" value="2.0"/><PARAM id="order" value="5.0"/><PARAM id="phase" value="0.1537391692399979"/><PARAM id="rate" value="5.0"/>)"
+            R"(<PARAM id="release" value="0.2592242956161499"/><PARAM id="reverb" value="0.3100000023841858"/><PARAM id="rhythm" value="0.0"/>)"
+            R"(<PARAM id="shape" value="0.6846289038658142"/><PARAM id="size" value="0.7132104635238647"/><PARAM id="voices" value="2.0"/>)"
+            R"(<PARAM id="width" value="0.4449999928474426"/></riemann>)";
+        const auto xml = juce::parseXML(beta);
+        juce::MemoryBlock b;
+        juce::AudioProcessor::copyXmlToBinary(*xml, b);
+        RiemannProcessor p;
+        p.setCurrentProgram(3);
+        for (const char *id : {"play", "hold"})
+            p.setByName(id, 1);
+        p.setByName("shift", 2);
+        p.setStateInformation(b.getData(), int(b.getSize()));
+        juce::MemoryBlock again;
+        p.getStateInformation(again);
+        const auto now = juce::AudioProcessor::getXmlFromBinary(again.getData(), int(again.getSize()));
+        int kept = 0;
+        for (auto *was : xml->getChildIterator())
+            if (auto *is = now->getChildByAttribute("id", was->getStringAttribute("id")))
+                kept += std::abs(is->getDoubleAttribute("value", -9) - was->getDoubleAttribute("value")) < 1e-6 ? 1 : 0;
+        check("a project beta 2 saved opens with all its knobs where they were (" + juce::String(kept) + " of 19), Play and Hold off and no octave shift",
+              kept == 19 && p.getCurrentProgram() == 22 && p.follow == 0 && p.up == 0 && !p.playing() && !p.holding() && p.shift() == 0);
     }
     {
         // A project or a preset from a stranger. Each of these ended the host: tags inside tags until the stack is full,

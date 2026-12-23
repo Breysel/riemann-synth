@@ -187,6 +187,7 @@ jobs:
       - name: Sign with the Developer ID
         if: env.SIGNED == 'true'
         run: |
+          set -o pipefail # or the validator's word at the end is lost in the pipe
           for bundle in "$ART/VST3/$NAME.vst3" "$ART/AU/$NAME.component"; do
             codesign --force --timestamp --options runtime --keychain "$KEYCHAIN" --sign "$APP_ID" "$bundle"
             codesign --verify --deep --strict --verbose=2 "$bundle"
@@ -208,9 +209,10 @@ jobs:
           python3 - <<'PLIST'
           import plistlib
           with open("components.plist", "rb") as f: parts = plistlib.load(f)
-          for part in parts: part["BundleIsRelocatable"] = False
+          # and an older installer can go back over a newer version, should one have to be withdrawn
+          for part in parts: part["BundleIsRelocatable"] = part["BundleIsVersionChecked"] = False
           with open("components.plist", "wb") as f: plistlib.dump(parts, f)
-          print(len(parts), "bundles, none relocatable")
+          print(len(parts), "bundles, none relocatable, none held to its version")
           PLIST
           PKG="Riemann-Synth-$LABEL-mac.pkg"
           if [ "$SIGNED" = true ]; then
@@ -247,9 +249,14 @@ jobs:
             xcrun notarytool log "$ID" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" || true
             echo "::error::Apple refused the installer (the log above says which file and why)."
             exit 1
+          elif [ -z "$ID" ]; then
+            # no submission: a password that ran out, an agreement to sign, no network. Waiting would not help, and the
+            # Macs of whoever downloads it would refuse the installer.
+            echo "::error::The installer never reached Apple's notary; its answer is above (docs/SIGNING.md, 'If it fails')."
+            exit 1
           else
-            echo "::warning::Apple has not answered within 30 minutes (submission ${ID:-unknown}). The installer ships signed but without the stapled ticket."
-            echo "Mac: signed; Apple's notarisation was still running when this was built (submission ${ID:-unknown})." | tee -a signing.txt >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::Apple has not answered within 30 minutes (submission $ID). The installer ships signed but without the stapled ticket."
+            echo "Mac: signed; Apple's notarisation was still running when this was built (submission $ID)." | tee -a signing.txt >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - uses: actions/upload-artifact@v4
@@ -343,11 +350,12 @@ jobs:
           merge-multiple: true
       - name: What this build is, for whoever downloads it
         run: |
+          case "$GITHUB_REF_NAME" in v0.1.1*|main) ;; *) echo "::error::What is new below is 0.1.1's: write this version's first."; exit 1;; esac
           JUCE=$(git ls-tree HEAD libs/JUCE | awk '{print $3}')
           {
             echo "Riemann Synth: VST3 and AU for macOS (Apple and Intel chips), VST3 for 64-bit Windows. A beta."
             echo
-            echo "**New in 0.1.1.** It installs over the old version; projects open as before."
+            echo "**New in 0.1.1.** It installs over the old version, and projects open as before, but for one thing: pitch wheel movements in a clip did nothing until now, and bend."
             echo
             echo "- Play follows the host: its chords sound while the song runs and stop with it."
             echo "- The − and + move everything the synth plays by octaves: the keys, the chords and the notes from the host."

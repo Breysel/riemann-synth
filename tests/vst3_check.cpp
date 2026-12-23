@@ -111,6 +111,9 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    // what a host finds the plugin by in a saved song: another number, and every song with a beta in it has lost it
+    check("the host knows it by the number the betas had (" + juce::String(l.p->getPluginDescription().uniqueId) + ")", l.p->getPluginDescription().uniqueId == -1397258996);
+
     // Ableton Live shows a plugin's knobs by itself only up to 64 parameters
     check("the host sees " + juce::String(all.size()) + " parameters in all", all.size() == 35);
     {
@@ -176,7 +179,7 @@ int main(int argc, char **argv)
         check(on + "bank, volume, cutoff, expression and pressure change nothing", others == plain);
     }
     {
-        // Play on from the host, then a bypass: the sound turns Play off, and the host's parameter follows
+        // Play on from the host, then a bypass: the host's parameter stays where the player put it
         l.p->prepareToPlay(Loaded::sr, Loaded::size);
         auto *q = l.param("Play");
         std::vector<float> out;
@@ -184,13 +187,15 @@ int main(int argc, char **argv)
         l.block({}, 0, out);
         juce::AudioBuffer<float> buffer(2, Loaded::size);
         juce::MidiBuffer none;
-        const float before = q->getValue();
-        for (int i = 0; i < 20 && q->getValue() > 0.5f; ++i)
+        for (int i = 0; i < 10; ++i)
         {
             l.p->processBlockBypassed(buffer, none);
             juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
         }
-        check("a bypass turns Play off, and the host's parameter goes to Off by itself (" + juce::String(juce::roundToInt(before)) + ", then " + juce::String(juce::roundToInt(q->getValue())) + ")", before == 1.f && q->getValue() == 0.f);
+        const float during = q->getValue();
+        l.block({}, 0, out);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(200);
+        check("a bypass leaves Play on, for the host too", during == 1.f && q->getValue() == 1.f);
     }
     std::cout << (failures ? "\nFAILED: " + std::to_string(failures) : std::string("\nAll passed.")) << std::endl;
     return failures ? 1 : 0;

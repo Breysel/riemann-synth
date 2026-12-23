@@ -37,4 +37,5 @@ GitHub never shows a secret again once it is saved. But anyone, person or agent,
 - *"no identity found"*: the .p12 holds a certificate without its private key. Export again from **My Certificates** with the key lines included.
 - *notary "Invalid"*: the run prints the submission id; `xcrun notarytool log <id>` with the same `--apple-id`, `--team-id` and `--password` names the file and the reason.
 - *the job stops at "Notarise" after 90 minutes*: Apple sometimes holds a new team's first submissions for hours or longer. `xcrun notarytool history` (with the same three credentials) shows them. Once Apple has accepted a team's first submissions, later ones usually take minutes; then run the build again.
+- *"never reached Apple's notary"*: the login or the network, not the plugin. The app-specific password may have been revoked (a new Apple ID password does that): make a new one and put it into `APPLE_APP_PASSWORD`. Nothing is published until it works.
 - *"agreement"* errors: a new licence agreement waits at developer.apple.com; accept it and run again.
