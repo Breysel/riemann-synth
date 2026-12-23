@@ -254,6 +254,28 @@ for (const [width, height, scale] of [[988, 681, 1], [790, 545, 1.5625], [593, 4
   await close();
 }
 
+// ---------- what an opened window says first (a tester had not seen that the synth plays his clip's notes) ----------
+{
+  const FIRST = "Play your own notes from a clip or a keyboard, or press Play for chords.";
+  const { page, errors, close, say } = await plugin();
+  const line = () => page.evaluate(() => document.querySelector("#rs-status span").textContent);
+  const cascade = await page.evaluate(() => document.querySelector("[data-synth]").synth.presets[0].say);
+  check("an opened window says that it plays your own notes", await line() === FIRST, await line());
+  await page.hover('.knob[data-k="width"]'); const help = await line(); await page.hover(".plate");
+  check("a control's help comes and goes, and the line is back", /sister function/.test(help) && await line() === FIRST, await line());
+  await page.locator('.knob[data-k="attack"] .dial').click();
+  check("something touched: the preset's own sentence", await line() === cascade, await line());
+  await say({ t: "state", p: {}, preset: "pcascade", prog: [1, 6], held: [], hold: false, playing: false, version: "0.1.1" });
+  check("and it is not said again in that window", await line() === cascade, await line());
+  await close();
+  const waiting = await plugin({ state: { playing: true, waits: true } });
+  const w = () => waiting.page.evaluate(() => document.querySelector("#rs-status span").textContent);
+  const a = await w(); await waiting.page.click("#rs-hold");
+  check("a window that opens on Play waiting says that first, and goes on saying it", /your DAW's play button/.test(a) && /your DAW's play button/.test(await w()), a);
+  check("no script error", errors.length === 0 && waiting.errors.length === 0, [...errors, ...waiting.errors].join(" | "));
+  await waiting.close();
+}
+
 // ---------- Write to Daniel, and what is new: one small file on brumm.club, asked when the plugin says so ----------
 // The plugin keeps the answer in the host's memory and hands it to the next window; the settings file holds only what the
 // player chose (plugin/src/Settings.h, tests/settings_tests.cpp).

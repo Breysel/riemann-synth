@@ -748,6 +748,11 @@
     else if (!waiting && said.text === WAITING) status(sayPreset(), "ok", true);
   }
   const sayPreset = () => byId(S.preset)?.say ?? "Play a note, or press Play.";
+  // NATIVE: what an opened window says until something in it is touched (a tester, Dec 2026, had not seen that the
+  // synth plays the notes of his clips)
+  const FIRST = "Play your own notes from a clip or a keyboard, or press Play for chords.";
+  let touched = false;
+  if (NATIVE) for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, () => { touched = true; if (said.text === FIRST) status(sayPreset(), "ok", true); }, true);
   async function play() {
     if (NATIVE) { S.playing = true; tell({ t: "play" }); playView(); return; }
     const lbl = $("#playLbl");
@@ -1390,7 +1395,7 @@
         if (m.preset !== undefined && byId(m.preset)) { S.last = m.preset; S.base = Object.fromEntries(Object.keys(KN).map((k) => [k, byId(m.preset).p[k]])); }
         S.preset = isPreset(byId(S.last)) ? S.last : "";
         presetView(); grooveView(); allKnobs(); keysView(); dirty = true;
-        if (m.t === "state") { linked = true; status(S.playing && S.waits ? WAITING : sayPreset(), "ok", true); }
+        if (m.t === "state") { linked = true; status(S.playing && S.waits ? WAITING : touched ? sayPreset() : FIRST, "ok", true); }
       } else if (m.t === "now") {
         // the notes that started since the last word, and where the plugin is
         // `sent` is the plugin's clock: the fastest message of the last 3 s shows what the two clocks are apart, and
