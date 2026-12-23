@@ -355,7 +355,7 @@ jobs:
           {
             echo "Riemann Synth: VST3 and AU for macOS (Apple and Intel chips), VST3 for 64-bit Windows. A beta."
             echo
-            echo "**New in 0.1.1.** It installs over the old version, and projects open as before, but for one thing: pitch wheel movements in a clip did nothing until now, and bend."
+            echo "**New in 0.1.1.** It installs over the old version, and projects open as before, but for two things: pitch wheel movements in a clip did nothing until now, and bend; and a held bass note plays on (below)."
             echo
             echo "- Play follows the host: its chords sound while the song runs and stop with it."
             echo "- The − and + move everything the synth plays by octaves: the keys, the chords and the notes from the host."
@@ -365,6 +365,8 @@ jobs:
             echo "- The window can be resized at its bottom right corner, and fits when Windows is set to 125% or more."
             echo "- It takes about a quarter less of the processor."
             echo "- With Play on, a second export no longer begins with its first chord cut short, and an automated bypass no longer silences the rest of the song."
+            echo "- With Play on, a loop of one to three bars begins every pass with the right chord."
+            echo "- On the pads, a bass note held under changing chords plays on. Until now the chords could cut it off."
             echo "- When its window opens, it asks brumm.club whether there is a new version or news. It sends nothing about you or your music: https://brumm.club/privacy#plugin-news"
             echo
             echo "- **Mac:** open the .pkg. It installs into /Library/Audio/Plug-Ins (VST3 and Components). Needs macOS 13 or newer; on macOS 11 and 12, Safari 16 or newer (the plugin's window is drawn by the system's WebKit). $(sed 's/^Mac: //' out/signing.txt | tr '\n' ' ')"
