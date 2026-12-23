@@ -312,7 +312,7 @@ jobs:
             if [ "$try" = 4 ]; then exit 1; fi
             echo "pluginval download $try did not arrive whole, trying again"; sleep 10
           done
-          unzip -q pluginval.zip
+          7z x -y pluginval.zip > /dev/null   # Git's bash there has no unzip since Dec 2026
           ./pluginval.exe --strictness-level 10 --skip-gui-tests --validate "$ART/VST3/Riemann Synth.vst3"
 
       - name: pluginval with the window (reported, not required)
