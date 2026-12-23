@@ -146,8 +146,9 @@ struct Hash
 };
 
 /** every sample any instance made, in order (printed at the end): a mode that plays the same each time prints the same
-    hash before and after a change to the sound's code only if every sample is the same */
-Hash heard;
+    hash before and after a change to the sound's code only if every sample is the same. One for each thread: only
+    `threads` plays on several, and what it prints is the main thread's, which plays nothing. */
+thread_local Hash heard;
 
 /** what a host tells the plugin about its song */
 struct PlayHead : juce::AudioPlayHead
@@ -1983,9 +1984,12 @@ int longRun(double minutes, std::vector<int> which)
         letGo(r);
         r.render(20);
         const float rest = r.render(10);
+        // A groove's step sounds with the block of 128 samples that begins at or after it (dsp/instrument.h), so it may be
+        // up to one block late by design; a fifth of a millisecond more for the rounding of a note's time to a float.
+        const double offLimit = Synth::block / rate + 0.0002;
         const bool steady = std::abs(db(lastRms) - db(firstRms)) < 1.0 && std::abs(double(lastHits - firstHits)) <= std::max(4.0, 0.02 * double(firstHits));
         check(fmt("%-22s %.0f min: peak %.3f, level per minute (dB)%s, notes in the first/last minute %lld/%lld, groove off the grid by %.3f ms at most, DC %.0f dB at most, after the end %.0f dB", presets()[size_t(pr)].name, minutes, peak, perMin.c_str(), firstHits, lastHits, worstOff * 1000, db(worstDc), db(rest)),
-              r.bad == 0 && r.over == 0 && fine && steady && worstOff < 0.0005 && rest < 1e-5f);
+              r.bad == 0 && r.over == 0 && fine && steady && worstOff < offLimit && rest < 1e-5f);
     }
     return failures;
 }
