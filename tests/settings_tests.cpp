@@ -20,7 +20,7 @@ int main(int argc, char *argv[])
     {
         Settings s{juce::File(juce::String(argv[1]))};
         for (int i = 0; i < juce::String(argv[3]).getIntValue(); ++i)
-            s.putAway(argv[2] + juce::String(i));
+            s.putAway(juce::String(argv[2]) + juce::String(i));
         return 0;
     }
     juce::ScopedJuceInitialiser_GUI juce;
