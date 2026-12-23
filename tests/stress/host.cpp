@@ -290,7 +290,10 @@ struct Rig
 // fuzz: random host behaviour. Every episode ends the way a host stops: note-offs for every note it started, the pedal
 // up, the face's notes and Play off. Then every note must die within its release, and the output must fall silent.
 
-/** every note the host has on, released; the face's notes off; Play stopped */
+/** the parameters that are a hand's, not the sound's: a project always opens with them off */
+const std::vector<const char *> HANDS{"hold", "chord1", "chord2", "chord3", "chord4"};
+
+/** every note the host has on, released; the face's notes off; the chord buttons, Hold and Play off */
 void letGo(Rig &r)
 {
     juce::MidiBuffer m;
@@ -300,8 +303,9 @@ void letGo(Rig &r)
     RiemannProcessor::Ask a;
     a.kind = RiemannProcessor::Ask::allOff;
     r.p->ask(a);
-    a.kind = RiemannProcessor::Ask::stop;
-    r.p->ask(a);
+    for (auto *id : HANDS)
+        r.automate(r.param(id), 0.f);
+    r.automate(r.param("play"), 0.f);
     r.run(std::max(1, r.size), m);
     r.on.clear();
 }
@@ -446,7 +450,7 @@ int fuzz(double wallSeconds, uint64_t seed)
             if (e.chance(0.01))
             {
                 RiemannProcessor::Ask a;
-                a.kind = RiemannProcessor::Ask::Kind(e.in(0, 5));
+                a.kind = RiemannProcessor::Ask::Kind(e.in(0, 3));
                 const int m = e.in(30, 100);
                 std::snprintf(a.id, sizeof a.id, "k%d", m);
                 a.midi = m;
@@ -703,6 +707,8 @@ int state(int rounds, uint64_t seed)
             a.p->setChords({e.in(1, 7), e.in(1, 7), e.in(1, 7), e.in(1, 7)});
         juce::MemoryBlock saved;
         a.p->getStateInformation(saved);
+        for (auto *id : HANDS)
+            a.automate(a.param(id), 0.f);
         Rig b;
         b.p->setCurrentProgram(e.in(0, b.p->getNumPrograms() - 1)); // the new instance was somewhere else before
         b.p->setStateInformation(saved.getData(), int(saved.getSize()));
@@ -717,7 +723,7 @@ int state(int rounds, uint64_t seed)
                     firstDiff = a.p->getParameters()[i]->getName(32).toStdString();
             }
         sameParams += params;
-        sameExtras += a.p->follow.load() == b.p->follow.load() && a.p->up.load() == b.p->up.load() && a.p->shift.load() == b.p->shift.load() && a.p->progression == b.p->progression && a.p->getCurrentProgram() == b.p->getCurrentProgram();
+        sameExtras += a.p->follow.load() == b.p->follow.load() && a.p->up.load() == b.p->up.load() && a.p->shift() == b.p->shift() && a.p->progression == b.p->progression && a.p->getCurrentProgram() == b.p->getCurrentProgram();
         a.prepare(48000, 512);
         b.prepare(48000, 512);
         a.head.playing = b.head.playing = true;
@@ -901,7 +907,7 @@ int playhead()
         r->prepare(48000, 512);
         r->head.playing = true;
         r->head.bpm = 120;
-        r->p->playing = 1; // Play on the face
+        r->p->setByName("play", 1); // Play on the face
         const int first = countHits(*r, 1, [](Rig &) {});
         std::vector<double> t; // when each note sounds: the synth's own second, the song's samples here from prepareToPlay on
         double stopAt = 0, startAt = 0;
@@ -936,7 +942,7 @@ int playhead()
         const double end = 16 + (r->head.samples / r->sr - startAt) * 120 / 60;
         const int expected = int(std::floor(end * 4 - 1e-9) - 16 * 4 + 1);
         check(fmt("Play on, transport stopped and started again on bar 5: %d arp notes in the first second, %d while stopped, %d after (the song's sixteenths: %d), %d off its grid; Play stays on", first, between, after, expected, off),
-              first >= 7 && between == 0 && std::abs(after - expected) <= 1 && off == 0 && r->p->playing == 1);
+              first >= 7 && between == 0 && std::abs(after - expected) <= 1 && off == 0 && r->p->playing());
     }
     return failures;
 }
@@ -1755,9 +1761,7 @@ int heavy(double seconds, std::vector<double> rates, std::vector<int> blocks, st
                     r.prepare(rate, block);
                     r.head.playing = true;
                     r.head.bpm = 124;
-                    RiemannProcessor::Ask a;
-                    a.kind = RiemannProcessor::Ask::play;
-                    r.p->ask(a);
+                    r.p->setByName("play", 1);
                     juce::AudioBuffer<float> part(r.buf.getArrayOfWritePointers(), 2, block);
                     std::vector<double> cpu;
                     double wallWorst = 0, notes = 0, voices = 0;

@@ -231,7 +231,7 @@
   // shift: the octave switch (− and +, see octave), whole octaves on everything the synth plays; the keys start at S.octave.
   // lined: the steps the scheduler lined up ahead, to line them up again when the octave switch moves (relineUp).
   const S = { preset: "", last: "", base: {}, up: 0, groove: "held", arp: { ...D.arp }, prog: PROGRESSIONS[0], playing: false, waits: false, clock: false,
-    n: 0, next: 0, timer: 0, hits: 0, arpI: 0, arpLast: -1, auto: 0, ready: false, booting: null, held: new Map(), latched: new Set(), hold: false, lined: [],
+    n: 0, next: 0, timer: 0, hits: 0, arpI: 0, arpLast: -1, auto: 0, ready: false, booting: null, held: new Map(), latched: new Set(), hold: false, down: 0, lined: [],
     shift: 0, get octave() { return 60 + 12 * this.shift; }, height: 1009, notes: 0, ring: [], ringLen: 0, onsets: [], lit: [], show: { midi: 69, at: -1e9 }, tab: "zeros", explain: false };
   let ctx = null, node = null, zeros = null, fx = null, sizing = 0, echoing = 0, dirty = true;
 
@@ -660,7 +660,8 @@
   const handChord = (st) => chordNotes(st).slice(0, direct() ? cap() : 4).map((m) => (S.groove === "stabs" ? m + 12 : m));
   const chordOn = (st) => { for (const m of handChord(st)) on(`c${st}:${m}`, m, 0.75); };
   const chordOff = (st, force) => { for (const id of [...S.held.keys()]) if (String(id).startsWith(`c${st}:`)) off(id, force); };   // a plugin's held list may carry anything as an id
-  const chordHeld = (st) => handChord(st).every((m) => S.held.has(`c${st}:${m}`));
+  // held here, or (NATIVE) by the host's Chord 1 to 4 (S.down, a bit for each step)
+  const chordHeld = (st) => !!(S.down >> st & 1) || handChord(st).every((m) => S.held.has(`c${st}:${m}`));
 
   // ---------- one scheduler for Play and the grooves: 48 ticks a bar at 124 ----------
   /** the arp's notes in the order asked for: from the chord's notes, sorted, over the octaves */
@@ -1251,7 +1252,11 @@
     return [...SOUND, ...FX].every((k) => near(+P[k], +pr.p[k])) && S.up === pr.p.up && S.groove === pr.p.groove && Object.keys(pr.p.arp).every((k) => S.arp[k] === pr.p.arp[k]);
   }
   let transit = [];
+  const holdView = (on) => { S.hold = !!on; $("#hold").setAttribute("aria-pressed", String(S.hold)); };
   function fromPlugin(m) {
+    // the host let go of what is held here (it turned Hold off, or pressed another chord): each note is told as let go,
+    // so a key that went down while this message was on its way ends too
+    if (m.t === "letgo") { for (const id of [...S.held.keys()]) off(id, true); return; }
     applying = true;
     try {
       if (m.t === "state" || m.t === "params") {
@@ -1260,12 +1265,13 @@
           if (k === "groove") { if (S.groove !== v) { S.held.clear(); S.latched.clear(); S.groove = v; S.arpI = 0; } }
           else if (k === "order" || k === "rhythm" || k === "rate" || k === "oct") S.arp[k] = v;
           else if (k === "up") S.up = v;
-          else if (k === "shift") S.shift = clamp(Math.round(+v) || 0, -3, 2);      // the octave switch, as the project saved it
+          else if (k === "shift") S.shift = clamp(Math.round(+v) || 0, -3, 2);      // the octave switch, as the project saved it or the host moved it
+          else if (k === "hold") holdView(+v);
           else { P[k] = v; if (k === "height") S.height = v; }
         }
         if (m.t === "state") {
           if (m.prog?.length) S.prog = m.prog;
-          S.hold = !!m.hold; $("#hold").setAttribute("aria-pressed", String(S.hold));
+          holdView(m.hold);
           S.held = new Map((m.held ?? []).map(([id, midi, v]) => [id, { midi, v }])); S.latched = new Set(S.hold ? S.held.keys() : []);
           S.playing = !!m.playing; S.waits = !!m.waits;
           chordsView(); playView();
@@ -1286,9 +1292,10 @@
         }
         for (const [midi, wait, len] of m.hits ?? []) onset(midi, undefined, len, nowA() - late + wait);
         S.notes = m.notes;
+        if (S.down !== (m.chords ?? 0)) { S.down = m.chords ?? 0; keysView(); }
         if (S.playing !== !!m.playing || S.waits !== !!m.waits) { S.playing = !!m.playing; S.waits = !!m.waits; playView(); }
         if (m.wheel > 0 && Math.abs(m.wheel - S.height) > 1e-6) { tip(m.wheel > S.height ? 1 : -1); S.height = m.wheel; S.preset = ""; S.auto = performance.now() + 900; presetView(); knobView("height"); }
-        const bar = Math.floor(Math.max(0, m.tick - 6) / 48), now = S.prog[bar % S.prog.length], hand = S.held.size > 0 && !direct();
+        const bar = Math.floor(Math.max(0, m.tick - 6) / 48), now = S.prog[bar % S.prog.length], hand = (S.held.size > 0 || S.down > 0) && !direct();
         for (const b of root.querySelectorAll("[data-chord]")) b.classList.toggle("now", S.playing && !S.waits && !hand && S.groove !== "one" && +b.dataset.chord === now);
         dirty = true;
       }

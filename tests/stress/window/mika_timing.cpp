@@ -85,7 +85,7 @@ class Sound : public juce::Thread
     Song song;
     bool fresh = false;      // start the song from 0
     std::vector<RiemannProcessor::Ask> asks;
-    int program = -1;
+    int program = -1, play = -1; // under zero: leave them
 
     std::mutex outLock;
     std::vector<std::pair<double, int>> notes; // heard (epoch ms), midi: the truth
@@ -106,7 +106,7 @@ class Sound : public juce::Thread
             const double call = next; // when this buffer is asked for; heard at call + B
             Song s;
             std::vector<RiemannProcessor::Ask> a;
-            int prog = -1;
+            int prog = -1, on = -1;
             bool restart = false;
             {
                 std::lock_guard<std::mutex> l(lock);
@@ -114,6 +114,8 @@ class Sound : public juce::Thread
                 a.swap(asks);
                 prog = program;
                 program = -1;
+                on = play;
+                play = -1;
                 restart = fresh;
                 fresh = false;
             }
@@ -121,6 +123,11 @@ class Sound : public juce::Thread
             {
                 main.setCurrentProgram(prog);
                 twin.setCurrentProgram(prog);
+            }
+            if (on >= 0)
+            {
+                main.setByName("play", on);
+                twin.setByName("play", on);
             }
             for (auto &x : a)
             {
@@ -388,13 +395,13 @@ class App : public juce::JUCEApplication, private juce::Timer
                 return;
             }
             const auto &c = list[index];
-            ask(RiemannProcessor::Ask::stop);
             ask(RiemannProcessor::Ask::allOff);
             {
                 std::lock_guard<std::mutex> l(sound->lock);
                 sound->song = Song{};
                 sound->song.playing = false;
                 sound->program = presetAt(c.preset.c_str());
+                sound->play = 0;
             }
             phase = 2;
             at = juce::Time::getMillisecondCounterHiRes() + 1500;
@@ -419,9 +426,9 @@ class App : public juce::JUCEApplication, private juce::Timer
                     s.clip = c.clip;
                     sound->song = s;
                     sound->fresh = true;
+                    if (c.play)
+                        sound->play = 1;
                 }
-                if (c.play)
-                    ask(RiemannProcessor::Ask::play);
                 for (int m : c.hand)
                     ask(RiemannProcessor::Ask::noteOn, m);
                 phase = 3;

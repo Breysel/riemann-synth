@@ -124,6 +124,28 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
   await say({ t: "now", hits: [], notes: 0, playing: false, tick: 0, wheel: 2500 });
   check("the modulation wheel moves Height on the face", Math.abs((await S()).height - 2500) < 1e-6 && (await told()).length === 0);
 
+  // the host moves Hold, the octave switch and the chord buttons (a controller, an automation): the face shows it, silently
+  const hands = () => page.evaluate(() => ({ hold: document.querySelector("#rs-hold").getAttribute("aria-pressed"), oct: document.querySelector("[data-oct]").textContent, chords: [...document.querySelectorAll("[data-chord]")].map((b) => b.getAttribute("aria-pressed")).join(), held: document.querySelector("[data-synth]").synth.state.held.size }));
+  await say({ t: "state", p: { groove: "held", voices: 16, up: 0, shift: 0 }, preset: "pad", prog: [1, 6, 3, 7], held: [], hold: false, playing: false, waits: false });
+  const plain = await hands();
+  await say({ t: "params", p: { hold: 1, shift: 1 } });
+  await say({ t: "now", hits: [], notes: 5, playing: false, chords: 1 << 6, tick: 0, wheel: -1 });
+  const moved = await hands();
+  check("Hold, the octave switch and Chord 2 moved by the host show on the face: Hold lit, the keys an octave up, the second chord pressed; nothing is told back", plain.hold === "false" && plain.oct === "C4" && plain.chords === "false,false,false,false" && moved.hold === "true" && moved.oct === "C5" && moved.chords === "false,true,false,false" && (await told()).length === 0, JSON.stringify({ plain, moved }));
+  const tap = async (sel) => { const b = await page.locator(sel).first().boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height - 6); await page.mouse.down(); await page.mouse.up(); };
+  await tap('[data-chord="6"]');
+  t = await told();
+  check("with Hold on, that chord pressed on the face lets the host's go, and starts none", t.length === 1 && t[0].t === "alloff", JSON.stringify(t));
+  await say({ t: "now", hits: [], notes: 0, playing: false, chords: 0, tick: 0, wheel: -1 });
+  await tap('[data-chord="1"]'); await tap('[data-key="0"]'); await told();
+  const latched = await hands();
+  await say({ t: "letgo" });
+  t = await told(); const free = await hands();
+  check("what the face latched ends when the host lets it go, each note told once", latched.held === 6 && latched.chords === "true,false,false,false" && free.held === 0 && free.chords === "false,false,false,false" && t.length === 6 && t.every((m) => m.t === "off"), JSON.stringify({ latched, free, t }));
+  await page.click("#rs-hold");
+  t = await told();
+  check("Hold clicked on the face goes to the plugin", t.some((m) => m.t === "hold" && m.on === false) && (await hands()).hold === "false", JSON.stringify(t));
+
   const size = await page.evaluate(() => { const r = document.querySelector(".syn").getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight }; });
   check(`the face fits the plugin's window of 988 by 681 (it is ${size.w} by ${size.h})`, size.w <= 980 && size.h <= 680 && size.sw <= 988 && size.sh <= 681, JSON.stringify(size));
   check("the keys show no computer-keyboard letters in the plugin (typing there belongs to the host)", await page.evaluate(() => [...document.querySelectorAll(".rs .wk .lt")].every((x) => getComputedStyle(x).display === "none")));

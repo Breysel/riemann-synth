@@ -31,7 +31,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             if (auto *q = synth.params.getParameter(id))
                 q->endChangeGesture();
         // a key or chord still under a finger when the window closes would sound on with nothing to release it
-        if (!synth.hold)
+        if (!synth.holding())
         {
             for (auto &h : synth.faceHeld)
             {
@@ -102,6 +102,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     /** everything the face needs to look like the plugin: sent when it opens */
     void hello()
     {
+        synth.letGoOfFace(); // what is held is told below
         auto *m = new juce::DynamicObject();
         m->setProperty("t", "state");
         m->setProperty("p", synth.settings());
@@ -113,8 +114,8 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             held.add(juce::Array<juce::var>{juce::String(id), midi, v});
         m->setProperty("prog", steps);
         m->setProperty("held", held);
-        m->setProperty("hold", synth.hold);
-        m->setProperty("playing", synth.playing.load() != 0);
+        m->setProperty("hold", synth.holding());
+        m->setProperty("playing", synth.playing());
         m->setProperty("waits", synth.waits.load() != 0);
         m->setProperty("build", RIEMANN_BUILD);
         tell(m);
@@ -124,6 +125,8 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
 
     void heard(const juce::var &m)
     {
+        if (ready)
+            letGo();
         const juce::String t = m["t"].toString(), k = m["k"].toString();
         auto note = [&](RiemannProcessor::Ask::Kind kind) {
             RiemannProcessor::Ask a;
@@ -139,8 +142,8 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         auto change = [&](const juce::String &id, double value) {
             if (!std::isfinite(value)) // the page never sends this; nothing that is no number goes further
                 return;
-            auto *q = synth.params.getParameter(id);
-            if (!q) // what a preset says without a knob (Follow, the octave of Play's chords), and the octave switch
+            auto *q = synth.params.getParameter(id == "shift" ? juce::String("octave") : id); // the octave switch, by the face's name for it
+            if (!q) // what a preset says without a knob (Follow, the octave of Play's chords)
             {
                 synth.setByName(id, value);
                 return;
@@ -203,9 +206,9 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             synth.faceHeld.clear();
         }
         else if (t == "play" || t == "stop") // the sound takes it at its next block; a saved project has it at once
-            synth.playing = t == "play" ? 1 : 0;
+            change("play", t == "play" ? 1 : 0);
         else if (t == "hold")
-            synth.hold = bool(m["on"]);
+            change("hold", bool(m["on"]) ? 1 : 0);
         else if (t == "prog")
         {
             std::vector<int> steps;
@@ -226,9 +229,21 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         };
         if (t == "set")
             seen(k);
+        else if (t == "hold")
+            seen("hold");
         else if (t == "groove")
             for (auto *name : {"groove", "order", "rhythm", "rate", "oct", "up"})
                 seen(name);
+    }
+
+    /** the host let go of what the face holds (Hold turned off, another chord pressed, a panic): the face lets go too */
+    void letGo()
+    {
+        if (!synth.letGoOfFace())
+            return;
+        auto *m = new juce::DynamicObject();
+        m->setProperty("t", "letgo");
+        tell(m);
     }
 
     /** 120 times a second: the notes that started, and anything the host changed */
@@ -236,6 +251,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     {
         if (!ready)
             return;
+        letGo();
         const auto now = synth.positions();
         if (now != shown)
         {
@@ -265,14 +281,15 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         const double sent = juce::Time::getMillisecondCounterHiRes();
         while (synth.hits.pop(s))
             hits.add(juce::Array<juce::var>{s.midi, (s.ms - sent) / 1000, s.seconds});
-        const int notes = synth.notes.load(), playing = synth.playing.load(), waits = synth.waits.load();
+        const int notes = synth.notes.load(), playing = synth.playing() ? 1 : 0, waits = synth.waits.load(), chords = synth.chordsDown.load();
         const float wheel = synth.wheelHeight.load();
         const long long tick = synth.tick.load();
-        if (hits.isEmpty() && notes == lastNotes && playing == lastPlaying && waits == lastWaits && wheel == lastWheel && (!playing || tick / 12 == lastTick / 12))
+        if (hits.isEmpty() && notes == lastNotes && playing == lastPlaying && waits == lastWaits && chords == lastChords && wheel == lastWheel && (!playing || tick / 12 == lastTick / 12))
             return;
         lastNotes = notes;
         lastPlaying = playing;
         lastWaits = waits;
+        lastChords = chords;
         lastWheel = wheel;
         lastTick = tick;
         auto *m = new juce::DynamicObject();
@@ -283,6 +300,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         // Play on, and whether it waits: the host tells where its song is and stands still (the button reads Waiting)
         m->setProperty("playing", playing != 0);
         m->setProperty("waits", waits != 0);
+        m->setProperty("chords", chords); // the chord buttons the host presses, a bit for each step
         m->setProperty("tick", double(tick));
         m->setProperty("wheel", wheel);
         tell(m);
@@ -290,10 +308,10 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
 
     RiemannProcessor &synth;
     juce::WebBrowserComponent web;
-    std::array<float, 22> shown{};
+    std::array<float, 23> shown{};
     juce::StringArray grabbed;
     bool ready = false;
-    int lastNotes = -1, lastPlaying = -1, lastWaits = -1, program = -1;
+    int lastNotes = -1, lastPlaying = -1, lastWaits = -1, lastChords = -1, program = -1;
     float lastWheel = -2;
     long long lastTick = -1;
 };

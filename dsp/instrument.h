@@ -97,6 +97,12 @@ class Instrument
         player.on(id, midi, v, synth.seconds());
     }
     void noteOff(const std::string &id, bool force = false) { player.off(id, force); }
+    /** what the chord button for `step` sounds with the knobs as they are now (dsp/player.h) */
+    int handChord(int step, std::array<int, 5> &out)
+    {
+        sync();
+        return player.handChord(step, out);
+    }
     void allOff() { player.allOff(); }
     void play()
     {

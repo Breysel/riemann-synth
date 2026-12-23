@@ -560,6 +560,12 @@ int main()
         CHECK("the wheel under a held A4: " << rest << " Hz, up " << up << ", down " << down << ", back " << back, std::abs(rest - 440) < 3 && std::abs(up - 493.88) < 3 && std::abs(down - 392) < 3 && std::abs(back - rest) < 2);
         CHECK("and it glides: from sample to sample at most " << jump << " (a sine at 494 Hz this loud: " << level * 2 * 3.141592653589793 * 493.88 / 48000 << ")", jump < 1.05 * level * 2 * 3.141592653589793 * 493.88 / 48000);
     }
+    // ---------- the chord buttons (what Chord 1 to 4 press: tests/plugin_tests.cpp) ----------
+    {
+        Player p;
+        p.progression = {1, 1, 4, 4, 6, 6, 7, 7};
+        CHECK("the buttons of 1 1 4 4 6 6 7 7 are 1, 4, 6 and 7, and there is no fifth", p.button(1) == 1 && p.button(2) == 4 && p.button(3) == 6 && p.button(4) == 7 && p.button(5) == 0);
+    }
 
     std::cout << (failures ? "\nFAILED: " + std::to_string(failures) : std::string("\nAll passed.")) << "\n";
     return failures ? 1 : 0;

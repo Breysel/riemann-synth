@@ -92,6 +92,25 @@ class Player
             m += 12 * (set.up + shift);
     }
     bool direct() const { return set.groove == GrooveKind::held || set.groove == GrooveKind::one; }
+    /** the step of the scale behind the n-th chord button on the face (from 1): the progression's steps in order, each
+        once; 0 if there is no such button */
+    int button(int n) const
+    {
+        for (auto at = progression.begin(); at != progression.end(); ++at)
+            if (std::find(progression.begin(), at, *at) == at && --n == 0)
+                return *at;
+        return 0;
+    }
+    /** what the chord button for `step` sounds (web/riemann-synth.js, handChord): what Play sounds for that chord in
+        this groove, Play's stabs an octave higher. Into `out`; how many notes. */
+    int handChord(int step, std::array<int, 5> &out) const
+    {
+        const auto &c = chordNotes(step);
+        const int count = direct() ? std::min(cap, int(c.size())) : 4;
+        for (int i = 0; i < count; ++i)
+            out[size_t(i)] = c[size_t(i)] + 12 * (set.up + shift + (set.groove == GrooveKind::stabs ? 1 : 0));
+        return count;
+    }
     bool playing() const { return play; }
     bool running() const { return clock; }
     int heldCount() const { return int(held.size()); }
@@ -139,6 +158,24 @@ class Player
         held.erase(std::remove_if(held.begin(), held.end(), [&](const Held &h) { return h.id == id; }), held.end());
         if (direct())
             send(Event::off, id, 0, 0, -1);
+    }
+    bool isHeld(const std::string &id) const
+    {
+        return std::any_of(held.begin(), held.end(), [&](const Held &h) { return h.id == id; });
+    }
+    /** lets go of what is held on the face and by the host's chord parameters, latched or not: everything but the
+        host's own notes, whose ids start with "m". False if there was nothing. */
+    bool offHand()
+    {
+        bool any = false;
+        for (size_t i = held.size(); i-- > 0;)
+            if (i < held.size() && held[i].id[0] != 'm')
+            {
+                const std::string id = held[i].id;
+                off(id, true);
+                any = true;
+            }
+        return any;
     }
     void allOff()
     {
@@ -433,10 +470,6 @@ class Player
         double v;
         bool latched; // pressed while Hold was on: only pressing it again (or everything off) lets it go
     };
-    bool isHeld(const std::string &id) const
-    {
-        return std::any_of(held.begin(), held.end(), [&](const Held &h) { return h.id == id; });
-    }
     bool isLatched(const std::string &id) const
     {
         return std::any_of(held.begin(), held.end(), [&](const Held &h) { return h.id == id && h.latched; });
