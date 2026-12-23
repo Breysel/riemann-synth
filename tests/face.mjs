@@ -181,17 +181,18 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
 // ---------- the window in any size (plugin/src/Editor.cpp keeps its shape; the page takes what it gets) ----------
 // The face is laid out once, 988 by 681, and scaled to the viewport. 790 by 545 at 1.5625 is what a tester's window was
 // in Reaper on Windows at 125% (Dec 2026): the right size with a page zoomed once more, cut off at the left and bottom.
-/** the plugin's window with a stand-in that records what the face says; `news` is the state's, and brumm.club answers `answer` */
-const plugin = async ({ width = 988, height = 681, scale = 1, state = {}, answer = null } = {}) => {
+/** the plugin's window with a stand-in that records what the face says; `news` is the state's, and brumm.club answers
+ *  `answer`; `agent` is the web view it takes itself for, `moving` leaves the animations on */
+const plugin = async ({ width = 988, height = 681, scale = 1, state = {}, answer = null, agent = "", moving = false } = {}) => {
   const init = () => {
     const listeners = []; window.__told = [];
     window.__say = (m) => { for (const f of listeners) f(m); };
     window.__JUCE__ = { backend: { emitEvent: (id, m) => window.__told.push(m), addEventListener: (id, f) => { listeners.push(f); return [id, listeners.length]; }, removeEventListener() {} } };
   };
-  const { page, errors, close } = await open(`${server.url}plugin/ui/index.html`, { width, height, scale, init });
+  const { page, errors, close } = await open(`${server.url}plugin/ui/index.html`, { width, height, scale, init: `(${init})();${agent && `Object.defineProperty(navigator, "userAgent", { get: () => ${JSON.stringify(agent)} });`}` });
   const asked = [];
   await page.route((url) => url.hostname !== "127.0.0.1", async (route) => { asked.push({ url: route.request().url(), headers: await route.request().allHeaders() }); if (answer) await answer(route); else await route.abort(); });
-  await page.emulateMedia({ reducedMotion: "reduce" });
+  if (!moving) await page.emulateMedia({ reducedMotion: "reduce" });
   await page.waitForFunction(() => document.querySelector("[data-synth]").synth.zeros);
   await page.evaluate((m) => window.__say(m), { t: "state", p: { shift: 0 }, preset: "pcascade", prog: [1, 6, 3, 7], held: [], hold: false, playing: false, waits: false, version: "0.1.1", ...state });
   const told = () => page.evaluate(() => window.__told.splice(0).filter((m) => m.t !== "hello"));
@@ -296,6 +297,200 @@ for (const [width, height, scale] of [[988, 681, 1], [790, 545, 1.5625], [593, 4
   check("a window that opens on Play waiting says that first, and goes on saying it", /your DAW's play button/.test(a) && /your DAW's play button/.test(await w()), a);
   check("no script error", errors.length === 0 && waiting.errors.length === 0, [...errors, ...waiting.errors].join(" | "));
   await waiting.close();
+}
+
+// ---------- what a host changes under an open window (audit, 23 Dec) ----------
+{
+  const WAITING = /your DAW's play button/, FIRST = /^Play your own notes/;
+  const { page, errors, close, told, say } = await plugin();
+  const line = () => page.evaluate(() => document.querySelector("#rs-status span").textContent), chords = () => page.evaluate(() => [...document.querySelectorAll("[data-chord]")].map((b) => b.textContent).join(" "));
+  const of = (id) => page.evaluate((id) => { const pr = document.querySelector("[data-synth]").synth.presets.find((x) => x.id === id), { arp, ...p } = pr.p; return { say: pr.say, p: { ...p, ...arp } }; }, id);
+  const pad = await of("pad"), glass = await of("glass"), dark = await of("dark"), cascade = await of("pcascade");
+  await say({ t: "params", p: {}, prog: [1, 1, 4, 4] });
+  const undone = await chords();
+  await say({ t: "params", p: { width: 1.3 } });
+  check("Change chords undone in the host, or a project loaded: the buttons are its chords, and a knob it moves leaves them", undone === "Fm7 B♭m7" && await chords() === undone && (await told()).length === 0, undone);
+  await say({ t: "params", p: pad.p, preset: "pad" });
+  check("a preset the host picks before anything was touched leaves the first sentence", FIRST.test(await line()), await line());
+  await page.click("#rs-octUp"); const octave = await line();
+  await say({ t: "params", p: { bright: 5000 }, preset: "pad" });
+  check("a knob the host moves leaves the line under the screen", /octave/.test(octave) && await line() === octave, await line());
+  await say({ t: "params", p: glass.p, preset: "glass" });
+  check("the sentence under the screen follows a preset the host picks", await line() === glass.say, await line());
+  await say({ t: "now", hits: [], notes: 0, playing: true, waits: true, tick: 0, wheel: -1 });
+  await say({ t: "params", p: dark.p, preset: "dark" });
+  const waits = await line();
+  await say({ t: "now", hits: [], notes: 0, playing: true, waits: false, tick: 0, wheel: -1 });
+  check("not over the line that says what Play waits for; the preset's comes after it", WAITING.test(waits) && await line() === dark.say, JSON.stringify([waits, await line()]));
+  check("no script error", errors.length === 0, errors.join(" | "));
+  await close();
+}
+{
+  // a message put away in another window of the same host is gone from this one
+  const text = JSON.stringify({ latest: { version: "0.1.2", url: "https://brumm.club/learn/riemann-synth" }, news: { id: "qb", say: "Something new.", link: "Listen", url: "https://brumm.club/learn/quantum-bass" } });
+  const { page, close, told, say } = await plugin({ state: { news: { ask: false, text, gone: [], none: false } } });
+  const says = () => page.evaluate(() => document.querySelector(".says p")?.childNodes[1].data.trim() ?? "");
+  const seen = [await says()], hear = async (t, news) => { await say({ ...(t === "state" ? { version: "0.1.1", prog: [1, 6] } : {}), t, news: { ask: false, text, none: false, ...news } }); seen.push(await says()); };
+  await hear("news", { gone: ["else"] }); await hear("news", { gone: ["v0.1.2"] }); await hear("state", { gone: ["v0.1.2"] }); await hear("news", { gone: ["v0.1.2"], none: true });
+  check("a message put away in another window, and No more news said there: gone here too, nothing said in its place, nothing told back", seen.join("|") === "Version 0.1.2 is out.|Version 0.1.2 is out.||Something new.|" && (await told()).length === 0 && await page.evaluate(() => document.querySelector("#rs-version").textContent) === "0.1.1", seen.join("|"));
+  await close();
+}
+{
+  // Play calls until something sounds; whoever plays a clip never presses it, and the pulse redraws the window all the while
+  const called = (page) => page.evaluate(() => document.querySelector("#rs-play").matches(".invite"));
+  const now = { t: "now", hits: [], notes: 0, playing: false, waits: true, tick: 0, wheel: -1 };
+  const { page, close, say } = await plugin({ moving: true, state: { waits: true } }), plain = await open(`${server.url}web/index.html`), began = Date.now();
+  for (const [what, p] of [["the window", page], ["the web page", plain.page]]) {
+    const n = await p.evaluate(() => document.querySelector("#rs-play").getAnimations({ subtree: true }).length), cdp = await p.context().newCDPSession(p), seen = [];
+    cdp.on("Tracing.dataCollected", (e) => seen.push(...e.value.map((x) => x.name)));
+    await cdp.send("Tracing.start", { categories: "devtools.timeline", transferMode: "ReportEvents" }); await p.waitForTimeout(1000);
+    const end = new Promise((done) => cdp.once("Tracing.tracingComplete", done)); await cdp.send("Tracing.end"); await end;
+    const painted = seen.filter((x) => x === "Paint").length, frames = seen.filter((x) => x === "FireAnimationFrame").length;
+    check(`${what}: Play's pulse is moved, not painted (${painted} paints in ${frames} frames)`, n >= 2 && frames > 10 && painted <= 3, `${n} animations`);
+  }
+  const ends = {};
+  for (const [what, m] of [["a note of the host's", { ...now, hits: [[60, 0.01, 0.2]], notes: 1 }], ["a note too long gone to show", { ...now, notes: 1 }], ["the song running", { ...now, waits: false }]]) {
+    const w = await plugin({ state: { waits: true } }); await w.say(now); const before = await called(w.page); await w.say(m); ends[what] = [before, await called(w.page)]; await w.close();
+  }
+  check("in the plugin it ends at the host's first note, or when its song runs", Object.values(ends).every(([a, b]) => a && !b), JSON.stringify(ends));
+  await say(now); await page.waitForTimeout(Math.max(0, 7500 - (Date.now() - began))); const late = await called(page);
+  await page.waitForTimeout(Math.max(0, 11000 - (Date.now() - began)));
+  check("with neither it ends after ten seconds; on the web page it goes on", late && !await called(page) && await called(plain.page));
+  await close(); await plain.close();
+}
+{
+  // notes the page learns of too late (hidden for an hour, a stall): no nod, no hop, so coming back costs nothing
+  const { page, close, say } = await plugin({ moving: true, state: { p: { phase: 1, height: 1009, follow: 0, voices: 16 } } });
+  await page.evaluate(() => { window.__moved = 0; const mika = document.querySelector("#rs-mika"), real = Element.prototype.animate; Element.prototype.animate = function (...a) { if (mika.contains(this)) window.__moved++; return real.apply(this, a); }; });
+  const moved = () => page.evaluate(() => { const n = window.__moved; window.__moved = 0; return n; });
+  // A4 at Height 1,009: its primes 2, 3, 5 and 7 come 0.25 to 0.71 s after it starts
+  await say({ t: "now", hits: [...Array.from({ length: 5000 }, (_, i) => [69, -1200 + i * 0.2, 0.1]), [69, -0.3, 1]], notes: 1, playing: false, tick: 0, wheel: -1 });
+  await page.waitForTimeout(900); const old = await moved();
+  await say({ t: "now", hits: [[69, -0.1, 1]], notes: 1, playing: false, tick: 0, wheel: -1 });
+  await page.waitForTimeout(900); const fresh = await moved();
+  check(`5,001 notes learned of too late move nothing; one 0.1 s old is nodded to, and its primes hopped to (${fresh})`, old === 0 && fresh >= 5, JSON.stringify({ old, fresh }));
+  await close();
+}
+
+// ---------- hands the page does not see come up: over another window, or on one the host hides (audit, 23 Dec) ----------
+{
+  const { page, errors, close, told } = await plugin();
+  const at = (sel, y = 0.5) => page.evaluate(([sel, y]) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height * y]; }, [sel, y]);
+  const hidden = (on) => page.evaluate((on) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => on }); document.dispatchEvent(new Event("visibilitychange")); }, on);
+  const hands = [["a knob", '.knob[data-k="width"] .dial', 0.5, (m) => m.t === "drop" && m.k === "width"], ["the screen", "canvas", 0.7, null], ["the corner", ".grip", 0.6, (m) => m.t === "size" && m.k === "drop"], ["a key", '[data-key="4"]', 0.85, (m) => m.t === "off" && m.id === "k64"], ["a chord", '[data-chord="6"]', 0.5, (m) => m.t === "off"]];
+  for (const [what, sel, y, ends] of hands) for (const how of ["the pointer comes back with no button down", "the window is hidden"]) {
+    const [x0, y0] = await at(sel, y);
+    await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move(x0 - 12, y0, { steps: 3 }); await page.waitForTimeout(40);
+    const held = await told();
+    if (how === "the window is hidden") { await hidden(true); await hidden(false); }
+    else await page.evaluate(([sel, x, y]) => document.querySelector(sel).dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 1, pointerType: "mouse", buttons: 0, clientX: x, clientY: y })), [sel, x0 - 12, y0]);
+    const t = await told(), n = await page.evaluate(() => document.querySelector("[data-synth]").synth.state.held.size);
+    await page.mouse.move(x0 - 30, y0, { steps: 3 }); await page.waitForTimeout(40);
+    const after = await told(); await page.mouse.up(); await told();
+    check(`${what} held, and ${how}: it ends there, and the next move does nothing`, held.length > 0 && (!ends || t.some(ends)) && n === 0 && after.length === 0, JSON.stringify({ held: held.length, t, n, after }));
+  }
+  const [x, y] = await at('[data-key="4"]', 0.85);
+  await page.mouse.move(x, y); await page.mouse.down(); await told(); await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  const t = await told(); await page.mouse.up();
+  check("a key held while the window loses the keyboard is let go", t.length === 1 && t[0].t === "off" && t[0].id === "k64", JSON.stringify(t));
+  check("no script error", errors.length === 0, errors.join(" | "));
+  await close();
+}
+
+// ---------- the window is no browser tab ----------
+// A browser's own keys do nothing in it, and what the host should get is left alone. WebView2 has them and passes the host
+// none of its keys; a Mac's web view has none, and gives the host what the page leaves (Cmd+S saves the song).
+for (const [what, agent, taken, left] of [
+  ["Windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0", ["^r", "^p", "^f", "^g", "^s", "^o", "^j", "^h", "^u", "^+", "^-", "^=", "^0", "^R", "F3", "F5", "F7", "~ArrowLeft", "~ArrowRight"], ["^z", "^c", "^a", "^~s", "s", "r", " ", "F1", "F9", "F10", "Escape", "ArrowLeft"]],
+  ["a Mac", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)", ["^r", "^p", "^f", "^g", "^+", "^-", "^=", "^0"], ["*r", "*p", "*f", "*g", "*s", "*o", "*z", "*+", "*-", "*=", "*0", "^*f", "^s", "F3", "F5", "F7", "~ArrowLeft", " "]],
+]) {
+  const { page, close } = await plugin({ agent });
+  const stopped = (keys) => page.evaluate((keys) => keys.filter((k) => !document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k.replace(/^[\^~*]+(?=.)/, ""), ctrlKey: k.length > 1 && k.includes("^"), altKey: k.length > 1 && k.includes("~"), metaKey: k.length > 1 && k.includes("*"), bubbles: true, cancelable: true }))), keys);
+  const a = await stopped(taken), b = await stopped(left);
+  check(`on ${what} the browser's keys do nothing (${taken.join(" ")}), and the host's are left alone (${left.map((k) => (k === " " ? "Space" : k)).join(" ")}; ^ Ctrl, ~ Alt, * Cmd)`, a.length === taken.length && b.length === 0, JSON.stringify({ not: taken.filter((k) => !a.includes(k)), too: b }));
+  await close();
+}
+{
+  const { page, close } = await plugin();
+  const goes = (make) => page.evaluate((make) => document.querySelector(".plate").dispatchEvent(new Function(`return ${make}`)()), make);
+  check("no page menu, no zoom by Ctrl and the wheel; the wheel alone is left", !await goes('new MouseEvent("contextmenu", { bubbles: true, cancelable: true })') && !await goes('new WheelEvent("wheel", { deltaY: 100, ctrlKey: true, bubbles: true, cancelable: true })') && await goes('new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true })'));
+  await page.click("#rs-hold"); const clicked = await page.evaluate(() => document.activeElement === document.body);
+  await page.focus("#rs-hold"); await page.keyboard.press("Enter");
+  check("a clicked button gives the keyboard back, one pressed by the keyboard keeps it", clicked && await page.evaluate(() => document.activeElement.id === "rs-hold"));
+  const wide = () => page.evaluate(() => document.querySelector("canvas").width), was = await wide();
+  await page.evaluate(() => Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => 2 })); await page.waitForTimeout(100);
+  check("dragged to a screen with twice the pixels, the picture is drawn in them", was === 952 && await wide() === 1904, `${was}, ${await wide()}`);
+  await close();
+}
+
+// ---------- by the keyboard and by ear, in the window and on the web page (audit, 23 Dec) ----------
+for (const native of [true, false]) {
+  const what = native ? "the window:" : "the web page:", w = native ? await plugin() : await open(`${server.url}web/index.html`), { page } = w;
+  if (!native) { await page.evaluate(() => document.querySelector("[data-synth]").synth.boot()); await page.click('[data-groove="held"]'); }
+  const held = () => page.evaluate(() => [...document.querySelector("[data-synth]").synth.state.held.values()].map((n) => n.midi).join());
+  // a chord button: down with the key, up with it; with Hold, on and off
+  await page.focus('[data-chord="6"]');
+  const got = [];
+  for (const key of ["Enter", "Space"]) { await page.keyboard.down(key); got.push(await held()); await page.keyboard.down(key); got.push(await held()); await page.keyboard.up(key); got.push(await held()); }
+  await page.focus("#rs-hold"); await page.keyboard.press("Enter"); await page.focus('[data-chord="6"]');
+  await page.keyboard.press("Space"); got.push(await held()); await page.keyboard.press("Space"); got.push(await held());
+  const down = got[0];
+  check(`${what} a chord button plays by Enter and Space as long as it is down, and stays with Hold (${down})`, down.split(",").length >= 4 && got.join("|") === [down, down, "", down, down, "", down, ""].join("|"), got.join("|"));
+  await page.focus("#rs-hold"); await page.keyboard.press("Enter");
+  const names = () => page.evaluate(() => [0, 1, 12].map((k) => document.querySelector(`[data-key="${k}"]`).getAttribute("aria-label")).join());
+  const at = await names(); await page.click("#rs-octUp"); const up = await names(); await page.click("#rs-octDn");
+  check(`${what} a piano key is called by its note, also after the octave switch`, at === "C4,C♯4,C5" && up === "C5,C♯5,C6", `${at} ${up}`);
+  // the presets' list: the keyboard goes in, stays in, and comes back out to the button that opened it
+  const on = () => page.evaluate(() => { const e = document.activeElement; return e.id || e.dataset.pick || e.tagName; }), open_ = () => page.evaluate(() => !document.querySelector("#rs-sheet").hidden), tour = [];
+  await page.focus("#rs-pname"); await page.keyboard.press("Enter"); tour.push(await on());
+  await page.keyboard.press("Shift+Tab"); tour.push(await on()); await page.keyboard.press("Tab"); tour.push(await on());
+  await page.keyboard.press("Tab"); tour.push(await on());
+  await page.keyboard.press("Escape"); tour.push(await on(), await open_());
+  await page.keyboard.press("Enter"); await page.keyboard.press("Tab"); await page.keyboard.press("Enter"); tour.push(await on(), await open_());
+  const [first, last] = await page.evaluate(() => { const p = document.querySelector("[data-synth]").synth.presets; return [p[0].id, [...document.querySelectorAll("[data-pick]")].pop().dataset.pick]; });
+  check(`${what} the presets' list keeps the keyboard until it closes, and gives it back`, tour.join() === ["rs-sheetClose", last, "rs-sheetClose", first, "rs-pname", false, "rs-pname", false].join(), tour.join());
+  if (native) { await page.click("#rs-pname"); await page.click('[data-pick="glass"]'); check(`${what} a preset picked with the mouse leaves the keyboard to the host`, await on() === "BODY", await on()); }
+  check("no script error", w.errors.length === 0, w.errors.join(" | "));
+  await w.close();
+}
+{
+  const { page, close } = await open(`${server.url}web/index.html`);
+  // the letters of the computer's keys on the piano's can be read: 4.5 to 1
+  const ratio = await page.evaluate(() => {
+    const L = (c) => { const [r, g, b] = c.match(/[\d.]+/g).map((x) => x / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const key = document.querySelector(".wk .lt"), a = L(getComputedStyle(key).color), b = L(getComputedStyle(key.parentElement).backgroundColor); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  });
+  check(`the typing letters stand out from their keys, ${ratio.toFixed(2)} to 1`, ratio >= 4.5);
+  // a typed key ends its note by where it sits, whatever it writes by then (Option pressed meanwhile, Shift)
+  await page.evaluate(() => document.querySelector("[data-synth]").synth.boot()); await page.click('[data-groove="held"]');
+  const typed = await page.evaluate(() => { const S = document.querySelector("[data-synth]").synth.state, key = (type, key) => window.dispatchEvent(new KeyboardEvent(type, { key, code: "KeyA" })); key("keydown", "a"); const n = S.held.size; key("keyup", "å"); return [n, S.held.size].join(); });
+  check("a typed note ends when its key comes up, whatever letter it is by then", typed === "1,0", typed);
+  // Hold keeps a key through Play and Stop: lit, and sounding (on a sound that lasts)
+  await page.click("#rs-pname"); await page.click('[data-pick="pad"]'); await page.waitForTimeout(300); await page.click("#rs-play"); await page.click("#rs-hold");
+  const k = await page.locator('[data-key="0"]').boundingBox(); await page.mouse.click(k.x + k.width / 2, k.y + k.height - 6);
+  await page.click("#rs-play"); await page.waitForTimeout(700); await page.click("#rs-play"); await page.waitForTimeout(2500);
+  const kept = await page.evaluate(() => { const S = document.querySelector("[data-synth]").synth.state; return { playing: S.playing, notes: S.notes, lit: document.querySelector('[data-key="0"]').classList.contains("on") }; });
+  check("a key kept by Hold goes on through Play and Stop, lit and sounding", !kept.playing && kept.notes === 1 && kept.lit, JSON.stringify(kept));
+  await close();
+}
+for (const width of [320, 340, 390]) {
+  // the smallest phones: nothing hangs out of its panel, every word fits its button
+  const { page, close } = await open(`${server.url}web/index.html`, { width, height: 700 });
+  const out = await page.evaluate(async () => {
+    await document.fonts.ready; const S = document.querySelector("[data-synth]").synth, bad = new Set();
+    for (const prog of [...Array(8).fill([1, 6, 3, 7]), [1, 4, 6, 7], [1, 7, 6, 5]]) {
+      for (let i = 0; i < 500 && [...new Set(S.state.prog)].join() !== prog.join(); i++) document.querySelector("#rs-change").click();
+      for (const b of ["aOrder", "aRhythm"]) document.querySelector(`#rs-${b}`).click();      // every order and rhythm of the arp comes by
+      for (const b of document.querySelectorAll(".pd button, .knobs button, .pbar button, .tools button")) {
+        if (!b.getClientRects().length || b.matches("[data-key]")) continue;
+        const r = b.getBoundingClientRect(), p = b.closest(".pd, .knobs, .face").getBoundingClientRect(), t = document.createRange(); t.selectNodeContents(b); const w = t.getBoundingClientRect();
+        if (r.right > p.right - 2 || r.left < p.left + 2 || (b.textContent.trim() && !b.matches(".pname") && (w.left < r.left - 0.5 || w.right > r.right + 0.5))) bad.add(`${b.textContent.trim()} ${Math.round(r.left)} to ${Math.round(r.right)}, its words ${Math.round(w.left)} to ${Math.round(w.right)}, in ${Math.round(p.left)} to ${Math.round(p.right)}`);
+      }
+    }
+    return { bad: [...bad], wide: document.documentElement.scrollWidth };
+  });
+  check(`the web page at ${width} pixels: every button inside its panel, every word inside its button`, out.bad.length === 0 && out.wide <= width, JSON.stringify(out));
+  await close();
 }
 
 // ---------- Write to Daniel, and what is new: one small file on brumm.club, asked when the plugin says so ----------
@@ -783,9 +978,10 @@ const lookOf = () => { const y = document.querySelector("[data-synth]").synth; r
 // sound. A probe records the first animation frame each of his moves is in effect. (Before 2 Dec: on the web page 30 ms
 // early, the output's latency left out; in the plugin's window 10 to 20 ms late and as much again either way.)
 const PROBE = `(() => {
-  const T = (window.__T = { notes: [], moves: [] });
+  const T = (window.__T = { notes: [], moves: [], frames: [] });
   const seen = new WeakSet(), raf = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = (cb) => raf((ts) => {
+    if (T.frames[T.frames.length - 1]?.ts !== ts) T.frames.push({ ts, ran: performance.now() });
     cb(ts);
     const mika = document.querySelector("#rs-mika"); if (!mika) return;
     for (const a of mika.getAnimations({ subtree: true })) {
@@ -804,35 +1000,46 @@ const PROBE = `(() => {
       this.port.postMessage = (m, ...r) => {
         if (m?.t === "on" && ctx instanceof AudioContext) {
           const q = 128 / ctx.sampleRate, at = Math.ceil(Math.max(m.at ?? 0, ctx.currentTime) / q - 1e-9) * q, o = ctx.getOutputTimestamp();
-          T.notes.push({ f: m.f, at: o.performanceTime + (at - o.contextTime) * 1000 });
+          T.notes.push({ f: m.f, at: o.performanceTime + (at - o.contextTime) * 1000, told: performance.now() });
         }
         return post(m, ...r);
       };
     }
   };
 })()`;
-/** how far each nod and hop is from its moment, in ms: notes [{ f, at }], the preset's Height, Follow and Phase */
-function inTime(notes, moves, { height, follow, phase }, from, to) {
-  const groups = [];
-  for (const n of [...notes].sort((a, b) => a.at - b.at)) { const g = groups[groups.length - 1]; if (g && n.at <= g.at + 20) g.f = Math.max(g.f, n.f); else groups.push({ at: n.at, f: n.f }); }
+/** How far each nod and hop is from its moment, in ms: notes [{ f, at, told }] (when it is heard, when the face learned of
+ *  it), the browser's own frames [{ ts, ran }], the preset's Height, Follow and Phase. On a busy machine the browser drops
+ *  frames, and nobody can move on one that never came: what the frame a move could be on was itself late, in this same
+ *  run, is taken off (nothing, while the frames come every 60th of a second), and a moment without a frame until the
+ *  face gives it up (a nod after 0.2 s, a hop after 0.1) is not asked for. */
+function inTime(notes, moves, frames, { height, follow, phase }, from, to) {
+  const groups = [], HALF = 1000 / 60 / 2;
+  for (const n of [...notes].sort((a, b) => a.at - b.at)) { const g = groups[groups.length - 1]; if (g && n.at <= g.at + 20) { g.f = Math.max(g.f, n.f); g.told = Math.max(g.told, n.told); } else groups.push({ at: n.at, f: n.f, told: n.told }); }
   const due = { nod: [], hop: [] };
   let last = -1e9;
   groups.forEach((g, i) => {
-    if (g.at - last >= 140) { due.nod.push(g.at); last = g.at; }
+    if (g.at - last >= 140) { due.nod.push({ at: g.at, told: g.told }); last = g.at; }
     const next = groups[i + 1]?.at ?? Infinity, H = follow > 0.5 ? Math.min(Math.max((height * g.f) / 440, 14.134725), 5900) : height;
-    if (phase >= 0.85) for (const p of [2, 3, 5, 7]) { const t = (H * Math.log(p)) / (2 * Math.PI * g.f); if (t < 4 && g.at + t * 1000 < next) due.hop.push(g.at + t * 1000); }
+    if (phase >= 0.85) for (const p of [2, 3, 5, 7]) { const t = (H * Math.log(p)) / (2 * Math.PI * g.f); if (t < 4 && g.at + t * 1000 < next) due.hop.push({ at: g.at + t * 1000, told: g.told }); }
   });
   const out = {};
-  for (const kind of ["nod", "hop"]) {
-    const m = moves.filter((x) => x.kind === kind && x.ts > from && x.ts < to + 100).map((x) => x.ts), d = due[kind].filter((x) => x > from + 50 && x < to - 100);
-    const off = d.map((x) => m.reduce((b, y) => (Math.abs(y - x) < Math.abs(b) ? y - x : b), 1e9));
-    out[kind] = { due: d.length, made: m.filter((y) => y > from + 50 && y < to - 100).length, mean: off.length ? off.reduce((a, b) => a + b, 0) / off.length : 0, worst: off.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), 0), within: off.length ? off.filter((e) => Math.abs(e) <= 15).length / off.length : 0 };
+  for (const [kind, patience] of [["nod", 200], ["hop", 100]]) {
+    const m = moves.filter((x) => x.kind === kind && x.ts > from && x.ts < to + 100).map((x) => x.ts), off = [], late = [];
+    let missed = 0;
+    for (const { at, told } of due[kind]) {
+      if (at <= from + 50 || at >= to - 100) continue;
+      const first = frames.find((f) => f.ts >= at - HALF && f.ran >= told); if (!first || first.ran > at + patience - 10) { missed++; continue; }
+      const e = m.reduce((b, y) => (Math.abs(y - at) < Math.abs(b) ? y - at : b), 1e9), near = Math.min(...frames.map((f) => Math.abs(f.ts - at)));
+      const own = Math.max(0, (e > 0 ? first.ts - at : near) - HALF);
+      late.push(own); off.push(Math.sign(e) * Math.max(0, Math.abs(e) - own));
+    }
+    out[kind] = { due: off.length, missed, made: m.filter((y) => y > from + 50 && y < to - 100).length, mean: off.length ? off.reduce((a, b) => a + b, 0) / off.length : 0, worst: off.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), 0), within: off.length ? off.filter((e) => Math.abs(e) <= 15).length / off.length : 0, frames: [late.filter((x) => x > 1).length, Math.max(0, ...late)] };
   }
   return out;
 }
-// on average within 8 ms, nine in ten within 15 (a frame the browser drops can push one further), none beyond 40
-const fine = (r) => Object.values(r).every((k) => Math.abs(k.mean) <= 8 && k.within >= 0.9 && Math.abs(k.worst) <= 40 && Math.abs(k.made - k.due) <= 1);
-const say = (r) => Object.entries(r).map(([k, v]) => `${k}s ${v.made} of ${v.due}, ${v.mean.toFixed(1)} ms on average, ${Math.round(v.within * 100)}% within 15, at worst ${v.worst.toFixed(1)}`).join("; ");
+// on average within 8 ms, nine in ten within 15, none beyond 40
+const fine = (r) => Object.values(r).every((k) => Math.abs(k.mean) <= 8 && k.within >= 0.9 && Math.abs(k.worst) <= 40 && k.made >= k.due - 1 && k.made <= k.due + k.missed + 1);
+const say = (r) => Object.entries(r).map(([k, v]) => `${k}s ${v.made} of ${v.due}, ${v.mean.toFixed(1)} ms on average, ${Math.round(v.within * 100)}% within 15, at worst ${v.worst.toFixed(1)}${v.frames[0] || v.missed ? `; the browser's own frame late ${v.frames[0]} times, by up to ${v.frames[1].toFixed(0)} ms, and missing ${v.missed} times` : ""}`).join("; ");
 {
   // the web page: Play on Pluck (stabs), notes against when the browser says they are heard
   const { page, errors, close } = await open(`${server.url}web/index.html`, { init: PROBE });
@@ -842,7 +1049,7 @@ const say = (r) => Object.entries(r).map(([k, v]) => `${k}s ${v.made} of ${v.due
   await page.click("#rs-play", { force: true });
   await page.waitForTimeout(8000);
   const T = await page.evaluate(() => ({ ...window.__T, to: performance.now() }));
-  const r = inTime(T.notes, T.moves, set, from, T.to - 300);
+  const r = inTime(T.notes, T.moves, T.frames, set, from, T.to - 300);
   check(`the web page: Mika nods on the notes and hops on the primes as they are heard (${say(r)})`, fine(r) && r.nod.due >= 15 && r.hop.due >= 30, JSON.stringify(r));
   check("no script error", errors.length === 0, errors.join(" | "));
   await close();
@@ -867,15 +1074,18 @@ const say = (r) => Object.entries(r).map(([k, v]) => `${k}s ${v.made} of ${v.due
     const start = performance.now() + 300, beat = 60000 / 124, ahead = 2048 / 48, notes = [], made = [];
     let k = 0, rnd = 7;
     const random = () => ((rnd = (Math.imul(rnd, 1664525) + 1013904223) >>> 0) / 4294967296);
-    const sound = setInterval(() => { while (start + k * beat <= performance.now() + ahead) { const at = start + k * beat, m = k % 2 ? 75 : 72; made.push([m, at]); notes.push({ f: 440 * 2 ** ((m - 69) / 12), at }); k++; } }, 5);
+    const sound = setInterval(() => { while (start + k * beat <= performance.now() + ahead) { const at = start + k * beat, m = k % 2 ? 75 : 72, note = { f: 440 * 2 ** ((m - 69) / 12), at, told: Infinity }; made.push([m, at, note]); notes.push(note); k++; } }, 5);
+    // between the notes it tells where the song is, twice a second (Editor.cpp, timerCallback); those come straight, so the
+    // face knows what the two clocks are apart also where a busy machine holds up every other message
+    const song = setInterval(() => window.__say({ t: "now", hits: [], notes: 1, playing: true, tick: 0, wheel: -1, sent: performance.now() }), 480);
     const tell = setInterval(() => {
       if (!made.length) return;
-      const sent = performance.now(), hits = made.splice(0).map(([m, at]) => [m, (at - sent) / 1000, 0.15]);
-      setTimeout(() => window.__say({ t: "now", hits, notes: 1, playing: true, tick: 0, wheel: -1, sent }), random() * 15);
+      const sent = performance.now(), told = made.splice(0), hits = told.map(([m, at]) => [m, (at - sent) / 1000, 0.15]);
+      setTimeout(() => { for (const [, , note] of told) note.told = performance.now(); window.__say({ t: "now", hits, notes: 1, playing: true, tick: 0, wheel: -1, sent }); }, random() * 15);
     }, 1000 / 120);
-    setTimeout(() => { clearInterval(sound); clearInterval(tell); done({ notes, moves: window.__T.moves, from: start - 100, to: performance.now() - 300 }); }, 8000);
+    setTimeout(() => { for (const t of [sound, song, tell]) clearInterval(t); done({ notes, moves: window.__T.moves, frames: window.__T.frames, from: start - 100, to: performance.now() - 300 }); }, 8000);
   }));
-  const r = inTime(T.notes, T.moves, set, T.from, T.to);
+  const r = inTime(T.notes, T.moves, T.frames, set, T.from, T.to);
   check(`the plugin's window: Mika nods on the plugin's notes and hops on their primes as they are heard (${say(r)})`, fine(r) && r.nod.due > 10 && r.hop.due > 10, JSON.stringify(r));
   // reduced motion keeps him still
   await page.emulateMedia({ reducedMotion: "reduce" });

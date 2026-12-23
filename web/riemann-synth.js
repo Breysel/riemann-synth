@@ -107,6 +107,10 @@
   // nor while its word is being put on the face (applying).
   const NATIVE = window.__JUCE__?.backend ?? null;
   let linked = false, applying = false;
+  // A button that comes up over another window, or while this one is hidden, is not heard of: whatever is dragged or held
+  // by hand ends at the first move without a button (a finger's end is always told), or when the page goes out of sight.
+  const letUp = (e) => e.pointerType === "mouse" && !e.buttons;
+  const onHide = (end) => document.addEventListener("visibilitychange", () => { if (document.hidden) end({}); });
   const tell = (m) => { if (NATIVE && linked && !applying) NATIVE.emitEvent("rs", m); };
   const H_MIN = 14.134725, H_MAX = 6000, TAU = 2 * Math.PI;
   const $ = (s) => root.querySelector(s.replace(/#/g, "#rs-"));        // the face's ids all start rs-, so none meets one of the page's
@@ -372,8 +376,8 @@
   (() => {
     const LET = { 0: "A", 2: "S", 4: "D", 5: "F", 7: "G", 9: "H", 11: "J", 12: "K" }, W = [0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24];
     const B = [[1, 1], [3, 2], [6, 4], [8, 5], [10, 6], [13, 8], [15, 9], [18, 11], [20, 12], [22, 13]];
-    $("#keys").innerHTML = W.map((st) => `<button type="button" class="wk" data-key="${st}"${st > 12 ? " data-hi" : ""} tabindex="-1" aria-label="Key ${st + 1}">${st === 0 ? '<span class="c" data-oct></span>' : LET[st] ? `<span class="lt">${LET[st]}</span>` : ""}</button>`).join("")
-      + B.map(([st, at]) => `<button type="button" class="bk" data-key="${st}"${st > 12 ? " data-hi" : ""} tabindex="-1" style="--at:${at}" aria-label="Key ${st + 1}"></button>`).join("");
+    $("#keys").innerHTML = W.map((st) => `<button type="button" class="wk" data-key="${st}"${st > 12 ? " data-hi" : ""} tabindex="-1">${st === 0 ? '<span class="c" data-oct></span>' : LET[st] ? `<span class="lt">${LET[st]}</span>` : ""}</button>`).join("")
+      + B.map(([st, at]) => `<button type="button" class="bk" data-key="${st}"${st > 12 ? " data-hi" : ""} tabindex="-1" style="--at:${at}"></button>`).join("");
   })();
   function chordsView() {
     const steps = [...new Set(S.prog)];
@@ -444,6 +448,7 @@
       });
       d.addEventListener("pointermove", (e) => {
         if (!drag) return;
+        if (letUp(e)) { end(e); return; }
         const dd = e.clientX - drag.x - (e.clientY - drag.y);
         if (Math.abs(dd) > 3) { drag.moved = true; lastTap = 0; }
         turn(k, drag.pos + (dd * 1000) / drag.px * (e.shiftKey ? 0.15 : 1));
@@ -453,7 +458,8 @@
         const was = drag; drag = null; knobs[k].el.classList.remove("turning"); readoutOff(); tell({ t: "drop", k });
         if (e.pointerType !== "mouse" && KN[k].help) { clearTimeout(helpT); helpT = setTimeout(unhelp, 4000); }
       };
-      d.addEventListener("pointerup", end); d.addEventListener("pointercancel", end); d.addEventListener("lostpointercapture", end);
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) d.addEventListener(type, end);
+      onHide(end);
       d.addEventListener("keydown", (e) => {
         const big = KN[k].map.steps ? 1000 / (KN[k].map.steps - 1) : 100, step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[e.key];
         if (step !== undefined) { e.preventDefault(); turn(k, posOf(k) + (KN[k].map.steps ? Math.sign(step) * big : step * 10)); readoutOff(); }
@@ -624,6 +630,7 @@
 
   // ---------- notes by hand: held straight away, or handed to the groove ----------
   const direct = () => S.groove === "held" || S.groove === "one";
+  const uninvite = () => $("#play").classList.remove("invite");      // Play's pulse: until something sounds (the plugin's window: windowUp)
   const KEY = 0.8;                                        // what a key on the face sends: a groove played from keys this hard sounds as before
   function on(id, midi, v = KEY) {
     if (S.hold && S.held.has(id)) { off(id, true); return; }
@@ -638,7 +645,7 @@
       const at = ctx.currentTime + 0.01, len = S.groove === "stabs" ? 0.2 : 0.18;
       post({ t: "on", id: `h${id}`, f: hz(midi), v, at }); post({ t: "off", id: `h${id}`, at: at + len }); onset(midi, at, len);
     }
-    $("#play").classList.remove("invite");
+    uninvite();
     keysView();
   }
   function off(id, force = false) {
@@ -651,7 +658,7 @@
   function allOff() { S.held.clear(); S.latched.clear(); post({ t: "alloff" }); tell({ t: "alloff" }); keysView(); }
   function keysView() {
     const held = new Set([...S.held.values()].map((n) => n.midi));
-    for (const b of root.querySelectorAll("[data-key]")) b.classList.toggle("on", held.has(S.octave + +b.dataset.key));
+    for (const b of root.querySelectorAll("[data-key]")) { const m = S.octave + +b.dataset.key; b.classList.toggle("on", held.has(m)); b.setAttribute("aria-label", noteName(m)); }
     for (const b of root.querySelectorAll("[data-chord]")) b.setAttribute("aria-pressed", String(chordHeld(+b.dataset.chord)));
     const lab = root.querySelector("[data-oct]"); if (lab) lab.textContent = noteName(S.octave);
   }
@@ -743,7 +750,7 @@
   function playView() {
     const waiting = S.playing && S.waits;
     $("#playLbl").textContent = waiting ? "Waiting" : S.playing ? "Stop" : "Play"; $("#play").setAttribute("aria-pressed", String(S.playing));
-    if (S.playing) $("#play").classList.remove("invite");
+    if (S.playing) uninvite();
     if (!S.playing || waiting) for (const b of root.querySelectorAll("[data-chord]")) b.classList.remove("now");
     if (waiting && said.text !== WAITING) status(WAITING, "ok", true);
     else if (!waiting && said.text === WAITING) status(sayPreset(), "ok", true);
@@ -757,7 +764,7 @@
   async function play() {
     if (NATIVE) { S.playing = true; tell({ t: "play" }); playView(); return; }
     const lbl = $("#playLbl");
-    lbl.textContent = "…"; $("#play").classList.remove("invite");
+    lbl.textContent = "…"; uninvite();
     if (!(await boot())) { lbl.textContent = "Play"; return; }
     S.playing = true; S.clock = false; startClock();
     lbl.textContent = "Stop"; $("#play").setAttribute("aria-pressed", "true");
@@ -783,17 +790,19 @@
   // ---------- pointers: keys sound while a finger is on them and follow it; chords hold while pressed ----------
   const fingers = new Map(), syn = $("#syn");
   const keyAt = (e) => { const el = document.elementFromPoint(e.clientX, e.clientY); return el && el.closest ? el.closest("[data-key]") : null; };
+  const pressChord = (finger, st) => {
+    boot();
+    if (S.hold) { const was = chordHeld(st); allOff(); if (!was) chordOn(st); }
+    else { fingers.set(finger, `chord${st}`); chordOn(st); }
+  };
   syn.addEventListener("pointerdown", (e) => {
     const key = e.target.closest("[data-key]"), chord = e.target.closest("[data-chord]");
     if (key) { e.preventDefault(); boot(); const m = S.octave + +key.dataset.key, id = `k${m}`; fingers.set(e.pointerId, id); on(id, m); }
-    else if (chord) {
-      e.preventDefault(); boot(); const st = +chord.dataset.chord;
-      if (S.hold) { const was = chordHeld(st); allOff(); if (!was) chordOn(st); }
-      else { fingers.set(e.pointerId, `chord${st}`); chordOn(st); }
-    }
+    else if (chord) { e.preventDefault(); pressChord(e.pointerId, +chord.dataset.chord); }
   });
   syn.addEventListener("pointermove", (e) => {
     const id = fingers.get(e.pointerId);
+    if (id && letUp(e)) { lift(e); return; }
     if (!id || !id.startsWith("k") || S.hold) return;
     const key = keyAt(e), next = key ? `k${S.octave + +key.dataset.key}` : null;
     if (next && next !== id) { off(id); fingers.set(e.pointerId, next); on(next, S.octave + +key.dataset.key); }
@@ -815,6 +824,13 @@
     });
   };
   window.addEventListener("pointerup", lift); window.addEventListener("pointercancel", lift);
+  // a chord button with the keyboard on it: Enter or Space is a finger too
+  const presses = (e) => e.key === "Enter" || e.key === " ";
+  syn.addEventListener("keydown", (e) => {
+    const chord = e.target.closest("[data-chord]"); if (!chord || !presses(e)) return;
+    e.preventDefault(); if (!e.repeat && !fingers.has("typed")) pressChord("typed", +chord.dataset.chord);
+  });
+  window.addEventListener("keyup", (e) => { if (presses(e)) lift({ pointerId: "typed", type: "pointerup" }); });
   for (const type of ["touchend", "click"]) window.addEventListener(type, () => { if (ctx && ctx.state !== "running") ctx.resume(); }, { passive: true });
   syn.addEventListener("contextmenu", (e) => { if (e.target.closest("[data-key], [data-chord], .dial")) e.preventDefault(); });
 
@@ -832,18 +848,20 @@
     boot(); on(id, S.octave + s);
   });
   window.addEventListener("keyup", (e) => { const id = typed.get(e.code); if (id) { typed.delete(e.code); off(id); } });
-  // A window that loses the keyboard or goes out of sight never sees the key or the finger come up: every note held by
-  // hand ends there, unless Hold keeps it.
+  // A window that loses the keyboard or goes out of sight: every note held by hand ends there, unless Hold keeps it.
   const letGo = () => { typed.clear(); fingers.clear(); if (!S.hold) for (const id of [...S.held.keys()]) off(id); };
   window.addEventListener("blur", letGo);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) letGo(); });
+  onHide(letGo);
   if (NATIVE) {
-    // the plugin's window is no browser tab: no page menu, no zoom, no reload, and a clicked button doesn't keep the keyboard
+    // The plugin's window is no browser tab: no page menu, no zoom, no reload, and a clicked button doesn't keep the
+    // keyboard. WebView2 also saves, prints, finds, opens files, downloads, history and a text cursor (F7) by its own keys,
+    // and passes the host none; a Mac's web view gives the host what the page leaves, so Cmd and the F keys are never taken.
+    const MAC = /Mac/.test(navigator.userAgent), CTRL = [..."rpfg+-=0", ...(MAC ? "" : "sojhu")];
     window.addEventListener("contextmenu", (e) => e.preventDefault());
     window.addEventListener("wheel", (e) => { if (e.ctrlKey || e.metaKey) e.preventDefault(); }, { passive: false });
     window.addEventListener("keydown", (e) => {
-      const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
-      if (k === "f5" || (mod && ["r", "p", "f", "g", "+", "-", "=", "0"].includes(k)) || (e.altKey && (k === "arrowleft" || k === "arrowright"))) e.preventDefault();
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey && !e.altKey && !e.metaKey && CTRL.includes(k)) || (!MAC && (["f3", "f5", "f7"].includes(k) || (e.altKey && ["arrowleft", "arrowright"].includes(k))))) e.preventDefault();
     });
     window.addEventListener("click", (e) => { if (e.detail > 0 && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur(); });
   }
@@ -952,12 +970,21 @@
     }
     sheet.hidden = false; $("#sheetClose").focus();
   }
+  // the keyboard stays in the list while it is open, and goes back to the button that opened it
+  const closeList = () => { const back = sheet.contains(document.activeElement); sheet.hidden = true; if (back) $("#pname").focus({ preventScroll: true }); };
   sheet.addEventListener("click", (e) => {
     const pick = e.target.closest("[data-pick]");
-    if (pick) { sheet.hidden = true; preset(pick.dataset.pick); return; }
-    if (e.target === sheet || e.target.closest("#rs-sheetClose")) sheet.hidden = true;
+    if (pick) { closeList(); preset(pick.dataset.pick); return; }
+    if (e.target === sheet || e.target.closest("#rs-sheetClose")) closeList();
   });
-  window.addEventListener("keydown", (e) => { if (e.key === "Escape" && !sheet.hidden) sheet.hidden = true; });
+  window.addEventListener("keydown", (e) => {
+    if (sheet.hidden) return;
+    if (e.key === "Escape") closeList();
+    else if (e.key === "Tab") {
+      const all = [...sheet.querySelectorAll("button")], first = all[0], last = all[all.length - 1];
+      if (document.activeElement === (e.shiftKey ? first : last)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+    }
+  });
 
   // ---------- the screen ----------
   const cv = $("#scr"), g = cv.getContext("2d");
@@ -1145,6 +1172,7 @@
   });
   cv.addEventListener("pointermove", (e) => {
     if (!sdrag || e.pointerId !== sdrag.id) return;
+    if (letUp(e)) { sEnd(e); return; }
     const dx = (e.clientX - sdrag.x) / scale;
     if (!sdrag.moved && Math.abs(dx) < 4) return;
     if (!sdrag.moved) { sdrag.moved = true; try { cv.setPointerCapture(e.pointerId); } catch { /* fine */ } status(KN.height.help, "help"); }
@@ -1158,7 +1186,7 @@
     }
     sdrag = null; readoutOff();
   };
-  cv.addEventListener("pointerup", sEnd); cv.addEventListener("pointercancel", sEnd);
+  cv.addEventListener("pointerup", sEnd); cv.addEventListener("pointercancel", sEnd); onHide(() => sEnd({ pointerId: sdrag?.id }));
 
   // ---------- Mika: as in Beat + Bass, a squash for the beat and a hop of the hat ----------
   // A nod and a hop are each anchored to the moment they follow (a note heard, a prime arriving), not to the frame the
@@ -1172,8 +1200,11 @@
     if (at !== undefined) a.startTime = Math.max(at - frameLen / 2, nowA() - 0.06) * 1000;
     return a;
   }
+  // A note learned of more than OLD seconds late (the page was hidden or stalled: a tab back after an hour has thousands)
+  // moves nothing.
+  const OLD = 0.2;
   function nod(at) {
-    if (calm.matches || at - lastNod < 0.14) return; lastNod = at;
+    if (calm.matches || at < nowA() - OLD || at - lastNod < 0.14) return; lastNod = at;
     anchored(mika, [{ transform: "translateY(2px) scale(1.06,.93)" }, { transform: "none" }], 200, at);
   }
   let tipT = 0;
@@ -1224,12 +1255,14 @@
     });
     grip.addEventListener("pointermove", (e) => {
       if (!from) return;
+      if (letUp(e)) { end(); return; }
       // the corner goes to the point on the window's diagonal nearest the pointer; one word a frame is enough
       by = 1 + ((e.screenX - from.x) * from.w + (e.screenY - from.y) * from.h) / (from.w ** 2 + from.h ** 2);
       if (!frame) frame = requestAnimationFrame(send);
     });
     const end = () => { if (!from) return; from = null; if (frame) { cancelAnimationFrame(frame); send(); } tell({ t: "size", k: "drop" }); };
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) grip.addEventListener(type, end);
+    onHide(end);
     grip.addEventListener("dblclick", () => tell({ t: "size", k: "normal" }));
     grip.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") unhelp(); });
     root.append(grip);
@@ -1283,9 +1316,10 @@
     if (m.news) { const row = document.createElement("div"); row.append(link, stop); box.append(row); } else p.append(" ", link);
     says.append(box); $(".tools").append(says);
   }
-  async function heardNews({ ask, text, gone: put, none }) {
+  async function heardNews({ ask, text, gone: put, none }, opened) {
     for (const id of Array.isArray(put) ? put : []) gone.add(id);
     noNews ||= !!none;
+    if (!opened) { if (saying !== newsIn(text)?.id) bubble(null); return; }      // put away in another window of this host: here too, and nothing new said
     if (asking) return;
     // once per window: after no answer, or a 503, the next window that opens tries again
     if (ask && !asked) { asked = asking = true; const fresh = await askClub(); asking = false; tell({ t: "asked", text: fresh }); text = fresh || text; }
@@ -1300,13 +1334,13 @@
     const asks = document.createElement("p");
     asks.append("When its window opens, the plugin asks brumm.club whether there is a new version or news. It sends nothing about you or your music. ", opens("Privacy", "https://brumm.club/privacy#plugin-news")); $("#explain").append(asks);
     gripCorner();
+    setTimeout(uninvite, 10000);                            // whoever plays a clip never presses Play: it does not call for good (fromPlugin ends it sooner)
     fit(); window.addEventListener("resize", fit);
     // focus, keys and wheels find nothing to scroll (plugin/ui/index.html); whatever still does is put back
     window.addEventListener("scroll", (e) => { const el = e.target === document ? document.scrollingElement : e.target; if (el && !el.matches(".explain, .sheet > div") && (el.scrollLeft || el.scrollTop)) el.scrollTo(0, 0); }, true);
     NATIVE.addEventListener("rs", (m) => {
-      if (m.t !== "state") return;
-      version = String(m.version ?? ""); $("#version").textContent = version;
-      if (m.news) heardNews(m.news);
+      if (m.t === "state") { version = String(m.version ?? ""); $("#version").textContent = version; }
+      if (m.news) heardNews(m.news, m.t === "state");
     });
   }
 
@@ -1324,7 +1358,7 @@
     while (S.onsets.length && S.onsets[0].at <= now + 0.005) {
       const o = S.onsets.shift();
       if (o.at > S.show.at + 0.02) {
-        S.show = { midi: o.midi, at: o.at }; primeDone = new Set();
+        S.show = { midi: o.midi, at: o.at }; primeDone = new Set(o.at < now - OLD ? [2, 3, 5, 7] : []);
         for (const a of hops) if (a.startTime > o.at * 1000) a.cancel();      // a prime of the last note, after this one began
         hops = [];
       }
@@ -1394,17 +1428,19 @@
           else if (k === "hold") holdView(+v);
           else { P[k] = v; if (k === "height") S.height = v; }
         }
+        if (m.prog?.length) { S.prog = m.prog; chordsView(); }     // also alone: the host undid Change chords, or loaded a project
         if (m.t === "state") {
-          if (m.prog?.length) S.prog = m.prog;
           holdView(m.hold);
           S.held = new Map((m.held ?? []).map(([id, midi, v]) => [id, { midi, v }])); S.latched = new Set(S.hold ? S.held.keys() : []);
           S.playing = !!m.playing; S.waits = !!m.waits;
-          chordsView(); playView();
+          playView();
         }
+        const picked = m.t === "params" && m.preset !== S.last && byId(m.preset);
         if (m.preset !== undefined && byId(m.preset)) { S.last = m.preset; S.base = Object.fromEntries(Object.keys(KN).map((k) => [k, byId(m.preset).p[k]])); }
         S.preset = isPreset(byId(S.last)) ? S.last : "";
         presetView(); grooveView(); allKnobs(); keysView(); dirty = true;
         if (m.t === "state") { linked = true; status(S.playing && S.waits ? WAITING : touched ? sayPreset() : FIRST, "ok", true); }
+        else if (picked && said.text !== WAITING && said.text !== FIRST) status(picked.say, "ok", true);
       } else if (m.t === "now") {
         // the notes that started since the last word, and where the plugin is
         // `sent` is the plugin's clock: the fastest message of the last 3 s shows what the two clocks are apart, and
@@ -1417,6 +1453,7 @@
         }
         for (const [midi, wait, len] of m.hits ?? []) onset(midi, undefined, len, nowA() - late + wait);
         S.notes = m.notes;
+        if (S.notes > 0 || m.hits?.length || (S.waits && !m.waits)) uninvite();      // the host plays, or its song runs
         if (S.down !== (m.chords ?? 0)) { S.down = m.chords ?? 0; keysView(); }
         if (S.playing !== !!m.playing || S.waits !== !!m.waits) { S.playing = !!m.playing; S.waits = !!m.waits; playView(); }
         if (m.wheel > 0 && Math.abs(m.wheel - S.height) > 1e-6) { tip(m.wheel > S.height ? 1 : -1); S.height = m.wheel; S.preset = ""; S.auto = performance.now() + 900; presetView(); knobView("height"); }

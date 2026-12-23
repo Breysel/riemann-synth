@@ -23,6 +23,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         setResizeLimits(juce::roundToInt(WIDE * 0.6), juce::roundToInt(HIGH * 0.6), WIDE * 2, HIGH * 2);
         resizeTo(remembered.scale());
         web.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
+        synth.progression.reserve(8); // the timer reads it: a host that loads a project on another thread then only overwrites it
         shown = synth.positions();
         riemann::Shown old;
         while (synth.hits.pop(old)) // notes from before this window opened
@@ -125,12 +126,10 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         m->setProperty("t", "state");
         m->setProperty("p", synth.settings());
         m->setProperty("preset", juce::String(riemann::presets()[size_t(synth.program.load())].id));
-        juce::Array<juce::var> steps, held;
-        for (int s : synth.progression)
-            steps.add(s);
+        juce::Array<juce::var> held;
         for (auto &[id, midi, v] : synth.faceHeld)
             held.add(juce::Array<juce::var>{juce::String(id), midi, v});
-        m->setProperty("prog", steps);
+        m->setProperty("prog", chords());
         m->setProperty("held", held);
         m->setProperty("hold", synth.holding());
         m->setProperty("playing", synth.playing());
@@ -140,7 +139,18 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         m->setProperty("news", news());
         tell(m);
         shown = synth.positions();
+        saidAway = putAways;
         ready = true;
+    }
+
+    /** the chords as the plugin has them, from now on the ones the face shows */
+    juce::var chords()
+    {
+        shownChords = synth.progression;
+        juce::Array<juce::var> steps;
+        for (int s : shownChords)
+            steps.add(s);
+        return steps;
     }
 
     /** what the page needs to say what is new: whether to ask brumm.club, the last answer, and what the player put away */
@@ -184,10 +194,11 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         }
         else if (t == "asked")
             LastAnswer::inThisHost().keep(m["text"].toString());
-        else if (t == "gone")
-            remembered.putAway(m["id"].toString());
-        else if (t == "nonews")
-            remembered.stopNews();
+        else if (t == "gone" || t == "nonews")
+        {
+            t == "gone" ? remembered.putAway(m["id"].toString()) : remembered.stopNews();
+            ++putAways; // the other windows of this host hear of it (timerCallback)
+        }
         else if (t == "open")
         {
             if (const juce::String url = m["url"].toString(); Settings::mayOpen(url))
@@ -323,8 +334,13 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
                 for (auto &s : *list) // a chord is a step of the scale, 1 to 7, and there are at most eight
                     if ((s.isInt() || s.isInt64() || s.isDouble()) && double(s) >= 1 && double(s) <= 7 && steps.size() < 8)
                         steps.push_back(int(s));
-            if (!steps.empty())
+            if (!steps.empty() && steps != synth.progression)
+            {
                 synth.setChords(steps);
+                shownChords = steps;
+                // no parameter moved: the host learns here that there is something to save, and to undo
+                synth.updateHostDisplay(juce::AudioProcessorListener::ChangeDetails{}.withNonParameterStateChanged(true));
+            }
         }
         // The face already shows what it just set: only those count as shown. (Taking everything as shown here
         // swallowed what the host had moved meanwhile, and the face kept the old value.)
@@ -363,8 +379,16 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         if (!ready)
             return;
         letGo();
+        if (saidAway != putAways)
+        {
+            saidAway = putAways;
+            auto *m = new juce::DynamicObject();
+            m->setProperty("t", "news");
+            m->setProperty("news", news());
+            tell(m);
+        }
         const auto now = synth.positions();
-        if (now != shown)
+        if (now != shown || synth.progression != shownChords) // the chords: a host's undo, or a project loaded under the open window
         {
             const juce::var all = synth.settings();
             auto *p = new juce::DynamicObject();
@@ -378,6 +402,8 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             auto *m = new juce::DynamicObject();
             m->setProperty("t", "params");
             m->setProperty("p", juce::var(p));
+            if (synth.progression != shownChords)
+                m->setProperty("prog", chords());
             if (const int pr = synth.program.load(); pr != program)
             {
                 program = pr;
@@ -420,6 +446,9 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     RiemannProcessor &synth;
     juce::WebBrowserComponent web;
     std::array<float, 23> shown{};
+    std::vector<int> shownChords;
+    static inline int putAways = 0; // how often a message was put away, in all windows of this host
+    int saidAway = 0;
     juce::StringArray grabbed;
     bool ready = false;
     // the window: its natural size, what the computer remembers of it, and where a resize stands
