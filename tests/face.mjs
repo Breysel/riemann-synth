@@ -408,6 +408,17 @@ for (const [width, height, scale] of [[988, 681, 1], [790, 545, 1.5625], [593, 4
   await close();
 }
 
+// ---------- Change chords changes them ----------
+{
+  const { page, close, told } = await plugin();
+  // the plugin's chords are a list of its own: the same ones picked again are no change (one press in 14 did nothing)
+  await page.evaluate(() => { window.__say({ t: "params", p: {}, prog: [1, 6, 3, 7] }); let n = 0; window.__random = Math.random; Math.random = () => [0.01, 0.01, 0.99][n++] ?? 0.99; });
+  await page.click("#rs-change"); const other = await told();
+  await page.evaluate(() => { Math.random = window.__random; });
+  check("Change chords never picks the ones the plugin has now", other.length === 1 && other[0].t === "prog" && other[0].steps.join() !== "1,6,3,7", JSON.stringify(other));
+  await close();
+}
+
 // ---------- the window is no browser tab ----------
 // A browser's own keys do nothing in it, and what the host should get is left alone. WebView2 has them and passes the host
 // none of its keys; a Mac's web view has none, and gives the host what the page leaves (Cmd+S saves the song).

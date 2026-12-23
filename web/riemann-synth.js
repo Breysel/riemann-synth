@@ -891,7 +891,7 @@
     switch (b.id.slice(3)) {
       case "play": if (S.playing) stop(); else play(); break;
       case "change": {
-        let next = S.prog; while (next === S.prog) next = PROGRESSIONS[Math.floor(Math.random() * PROGRESSIONS.length)];
+        let next = S.prog; while (next.join() === S.prog.join()) next = PROGRESSIONS[Math.floor(Math.random() * PROGRESSIONS.length)];
         for (const id of [...S.held.keys()]) if (id[0] === "c") off(id, true);
         S.prog = next; chordsView(); keysView(); tell({ t: "prog", steps: next });
         break;
