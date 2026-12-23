@@ -4,7 +4,7 @@
 // (evaluateJavascript, then window.__JUCE__.backend.emitEvent("rs", ...)), so they take the face's own path; where it
 // matters the page's own controls are worked (a key pressed, a knob turned by its arrow keys).
 //
-//   window-stress [--checks=1,2,3,4,5] [--cycles=200] [--idle=120] [--pairs=12] [--seed=1] [--budget=570]
+//   window-stress [--checks=1,2,3,4,5,6] [--cycles=200] [--idle=120] [--pairs=12] [--seed=1] [--budget=570]
 //                 [--shots=DIR] [--allow=id,id] [--only=id,id] [--skip=id,id] [--raw]
 //
 // One line per check: PASS, FAIL or KNOWN (a failure named in --allow), with its numbers; the exit code is 1 if a
@@ -51,6 +51,8 @@ const int REF = presetAt("pad");      // Supersaw pad: groove Held, decay "holds
 const int OTHER = presetAt("trance"); // Trance arp: another groove, for the second instance and a host's program change
 const int BELL = presetAt("glass");   // Glass bell
 
+const char *const NOTHING_NEW = R"({"latest":{"version":"0.0.1"}})"; // kept from the start, so that no window asks the real brumm.club
+
 double ms() { return juce::Time::getMillisecondCounterHiRes(); }
 void sleepMs(double t)
 {
@@ -61,7 +63,7 @@ void sleepMs(double t)
 // ---------- the run's settings and results ----------
 struct Args
 {
-    std::set<int> checks{1, 2, 3, 4, 5};
+    std::set<int> checks{1, 2, 3, 4, 5, 6};
     int cycles = 200, idle = 120, pairs = 12, budget = 570;
     unsigned seed = 1;
     juce::String shots;
@@ -1219,8 +1221,10 @@ void checkMessages(Plugin &a)
         a.sound->paused = true;
         sleepMs(50);
         // 300 taps on the face's keys, each let go 2 ms later, 5 ms apart: 600 messages for the sound while it is not running
-        js(a, "(() => {" + E + "let i = 0; const tap = () => { const id = 'k' + (48 + (i % 24)), midi = 48 + (i % 24); E({ t: 'on', id, midi, v: 0.8 }); setTimeout(() => E({ t: 'off', id }), 2); if (++i < 300) setTimeout(tap, 5); }; tap(); return 'ok'; })()");
-        sleepMs(2500);
+        js(a, "(() => {" + E + "window.__tapped = 0; let i = 0; const tap = () => { const id = 'k' + (48 + (i % 24)), midi = 48 + (i % 24); E({ t: 'on', id, midi, v: 0.8 }); setTimeout(() => { E({ t: 'off', id }); ++window.__tapped; }, 2); if (++i < 300) setTimeout(tap, 5); }; tap(); return 'ok'; })()");
+        for (int i = 0; i < 100 && (i < 15 || int(js(a, "window.__tapped").value) < 300); ++i) // a busy machine's page takes longer than 1.5 s
+            sleepMs(100);
+        sleepMs(200);
         a.sound->take();
         a.sound->paused = false;
         sleepMs(60);
@@ -1515,11 +1519,213 @@ void checkTwo(Plugin &p1, Plugin &p2)
             ++wrongPreset;
         mism += mismatches(x).size();
     }
+    // a message put away in one window is gone from the other, and nothing else is said there in its place
+    if (wanted("5.put-away"))
+    {
+        LastAnswer::inThisHost().keep(R"({"latest":{"version":"99.0","url":"https://brumm.club/x"},"news":{"id":"later","say":"Something new.","link":"Listen","url":"https://brumm.club/y"}})");
+        auto says = [](Plugin &p) { return js(p, "document.querySelector('.says p')?.childNodes[1].data ?? ''").value.toString().trim(); };
+        emit(p1, "E({ t: 'hello' })");
+        emit(p2, "E({ t: 'hello' })");
+        sleepMs(500);
+        const auto before = says(p1), before2 = says(p2);
+        js(p1, "document.querySelector('.says .x')?.click()");
+        sleepMs(500);
+        const auto after = says(p1), after2 = says(p2);
+        result("5.put-away", before == "Version 99.0 is out." && before2 == before && after.isEmpty() && after2.isEmpty(), "both windows say \"" + before + "\" and \"" + before2 + "\"; put away in the first: \"" + after + "\" and \"" + after2 + "\"");
+        LastAnswer::inThisHost().keep(NOTHING_NEW);
+    }
     const auto h1 = health(p1, p1.sound->take(), true), h2 = health(p2, p2.sound->take(), true);
     shutEditor(p1);
     shutEditor(p2);
     result("5.two-instances", linkFails == 0 && crossNotes == 0 && crossKnobs == 0 && wrongPreset == 0 && mism == 0 && h1.ok(true) && h2.ok(true),
            juce::String(args.pairs) + " alternations with both open between: link failures " + juce::String(linkFails) + ", notes on the wrong instance " + juce::String(crossNotes) + ", knobs on the wrong one " + juce::String(crossKnobs) + ", wrong preset shown " + juce::String(wrongPreset) + ", settings shown wrong " + juce::String(mism) + "; A: " + h1.text() + "; B: " + h2.text());
+}
+
+// ======================================================================================================================
+// 6. the window's size, in hosts that each treat it their own way, and the chords a host changes under it
+/** A host's frame as JUCE's VST3 wrapper meets one: the editor takes a size, the host answers with the frame it gives,
+    and the editor gets that, in shape (setBoundsConstrained). */
+class HostFrame : public juce::Component, private juce::Timer
+{
+  public:
+    struct Manner
+    {
+        const char *id, *what;
+        bool follows = true;
+        int lag = 0, widest = 100000, off = 0; // ms until it answers; the widest it gives; pixels it adds by its own rounding
+    };
+    HostFrame(juce::AudioProcessorEditor &e, const Manner &m) : ed(e), manner(m)
+    {
+        addAndMakeVisible(ed);
+        ed.setTopLeftPosition(0, 0);
+        setSize(ed.getWidth(), ed.getHeight());
+        addToDesktop(juce::ComponentPeer::windowHasTitleBar);
+        setTopLeftPosition(0, 0);
+        setVisible(true);
+    }
+    ~HostFrame() override { removeChildComponent(&ed); }
+    /** the host's own word: the player drags its frame, or it answers the editor */
+    void give(int w, int h)
+    {
+        const juce::ScopedValueSetter<bool> mine(giving, true);
+        ed.setBoundsConstrained({0, 0, w, h});
+        setSize(w, h);
+    }
+    int asks = 0; // how often the editor wanted another size
+
+  private:
+    void childBoundsChanged(juce::Component *) override
+    {
+        if (giving)
+            return;
+        ++asks;
+        if (!manner.follows)
+            return;
+        if (manner.lag == 0)
+            answer();
+        else if (!isTimerRunning())
+            startTimer(manner.lag);
+    }
+    void timerCallback() override
+    {
+        stopTimer();
+        answer();
+    }
+    void answer()
+    {
+        const int w = juce::jmin(ed.getWidth(), manner.widest) + manner.off;
+        give(w, w == ed.getWidth() ? ed.getHeight() : juce::roundToInt(w * 681.0 / 988));
+    }
+    juce::AudioProcessorEditor &ed;
+    const Manner manner;
+    bool giving = false;
+};
+
+void checkHosts(Plugin &p)
+{
+    step("6. the window in hosts");
+    std::unique_ptr<HostFrame> frame;
+    struct Seen
+    {
+        int w = 0, h = 0, fw = 0, fh = 0, asks = 0, page = 0;
+        double kept = 0;
+        juce::String text() const { return juce::String(w) + "x" + juce::String(h) + " in " + juce::String(fw) + "x" + juce::String(fh) + (page == w ? "" : ", the page " + juce::String(page)) + ", remembered " + num(kept, 3); }
+        /** in its shape, all of it inside the host's frame, the page as large as it is */
+        bool whole() const { return std::abs(h - w * 681.0 / 988) <= 1.5 && w <= fw + 2 && h <= fh + 2 && page == w; }
+        bool like(int wide, int wish = 0) const { return std::abs(w - wide) <= 1 && std::abs(kept - (wish ? wish : w) / 988.0) < 0.004; }
+    };
+    auto look = [&] {
+        Seen s;
+        for (int i = 0; i < 20 && (i == 0 || s.page != s.w); ++i) // the page is told of a new size a little after the window has it
+        {
+            if (i > 0)
+                sleepMs(100);
+            const int page = int(js(p, "innerWidth").value);
+            onMsg([&] { s = {p.editor->getWidth(), p.editor->getHeight(), frame->getWidth(), frame->getHeight(), frame->asks, page, Settings().scale()}; });
+        }
+        return s;
+    };
+    auto open = [&](const HostFrame::Manner &m, int w = 0, int h = 0) { // w, h: a size the host gives it straight away
+        const double t0 = ms();
+        onMsg([&] {
+            createEditor(p);
+            frame = std::make_unique<HostFrame>(*p.editor, m);
+            if (w > 0)
+                frame->give(w, h);
+        });
+        return waitLinked(p, t0, 15000).linked;
+    };
+    auto shut = [&] {
+        onMsg([&] {
+            frame.reset();
+            closeEditor(p);
+        });
+    };
+    /** the corner dragged to this scale of the natural size, as the page does it, a word a frame, then left alone */
+    auto drag = [&](double to) {
+        js(p, "(() => {" + E + "window.__dragged = 0; const from = innerWidth / 988; let i = 0; E({ t: 'size', k: 'grab' }); const t = setInterval(() => { E({ t: 'size', k: 'to', v: 1 + (" + juce::String(to) + " / from - 1) * ++i / 20 }); if (i === 20) { clearInterval(t); E({ t: 'size', k: 'drop' }); window.__dragged = 1; } }, 16); })()");
+        for (int i = 0; i < 100 && int(js(p, "window.__dragged").value) != 1; ++i)
+            sleepMs(50);
+        sleepMs(1500); // the window counts as settled after 0.6 s without a change
+    };
+    // the largest this screen allows, by the plugin's own rule (Editor.cpp, largest)
+    int most = 0;
+    onMsg([&] {
+        const auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
+        most = juce::roundToInt(988 * juce::jlimit(0.6, 2.0, juce::jmin(area.getWidth() / 988.0, (area.getHeight() - 44) / 681.0)));
+    });
+    const HostFrame::Manner manners[] = {{"6.follows", "a host that follows at once"}, {"6.lags", "one that follows 300 ms late", true, 300}, {"6.rounds", "one that gives a pixel more", true, 0, 100000, 1}, {"6.caps", "one that gives 850 wide at most", true, 0, 850}, {"6.refuses", "one that keeps its frame", false}};
+    for (const auto &m : manners)
+    {
+        if (!wanted(m.id))
+            continue;
+        onMsg([] { Settings().setScale(1); });
+        const bool linked = open(m);
+        sleepMs(400);
+        const auto first = look();
+        drag(0.8);
+        const auto small = look();
+        // refused or capped: as large as the frame it is in, never cut off at its edge. A host that keeps its frame may
+        // still open the next window as large as the player wanted this one: that wish is what stays remembered.
+        drag(1.05);
+        const auto large = look();
+        sleepMs(1000);
+        const auto rest = look();
+        shut();
+        const int asked = std::min(juce::roundToInt(988 * 1.05), most), wide = std::min({asked, m.widest, m.follows ? 100000 : 988});
+        const bool ok = linked && small.whole() && small.like(790 + m.off) && large.whole() && large.like(wide + m.off, m.follows ? 0 : asked) && rest.asks == large.asks && rest.w == large.w && (m.widest < 988 || first.w == std::min(988, most) + m.off || first.w == std::min(988, most));
+        result(m.id, ok, juce::String(m.what) + ": opened " + first.text() + "; dragged to 80%: " + small.text() + "; to 105%: " + large.text() + "; a second later " + (rest.asks == large.asks && rest.w == large.w ? "at rest" : "still moving, " + rest.text()));
+    }
+    // the size is the computer's: the next window has it; a host's frame dragged by the player counts, what a host does
+    // while it opens the window does not, and a screen too small for it leaves the remembered size alone
+    if (wanted("6.remembers"))
+    {
+        const HostFrame::Manner m{"", ""};
+        onMsg([] { Settings().setScale(0.7); });
+        open(m, 870, 600);
+        sleepMs(2700);
+        const auto opening = look();
+        onMsg([&] { frame->give(900, 620); });
+        sleepMs(1200);
+        const auto byFrame = look();
+        shut();
+        open(m);
+        const auto next = look();
+        shut();
+        onMsg([] { Settings().setScale(2); });
+        open(m);
+        sleepMs(1500);
+        const auto big = look();
+        emit(p, "E({ t: 'size', k: 'normal' })");
+        sleepMs(1000);
+        const auto normal = look();
+        shut();
+        result("6.remembers", opening.whole() && std::abs(opening.kept - 0.7) < 1e-9 && byFrame.whole() && byFrame.like(byFrame.w) && byFrame.w >= 895 && next.w == byFrame.w && next.whole() && big.w == most && big.whole() && std::abs(big.kept - 2) < 1e-9 && normal.w == std::min(988, most) && std::abs(normal.kept - 1) < 1e-9,
+               "resized by the host while it opened: " + opening.text() + "; later by its frame: " + byFrame.text() + "; the next window: " + next.text() + "; remembered at twice the size: " + big.text() + "; double-clicked: " + normal.text());
+    }
+    // the chords: changed on the face, the host hears that there is something to save; brought back by its undo, or by a
+    // project loaded under the open window, they are on the face
+    if (wanted("6.chords"))
+    {
+        auto chords = [&] { return js(p, "[...document.querySelectorAll('[data-chord]')].map((b) => b.dataset.chord).join()").value.toString(); };
+        open({"", ""});
+        juce::MemoryBlock saved;
+        onMsg([&] {
+            p.proc->setChords({1, 6, 3, 7});
+            p.proc->getStateInformation(saved);
+        });
+        sleepMs(200);
+        const int told = p.gestures.display.load();
+        js(p, "document.querySelector('#rs-change').click()");
+        sleepMs(200);
+        const auto changed = chords();
+        const int heard = p.gestures.display.load() - told;
+        onMsg([&] { p.proc->setStateInformation(saved.getData(), int(saved.getSize())); });
+        sleepMs(300);
+        const auto back = chords();
+        shut();
+        result("6.chords", changed != "1,6,3,7" && heard >= 1 && back == "1,6,3,7", "Change chords: " + changed + ", the host told " + juce::String(heard) + " times; its undo: " + back);
+    }
 }
 
 // ======================================================================================================================
@@ -1530,7 +1736,7 @@ class Driver : public juce::Thread
     void run() override
     {
         say("window-stress: JUCE " + juce::SystemStats::getJUCEVersion() + ", checks " + list() + ", " + juce::String(args.cycles) + " cycles, seed " + juce::String(args.seed));
-        std::unique_ptr<Plugin> a, c, d, e, p1, p2;
+        std::unique_ptr<Plugin> a, c, d, e, p1, p2, h;
         onMsg([&] { a = std::make_unique<Plugin>("A", args.seed); });
         if (args.checks.count(3))
         {
@@ -1564,6 +1770,11 @@ class Driver : public juce::Thread
             p2->sound->background = 0;
             checkTwo(*p1, *p2);
         }
+        if (args.checks.count(6))
+        {
+            onMsg([&] { h = std::make_unique<Plugin>("H", args.seed + 7); });
+            checkHosts(*h);
+        }
         if (args.checks.count(2))
         {
             // last: what may take the whole process down (a crash here fails the run, but after every other check)
@@ -1582,11 +1793,11 @@ class Driver : public juce::Thread
             }
         }
         long long bad = 0;
-        for (auto *p : {a.get(), c.get(), d.get(), e.get(), p1.get(), p2.get()})
+        for (auto *p : {a.get(), c.get(), d.get(), e.get(), p1.get(), p2.get(), h.get()})
             if (p)
                 bad += p->sound->badEver.load();
         double worst = 0, worstCpu = 0;
-        for (auto *p : {a.get(), c.get(), d.get(), e.get(), p1.get(), p2.get()})
+        for (auto *p : {a.get(), c.get(), d.get(), e.get(), p1.get(), p2.get(), h.get()})
             if (p)
             {
                 worst = std::max(worst, p->sound->worst.load());
@@ -1594,7 +1805,7 @@ class Driver : public juce::Thread
             }
         say("       non-finite samples over the whole run (all instances, including the cases that make them): " + juce::String(bad) + "; slowest processBlock of 512 samples " + num(worst, 1) + " ms by the clock, " + num(worstCpu, 1) + " ms of its thread's CPU (10.7 ms is real time; the machine is shared with the web views)");
         onMsg([&] {
-            for (auto *p : {a.get(), c.get(), d.get(), e.get(), p1.get(), p2.get()})
+            for (auto *p : {a.get(), c.get(), d.get(), e.get(), p1.get(), p2.get(), h.get()})
                 if (p && p->editor)
                     closeEditor(*p);
             a.reset();
@@ -1603,6 +1814,7 @@ class Driver : public juce::Thread
             e.reset();
             p1.reset();
             p2.reset();
+            h.reset();
         });
         say("RESULT " + juce::String(passed) + " passed, " + juce::String(failed) + " failed, " + juce::String(knownFails) + " known, in " + num((ms() - started) / 1000, 0) + " s");
         juce::MessageManager::callAsync([] {
@@ -1660,7 +1872,7 @@ class App : public juce::JUCEApplication
     bool moreThanOneInstanceAllowed() override { return true; }
     void initialise(const juce::String &) override
     {
-        LastAnswer::inThisHost().keep(R"({"latest":{"version":"0.0.1"}})"); // so that no window asks the real brumm.club
+        LastAnswer::inThisHost().keep(NOTHING_NEW);
         for (auto &a : getCommandLineParameterArray())
         {
             const auto key = a.upToFirstOccurrenceOf("=", false, false), value = a.fromFirstOccurrenceOf("=", false, false);
