@@ -1015,8 +1015,8 @@ std::vector<Case> cases()
                        why = "dropped at " + small.toString() + ", the page " + juce::JSON::toString(page, true) + "; opened again at " + again.toString() + "; normal " + normal.toString();
                        return small == juce::Point<int>(790, 545) && again == small && normal == juce::Point<int>(988, 681) && int(page[0]) == 790 && int(page[1]) == 545 && std::abs(int(page[2]) - 784) <= 1;
                    }, 900});
-    all.push_back({"2.window-news", "'asked' and 'gone' with odd payloads; 'gone' twice; 'nonews' twice",
-                   "E({ t: 'asked' }); E({ t: 'asked', text: 5 }); E({ t: 'asked', text: { a: 1 } }); E({ t: 'asked', text: 'x'.repeat(100000) }); E({ t: 'gone' }); E({ t: 'gone', id: 'two words' }); E({ t: 'gone', id: 'x'.repeat(5000) }); E({ t: 'gone', id: ['v1'] }); E({ t: 'gone', id: 'v0.0.1' }); E({ t: 'gone', id: 'v0.0.1' }); E({ t: 'nonews', on: 'x' }); E({ t: 'nonews' })",
+    all.push_back({"2.window-news", "'asked' and 'gone' with odd payloads; 'gone' twice",
+                   "E({ t: 'asked' }); E({ t: 'asked', text: 5 }); E({ t: 'asked', text: { a: 1 } }); E({ t: 'asked', text: 'x'.repeat(100000) }); E({ t: 'gone' }); E({ t: 'gone', id: 'two words' }); E({ t: 'gone', id: 'x'.repeat(5000) }); E({ t: 'gone', id: ['v1'] }); E({ t: 'gone', id: 'v0.0.1' }); E({ t: 'gone', id: 'v0.0.1' });",
                    [](Plugin &p, juce::String &why) {
                        emit(p, "window.__news = null; window.__JUCE__.backend.addEventListener('rs', (m) => { if (m.t === 'state') window.__news = m; }); E({ t: 'hello' })");
                        sleepMs(400);
@@ -1026,7 +1026,7 @@ std::vector<Case> cases()
                            for (auto &id : *gone)
                                times += id.toString() == "v0.0.1" ? 1 : 0;
                        why = "the plugin says " + juce::JSON::toString(m, true).substring(0, 160);
-                       return times == 1 && bool(m["news"]["none"]) && m["news"]["text"].toString().length() < 100 && m["version"].toString().containsChar('.');
+                       return times == 1 && m["news"]["text"].toString().length() < 100 && m["version"].toString().containsChar('.');
                    }});
     // run.sh puts a stand-in for the browser first in the path, which writes down what it is asked to open
     if (const char *opened = std::getenv("OPENED"))

@@ -163,7 +163,6 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         m->setProperty("ask", last.old());
         m->setProperty("text", last.text());
         m->setProperty("gone", gone);
-        m->setProperty("none", remembered.noNews());
         return juce::var(m);
     }
 
@@ -193,9 +192,9 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         }
         else if (t == "asked")
             LastAnswer::inThisHost().keep(m["text"].toString());
-        else if (t == "gone" || t == "nonews")
+        else if (t == "gone")
         {
-            t == "gone" ? remembered.putAway(m["id"].toString()) : remembered.stopNews();
+            remembered.putAway(m["id"].toString());
             ++putAways; // the other windows of this host hear of it (timerCallback)
         }
         else if (t == "open")

@@ -1278,13 +1278,13 @@
   const short = (s, n) => { const t = typeof s === "string" ? s.replace(/\s+/g, " ").trim() : ""; return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t; };
   const isNewer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 4; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0); return false; };
   const isVersion = (v) => typeof v === "string" && /^\d{1,5}(\.\d{1,5}){0,3}$/.test(v);
-  let version = "", gone = new Set(), noNews = false, asked = false, asking = false, saying = "";
-  /** what there is to say of an answer: { id, say, link, url, news }, or null */
+  let version = "", gone = new Set(), asked = false, asking = false, saying = "";
+  /** what there is to say of an answer: { id, say, link, url }, or null */
   function newsIn(text) {
     let a; try { a = JSON.parse(text); } catch { return null; }
     const l = a?.latest, n = a?.news, out = [];
     if (isVersion(l?.version) && isVersion(version) && isNewer(l.version, version)) out.push({ id: `v${l.version}`, say: `Version ${l.version} is out. ${short(l.say, 70)}`.trim(), link: short(l.link, 24) || "Get it", url: ours(l.url) });
-    if (!noNews && typeof n?.id === "string" && /^[\w.-]{1,60}$/.test(n.id)) out.push({ id: n.id, say: short(n.say, 70), link: short(n.link, 24) || "Have a look", url: ours(n.url), news: true });
+    if (typeof n?.id === "string" && /^[\w.-]{1,60}$/.test(n.id)) out.push({ id: n.id, say: short(n.say, 70), link: short(n.link, 24) || "Have a look", url: ours(n.url) });
     return out.find((m) => m.say && m.url && !gone.has(m.id)) ?? null;
   }
   async function askClub() {
@@ -1309,22 +1309,19 @@
     saying = m?.id ?? "";
     root.querySelector(".says")?.remove();
     if (!m) return;
-    const says = document.createElement("div"), box = document.createElement("div"), p = document.createElement("p"), [link, x, stop] = ["link", "x", "stop"].map((name) => Object.assign(document.createElement("button"), { type: "button", className: name }));
+    const says = document.createElement("div"), box = document.createElement("div"), p = document.createElement("p"), [link, x] = ["link", "x"].map((name) => Object.assign(document.createElement("button"), { type: "button", className: name }));
     says.className = m.say.length + m.link.length > 66 ? "says long" : "says"; says.setAttribute("role", "status");
-    link.textContent = m.link; x.setAttribute("aria-label", "Close"); stop.textContent = "No more news";
+    link.textContent = m.link; x.setAttribute("aria-label", "Close");
     x.innerHTML = `<svg viewBox="0 0 10 10" aria-hidden="true"><path d="m1.5 1.5 7 7m0-7-7 7"/></svg>`;
     const away = () => { if (m === ME) { answer(false); return; } gone.add(m.id); tell({ t: "gone", id: m.id }); report(null); };
     link.addEventListener("click", () => { tell({ t: "open", url: m.url }); away(); });
     x.addEventListener("click", away);
-    stop.addEventListener("click", () => { noNews = true; tell({ t: "nonews" }); report(null); });
     p.append(x, m.say); box.append(p);
-    // news can be turned off for good on this computer, new versions only one by one
-    if (m.news || m === ME) { const row = document.createElement("div"); row.append(link, m === ME ? Object.assign(document.createElement("span"), { id: "rs-version", textContent: version }) : stop); box.append(row); } else p.append(" ", link);
+    if (m === ME) { const row = document.createElement("div"); row.append(link, Object.assign(document.createElement("span"), { id: "rs-version", textContent: version })); box.append(row); } else p.append(" ", link);
     says.append(box); $(".tools").append(says);
   }
-  async function heardNews({ ask, text, gone: put, none }, opened) {
+  async function heardNews({ ask, text, gone: put }, opened) {
     for (const id of Array.isArray(put) ? put : []) gone.add(id);
-    noNews ||= !!none;
     if (!opened) { if (latest?.id !== newsIn(text)?.id) report(null); return; }      // put away in another window of this host: here too, and nothing new said
     if (asking) return;
     // once per window: after no answer, or a 503, the next window that opens tries again

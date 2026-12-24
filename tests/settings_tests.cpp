@@ -28,7 +28,7 @@ int main(int argc, char *argv[])
     const auto file = dir.getChildFile("Riemann Synth").getChildFile("Riemann Synth.settings");
     {
         Settings a(file), b(file);
-        check("no file yet: normal size, nothing put away, news wanted, and nothing written by looking", a.scale() == 1.0 && a.gone().isEmpty() && !a.noNews() && !file.exists());
+        check("no file yet: normal size, nothing put away, and nothing written by looking", a.scale() == 1.0 && a.gone().isEmpty() && !file.exists());
         a.setScale(1.5);
         check("the size one window was given is another's", b.scale() == 1.5, juce::String(b.scale()));
         a.putAway("v0.1.2");
@@ -37,14 +37,13 @@ int main(int argc, char *argv[])
         a.putAway("two words");
         a.putAway({});
         check("what is put away in one window is gone in all, once; an odd id is not kept", a.gone().joinIntoString(",") == "v0.1.2,quantum-bass", a.gone().joinIntoString(","));
-        a.stopNews();
-        check("No more news in one window holds in all, and nothing else was lost on the way", b.noNews() && b.scale() == 1.5 && b.gone().size() == 2);
+        check("and the size was not lost on the way", b.scale() == 1.5);
         juce::StringArray kept;
         const auto xml = juce::parseXML(file);
         for (auto *value : xml->getChildIterator())
             kept.add(value->getStringAttribute("name"));
         kept.sort(false);
-        check("the file holds those three and nothing else", kept.joinIntoString(",") == "gone,noNews,scale", kept.joinIntoString(","));
+        check("the file holds those two and nothing else", kept.joinIntoString(",") == "gone,scale", kept.joinIntoString(","));
     }
     {
         // two hosts writing at once: neither undoes the other
@@ -67,11 +66,11 @@ int main(int argc, char *argv[])
             a.putAway("x" + juce::String(i));
         check("the list doesn't grow for ever", a.gone().size() == 100 && a.gone().contains("x149"), juce::String(a.gone().size()));
     }
-    for (auto &text : juce::StringArray{"", "not xml at all", "<PROPERTIES><VALUE name=\"scale\" val=", "<OTHER/>", "<PROPERTIES><VALUE name=\"scale\" val=\"nan\"/><VALUE name=\"noNews\" val=\"maybe\"/></PROPERTIES>"})
+    for (auto &text : juce::StringArray{"", "not xml at all", "<PROPERTIES><VALUE name=\"scale\" val=", "<OTHER/>", "<PROPERTIES><VALUE name=\"scale\" val=\"nan\"/></PROPERTIES>"})
     {
         file.replaceWithText(text);
         Settings a(file);
-        const bool empty = a.scale() == 1.0 && a.gone().isEmpty() && !a.noNews();
+        const bool empty = a.scale() == 1.0 && a.gone().isEmpty();
         a.setScale(0.75);
         check("a broken file (" + text.substring(0, 24) + ") counts as an empty one and is written anew", empty && Settings(file).scale() == 0.75);
     }
@@ -87,8 +86,7 @@ int main(int argc, char *argv[])
         Settings a(blocked);
         a.setScale(1.5);
         a.putAway("v0.1.2");
-        a.stopNews();
-        check("a file that can't be written: nothing kept, nothing broken", a.scale() == 1.0 && a.gone().isEmpty() && !a.noNews());
+        check("a file that can't be written: nothing kept, nothing broken", a.scale() == 1.0 && a.gone().isEmpty());
     }
     {
         // what brumm.club said, in this host's memory

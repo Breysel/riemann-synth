@@ -76,9 +76,9 @@ sleep 1.5
 stop
 start "$1"
 size 9-opened-again-news
-click 855 51                    # No more news
+click 887 23                    # its x: the news is put away
 sleep 1.5
-shot 10-no-more-news
+shot 10-news-put-away
 stop
 INNER
 chmod +x "$OUT/run.sh"

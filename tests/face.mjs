@@ -331,11 +331,11 @@ for (const [width, height, scale] of [[988, 681, 1], [790, 545, 1.5625], [593, 4
 {
   // a message put away in another window of the same host is gone from this one
   const text = JSON.stringify({ latest: { version: "0.1.2", url: "https://brumm.club/learn/riemann-synth" }, news: { id: "qb", say: "Something new.", link: "Listen", url: "https://brumm.club/learn/quantum-bass" } });
-  const { page, close, told, say } = await plugin({ state: { news: { ask: false, text, gone: [], none: false } } });
+  const { page, close, told, say } = await plugin({ state: { news: { ask: false, text, gone: [] } } });
   const says = () => page.evaluate(() => document.querySelector(".says p")?.childNodes[1].data.trim() ?? "");
-  const seen = [await says()], hear = async (t, news) => { await say({ ...(t === "state" ? { version: "0.1.1", prog: [1, 6] } : {}), t, news: { ask: false, text, none: false, ...news } }); seen.push(await says()); };
-  await hear("news", { gone: ["else"] }); await hear("news", { gone: ["v0.1.2"] }); await hear("state", { gone: ["v0.1.2"] }); await hear("news", { gone: ["v0.1.2"], none: true });
-  check("a message put away in another window, and No more news said there: gone here too, nothing said in its place, nothing told back", seen.join("|") === "Version 0.1.2 is out.|Version 0.1.2 is out.||Something new.|" && (await told()).length === 0 && await page.evaluate(() => document.querySelector(".says") === null), seen.join("|"));
+  const seen = [await says()], hear = async (t, news) => { await say({ ...(t === "state" ? { version: "0.1.1", prog: [1, 6] } : {}), t, news: { ask: false, text, ...news } }); seen.push(await says()); };
+  await hear("news", { gone: ["else"] }); await hear("news", { gone: ["v0.1.2"] }); await hear("state", { gone: ["v0.1.2"] }); await hear("news", { gone: ["v0.1.2", "qb"] });
+  check("a message put away in another window, then the news too: gone here too, nothing said in its place, nothing told back", seen.join("|") === "Version 0.1.2 is out.|Version 0.1.2 is out.||Something new.|" && (await told()).length === 0 && await page.evaluate(() => document.querySelector(".says") === null), seen.join("|"));
   await close();
 }
 {
@@ -529,13 +529,13 @@ for (const width of [320, 340, 390]) {
   const news = (n, version = "0.1.1") => ({ latest: { version, url: GET }, news: n });
   const look = (page) => page.evaluate(() => {
     const b = document.querySelector(".says"), r = b?.getBoundingClientRect(), n = document.querySelector("#rs-next").getBoundingClientRect(), m = document.querySelector(".mika").getBoundingClientRect(), s = document.querySelector(".screen").getBoundingClientRect();
-    return { text: b?.querySelector("p").textContent ?? "", say: [...(b?.querySelector("p").childNodes ?? [])].filter((x) => x.nodeType === 3).map((x) => x.data).join("").trim(), link: b?.querySelector(".link").textContent ?? "", stop: b?.querySelector(".stop")?.textContent ?? "", tags: b?.querySelectorAll("img, b, i").length ?? 0, fits: !b || (r.left > n.right && r.right < m.left && r.top >= 0), clear: !b || (r.left > n.right && r.right < m.left && r.top >= 0 && r.bottom <= s.top + 3), version: document.querySelector("#rs-version")?.textContent ?? "", face: document.querySelector("[data-synth]").textContent.replace(document.querySelector("#rs-explain").textContent, "") };
+    return { text: b?.querySelector("p").textContent ?? "", say: [...(b?.querySelector("p").childNodes ?? [])].filter((x) => x.nodeType === 3).map((x) => x.data).join("").trim(), link: b?.querySelector(".link").textContent ?? "", tags: b?.querySelectorAll("img, b, i").length ?? 0, fits: !b || (r.left > n.right && r.right < m.left && r.top >= 0), clear: !b || (r.left > n.right && r.right < m.left && r.top >= 0 && r.bottom <= s.top + 3), version: document.querySelector("#rs-version")?.textContent ?? "", face: document.querySelector("[data-synth]").textContent.replace(document.querySelector("#rs-explain").textContent, "") };
   });
   /** a window opened on this state and this answer: what it shows, what it told, what it asked */
-  const opened = async ({ answer = null, ask = true, text = "", gone = [], none = false, version = "0.1.1", wait = 250, then = null, width, height, moving }) => {
+  const opened = async ({ answer = null, ask = true, text = "", gone = [], version = "0.1.1", wait = 250, then = null, width, height, moving }) => {
     const w = await plugin({ answer, width, height, moving });
     await w.page.evaluate(() => window.__told.splice(0));
-    await w.say({ t: "state", p: {}, preset: "pcascade", prog: [1, 6], held: [], hold: false, playing: false, version, news: { ask, text, gone, none } });
+    await w.say({ t: "state", p: {}, preset: "pcascade", prog: [1, 6], held: [], hold: false, playing: false, version, news: { ask, text, gone } });
     await w.page.waitForTimeout(wait);
     const l = await look(w.page), t = await w.told(), more = then ? await then(w) : null;
     if (w.errors.length) check("no script error", false, w.errors.join(" | "));
@@ -556,11 +556,11 @@ for (const width of [320, 340, 390]) {
     return { help, hops, open, shut: [again, x, elsewhere, await look(page)].map((l) => l.text), told: await told() };
   } });
   check("Mika hops under the mouse and says what a click does", /Click Mika to write to Daniel/.test(o.more.help) && o.more.hops > 0, JSON.stringify([o.more.help, o.more.hops]));
-  check("clicked, he offers Write to Daniel, with the version beside it, clear of the presets and the screen", o.more.open.say === WRITE && o.more.open.link === "Write to Daniel" && o.more.open.version === "0.1.1" && !o.more.open.stop && o.more.open.clear, JSON.stringify(o.more.open));
+  check("clicked, he offers Write to Daniel, with the version beside it, clear of the presets and the screen", o.more.open.say === WRITE && o.more.open.link === "Write to Daniel" && o.more.open.version === "0.1.1" && o.more.open.clear, JSON.stringify(o.more.open));
   check("clicked again, its x, or a press anywhere else: gone", o.more.shut.join("") === "", JSON.stringify(o.more.shut));
   check("Write to Daniel opens the form on brumm.club through the plugin, and tells nothing else", o.more.told.length === 1 && o.more.told[0].t === "open" && o.more.told[0].url === `${SITE}#write`, JSON.stringify(o.more.told));
   o = await opened({ answer: json(latest("0.1.2")), then: async ({ page, told, say }) => {
-    await page.click("#rs-hey"); const mine = (await look(page)).link; await say({ t: "news", news: { ask: false, text: "", gone: [], none: false } }); const kept = (await look(page)).link;
+    await page.click("#rs-hey"); const mine = (await look(page)).link; await say({ t: "news", news: { ask: false, text: "", gone: [] } }); const kept = (await look(page)).link;
     await page.click("#rs-hey"); return { mine, kept, after: (await look(page)).say, told: await told() };
   } });
   check("while there is news: a click offers Write to Daniel; the news, put away in another window meanwhile, does not come back", o.say === "Version 0.1.2 is out." && o.more.mine === "Write to Daniel" && o.more.kept === "Write to Daniel" && o.more.after === "" && !o.more.told.some((m) => m.t === "gone"), JSON.stringify(o.more));
@@ -568,7 +568,7 @@ for (const width of [320, 340, 390]) {
   check("and news still there comes back after it", o.more === "Version 0.1.2 is out.", o.more);
 
   o = await opened({ answer: json(latest("0.1.2")), then: async ({ page, told }) => { await page.click(".says .link"); return { told: await told(), after: await look(page) }; } });
-  check("a newer version: Mika says it, between the presets and himself", o.say === "Version 0.1.2 is out." && o.link === "Get it" && !o.stop && o.clear, JSON.stringify(o));
+  check("a newer version: Mika says it, between the presets and himself", o.say === "Version 0.1.2 is out." && o.link === "Get it" && o.clear, JSON.stringify(o));
   const q = o.asked[0] ?? { headers: {} };
   check("the file was asked for once and nothing sent along: no version, no cookie, no page it came from", o.asked.length === 1 && q.url === "https://brumm.club/plugin/riemann-synth.json" && !q.headers.cookie && !q.headers.referer && !/0\.1\.1|riemann/i.test(JSON.stringify(q.headers)), JSON.stringify(o.asked));
   check("the plugin is told the answer, for the host's next window", o.told.length === 1 && o.told[0].t === "asked" && JSON.parse(o.told[0].text).latest.version === "0.1.2", JSON.stringify(o.told));
@@ -596,21 +596,6 @@ for (const width of [320, 340, 390]) {
   check("both: the version first, and only that", o.say === "Version 0.1.2 is out.", o.text);
   o = await opened({ answer: json(news(bass, "0.1.2")), gone: ["v0.1.2"] });
   check("the version put away: the news", o.say === bass.say, o.text);
-  // No more news: one click, for this and all later news on this computer; new versions are still said
-  for (const [width, height] of [[988, 681], [593, 409]]) {
-    o = await opened({ width, height, answer: json(news(bass)), then: async ({ page, told, say }) => {
-      const box = await page.evaluate(() => { const b = document.querySelector(".says .stop"), r = b.getBoundingClientRect(); return { w: r.width, h: r.height, size: parseFloat(getComputedStyle(b).fontSize) * document.querySelector("[data-synth]").getBoundingClientRect().width / 988, hit: document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b, link: document.elementFromPoint(r.left - 12, r.top + r.height / 2) !== b }; });
-      await page.click(".says .stop"); const t = await told(), after = await look(page);
-      await say({ t: "state", p: {}, preset: "pcascade", prog: [1, 6], held: [], hold: false, playing: false, version: "0.1.1", news: { ask: false, text: JSON.stringify(news({ ...bass, id: "later" })), gone: [], none: true } });
-      return { box, t, after, later: await look(page) };
-    } });
-    check(`at ${width} by ${height} news has a small No more news, ${o.more.box.size.toFixed(1)} px, that can be read and hit`, o.stop === "No more news" && o.fits && o.more.box.size >= 9 && o.more.box.h >= 11 && o.more.box.w >= 50 && o.more.box.hit, JSON.stringify(o));
-    check("clicked: the plugin is told once, no page opens, and later news stays away", o.more.t.length === 1 && o.more.t[0].t === "nonews" && !o.more.after.text && !o.more.later.text, JSON.stringify(o.more));
-  }
-  o = await opened({ answer: json(news(bass)), none: true });
-  check("no more news on this computer: news isn't shown", !o.text, o.text);
-  o = await opened({ answer: json(news(bass, "0.1.2")), none: true });
-  check("but a new version is", o.say === "Version 0.1.2 is out.", o.text);
   o = await opened({ answer: json(news(bass)), then: async ({ page, told }) => { await page.click(".says .x"); return told(); } });
   check("the × on news puts away that one only", o.more.length === 1 && o.more[0].t === "gone" && o.more[0].id === "quantum-bass", JSON.stringify(o.more));
   o = await opened({ answer: json(news({ ...bass, say: "This sentence about something new on brumm.club goes on and on well past its room." })) });
@@ -625,7 +610,7 @@ for (const width of [320, 340, 390]) {
   o = await opened({ answer: json("", 500), text: kept });
   check("a wrong answer leaves the last good one standing", o.say === "Version 0.1.2 is out." && o.told[0].text === "", JSON.stringify(o));
   o = await opened({ answer: json("", 503), then: async ({ page, say, told }) => {
-    for (const preset of ["glass", "pcascade"]) await say({ t: "state", p: {}, preset, prog: [1, 6], held: [], hold: false, playing: false, version: "0.1.1", news: { ask: true, text: "", gone: [], none: false } });
+    for (const preset of ["glass", "pcascade"]) await say({ t: "state", p: {}, preset, prog: [1, 6], held: [], hold: false, playing: false, version: "0.1.1", news: { ask: true, text: "", gone: [] } });
     await page.waitForTimeout(200); return told();
   } });
   check("after a 503 this window doesn't ask again, however often the plugin speaks: the next one that opens does", o.asked.length === 1 && o.more.length === 0, JSON.stringify([o.asked.length, o.more]));
@@ -634,7 +619,7 @@ for (const width of [320, 340, 390]) {
   {
     const w = await plugin();
     await w.page.evaluate(() => { window.__told.splice(0); window.__sent = 0; const part = new TextEncoder().encode(`{"latest":{"version":"0.1.2"},"x":"${"x".repeat(970)}`); window.fetch = async () => new Response(new ReadableStream({ async pull(c) { await new Promise((r) => setTimeout(r, 1)); window.__sent += part.length; c.enqueue(part); } })); });
-    await w.say({ t: "state", p: {}, preset: "pcascade", prog: [1, 6], held: [], hold: false, playing: false, version: "0.1.1", news: { ask: true, text: "", gone: [], none: false } });
+    await w.say({ t: "state", p: {}, preset: "pcascade", prog: [1, 6], held: [], hold: false, playing: false, version: "0.1.1", news: { ask: true, text: "", gone: [] } });
     await w.page.waitForTimeout(400);
     const sent = await w.page.evaluate(() => window.__sent), t = await w.told(), l = await look(w.page);
     check(`an answer without an end: let go after ${sent} bytes, nothing shown, nothing kept`, sent > 4000 && sent < 12000 && t.length === 1 && t[0].text === "" && !l.text && w.errors.length === 0, JSON.stringify([sent, t, w.errors]));

@@ -1,6 +1,6 @@
 // What the plugin remembers on a computer, for every project: one small file per user, "Riemann Synth.settings" in the
 // usual application data folder, shared by all instances in all hosts. It holds the player's own choices and nothing
-// else (brumm.club's privacy notice says so): the window's size, the messages put away, and "No more news". Only the
+// else (brumm.club's privacy notice says so): the window's size and the messages put away. Only the
 // window (Editor.cpp) reads and writes it, on the message thread. Every call reads the file afresh and writes under a
 // lock between processes, so two hosts can't undo each other's words; a broken file counts as an empty one, and a file
 // that can't be written changes nothing. What brumm.club last answered is never written down: LastAnswer, below.
@@ -46,13 +46,6 @@ class Settings
                 ids.remove(0);
             p.setValue("gone", ids.joinIntoString(" "));
         });
-    }
-
-    /** "No more news": this computer wants to hear of new versions only */
-    bool noNews() const { return read().getBoolValue("noNews", false); }
-    void stopNews()
-    {
-        change([&](juce::PropertySet &p) { p.setValue("noNews", true); });
     }
 
     /** The window opens these in the browser and nothing else: brumm.club and the synth's own pages on GitHub. */
