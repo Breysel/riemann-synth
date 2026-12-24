@@ -65,10 +65,13 @@ class Player
     int cap = 8;                                   // notes at once: 8, 4 or 2 by zeros a note
     bool hold = false;
     /** A host says where its song is (the plugin, with a host's transport): Play's chords then sound only while that
-        song runs, never on the own clock. The host stopping lets them go; Play pressed with the host stopped waits for
-        it. Notes held by hand keep the own clock. Off (the web page's twin, tests/render.cpp, a host with no transport):
-        Play runs by itself, as on the web page. */
+        song runs. The host stopping lets them go, and Play waits for it to start again. Notes held by hand keep the own
+        clock. Off (the web page's twin, tests/render.cpp, a host with no transport): Play runs by itself, as on the web
+        page. */
     bool followHost = false;
+    /** Play pressed by hand while the host stands still: its chords sound at once, on the own clock (the owner, 24 Dec:
+        "if you press play it should play"), until the host's song runs and takes them over. */
+    bool alone = false;
     /** The octave switch (the face's − and +): whole octaves, −3 to +2, on top of everything Play plays (its chords and
         One A's note) and above a preset's own octave (set.up). The player's own, not a preset's. The face sends its keys
         and chord buttons already shifted; the plugin shifts the host's notes by it (Processor.cpp, midi). Set by moveTo. */
@@ -112,6 +115,8 @@ class Player
         return count;
     }
     bool playing() const { return play; }
+    /** Play's chords run on the own clock */
+    bool byItself() const { return play && (!followHost || alone); }
     bool running() const { return clock; }
     int heldCount() const { return int(held.size()); }
     long long tickNow() const { return n; }
@@ -122,7 +127,7 @@ class Player
     /** the clock, the arp and chance as in a new one: the sound's own clock begins at 0 again (Instrument::reset) */
     void startOver()
     {
-        clock = starting = false;
+        clock = starting = alone = false;
         next = 0;
         arpI = 0;
         arpLast = -1;
@@ -193,10 +198,11 @@ class Player
     }
 
     // ---------- Play, and what changes while it runs ----------
-    void start(double now)
+    void start(double now, bool atOnce = false)
     {
         play = true;
-        if (followHost)
+        alone = followHost && atOnce;
+        if (!byItself())
         {
             // the host's song plays the chords (host), or Play waits for it; a groove by hand on the own clock runs on
             if (!clock)
@@ -208,7 +214,7 @@ class Player
     }
     void stop()
     {
-        play = false;
+        play = alone = false;
         send(Event::flush, "", 0, 0, -1);
     }
     void restart(double now)
@@ -248,6 +254,11 @@ class Player
      */
     void host(double from, double to, double ref, double t0)
     {
+        if (alone) // the song starts: the chord of the own clock ends here, the song's plays
+        {
+            alone = false;
+            send(Event::flush, "", 0, 0, -1);
+        }
         const bool hand = !held.empty() && !direct();
         const long long first = (long long)std::ceil(from * 12 - 1e-9), last = (long long)std::ceil(to * 12 - 1e-9);
         if (play || hand)
@@ -299,8 +310,9 @@ class Player
             startClock(0, now);
         if (!clock)
             return;
-        // the own clock plays Play's chords only where no host's song is followed
-        const bool hand = !held.empty() && !direct(), chords = play && !followHost;
+        // the own clock plays Play's chords only where no host's song is followed, or while that stands still and Play
+        // was pressed
+        const bool hand = !held.empty() && !direct(), chords = byItself();
         if (!chords && !hand)
         {
             clock = false;

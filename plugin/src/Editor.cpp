@@ -132,7 +132,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         m->setProperty("held", held);
         m->setProperty("hold", synth.holding());
         m->setProperty("playing", synth.playing());
-        m->setProperty("waits", synth.waits.load() != 0);
+        m->setProperty("waits", synth.waiting());
         m->setProperty("build", RIEMANN_BUILD);
         m->setProperty("version", JucePlugin_VersionString);
         m->setProperty("news", news());
@@ -323,7 +323,11 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             synth.faceHeld.clear();
         }
         else if (t == "play" || t == "stop") // the sound takes it at its next block; a saved project has it at once
+        {
             change("play", t == "play" ? 1 : 0);
+            if (t == "play")
+                synth.playPressed();
+        }
         else if (t == "hold")
             change("hold", bool(m["on"]) ? 1 : 0);
         else if (t == "prog")
@@ -417,7 +421,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         const double sent = juce::Time::getMillisecondCounterHiRes();
         while (synth.hits.pop(s))
             hits.add(juce::Array<juce::var>{s.midi, (s.ms - sent) / 1000, s.seconds});
-        const int notes = synth.notes.load(), playing = synth.playing() ? 1 : 0, waits = synth.waits.load(), chords = synth.chordsDown.load();
+        const int notes = synth.notes.load(), playing = synth.playing() ? 1 : 0, waits = synth.waiting() ? 1 : 0, chords = synth.chordsDown.load();
         const float wheel = synth.wheelHeight.load();
         const long long tick = synth.tick.load();
         if (hits.isEmpty() && notes == lastNotes && playing == lastPlaying && waits == lastWaits && chords == lastChords && wheel == lastWheel && (!playing || tick / 12 == lastTick / 12))

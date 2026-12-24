@@ -854,7 +854,6 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
             }
         }
     tempo = float(t.tempo);
-    waits = t.known && !t.playing ? 1 : 0;
     // an export runs faster than the clock: a new hall, echo time or tempo is worked out here and now, so the song
     // sounds the same exported as played, and the same on every export
     if (isNonRealtime())
@@ -886,14 +885,17 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
     octaveNow();
     buttonsNow(t);
     // Play as the face, the host or a reopened project left it, again after a bypass. With the host's transport known, its chords
-    // sound only while the host plays (dsp/player.h, followHost); a new instrument (prepareToPlay) takes Play over.
-    if (const bool on = playing(); on != inst->player.playing())
-    {
-        if (on)
-            inst->play();
-        else
-            inst->stop();
-    }
+    // sound only while the host plays (dsp/player.h, followHost), or from a press on the face on; a new instrument
+    // (prepareToPlay) takes Play over.
+    double press = pressed.load();
+    const bool on = playing(), now = called - press < 1000;
+    if (on && (!inst->player.playing() || (now && t.known && !t.playing && !inst->player.alone)))
+        inst->play(now);
+    else if (!on && inst->player.playing())
+        inst->stop();
+    waits = t.known && !t.playing && !inst->player.alone ? 1 : 0;
+    if (now) // taken; one that came meanwhile is the next block's
+        pressed.compare_exchange_strong(press, -1e12);
 
     const double first = inst->seconds() - inst->waiting() / getSampleRate();
     float *left = buffer.getWritePointer(0), *right = buffer.getWritePointer(1);

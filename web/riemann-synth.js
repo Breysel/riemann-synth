@@ -745,7 +745,8 @@
     S.starting = true;
     queueMicrotask(() => { S.starting = false; if (!S.held.size || S.clock) return; let k = 0; while (k < 48 && !fires(k)) k++; startClock(k % 48); });
   }
-  // NATIVE: Play on while the host stands still. The button stays lit and says so, the status line says what starts it.
+  // NATIVE: pressed, Play plays, the host running or not; the host stops it and it waits to go on with the host, as it
+  // does in a project that opens. The button stays lit and says so, the status line says what starts it.
   const WAITING = "Play is on: it starts with your DAW's play button.";
   function playView() {
     const waiting = S.playing && S.waits;
@@ -762,7 +763,7 @@
   let touched = false;
   if (NATIVE) for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, () => { touched = true; if (said.text === FIRST) status(sayPreset(), "ok", true); }, true);
   async function play() {
-    if (NATIVE) { S.playing = true; tell({ t: "play" }); playView(); return; }
+    if (NATIVE) { S.playing = true; S.waits = false; tell({ t: "play" }); playView(); return; }
     const lbl = $("#playLbl");
     lbl.textContent = "…"; uninvite();
     if (!(await boot())) { lbl.textContent = "Play"; return; }
@@ -1297,49 +1298,57 @@
       return JSON.stringify(JSON.parse(text)).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
     } catch { return ""; } finally { clearTimeout(t); stop.abort(); }
   }
+  // What stands beside Mika: his answer to a click on him (the owner, 24 Dec: Write to Daniel and the version were too
+  // loud on the face), else the news there is, which comes back after it.
+  const ME = { id: "@me", say: "Something broken, or something you like?", link: "Write to Daniel", url: `${HOME}#write` };
+  let clicked = false, latest = null;
+  const answer = (on) => { clicked = on; bubble(on ? ME : latest); };
+  const report = (m) => { latest = m; answer(clicked); };
   function bubble(m) {
     if (saying === (m?.id ?? "")) return;                   // the host changed something meanwhile: he goes on saying it
     saying = m?.id ?? "";
     root.querySelector(".says")?.remove();
-    $("#write").parentElement.classList.toggle("away", !!m);
     if (!m) return;
     const says = document.createElement("div"), box = document.createElement("div"), p = document.createElement("p"), [link, x, stop] = ["link", "x", "stop"].map((name) => Object.assign(document.createElement("button"), { type: "button", className: name }));
     says.className = m.say.length + m.link.length > 66 ? "says long" : "says"; says.setAttribute("role", "status");
     link.textContent = m.link; x.setAttribute("aria-label", "Close"); stop.textContent = "No more news";
     x.innerHTML = `<svg viewBox="0 0 10 10" aria-hidden="true"><path d="m1.5 1.5 7 7m0-7-7 7"/></svg>`;
-    const away = () => { gone.add(m.id); tell({ t: "gone", id: m.id }); bubble(null); };
+    const away = () => { if (m === ME) { answer(false); return; } gone.add(m.id); tell({ t: "gone", id: m.id }); report(null); };
     link.addEventListener("click", () => { tell({ t: "open", url: m.url }); away(); });
     x.addEventListener("click", away);
-    stop.addEventListener("click", () => { noNews = true; tell({ t: "nonews" }); bubble(null); });
+    stop.addEventListener("click", () => { noNews = true; tell({ t: "nonews" }); report(null); });
     p.append(x, m.say); box.append(p);
     // news can be turned off for good on this computer, new versions only one by one
-    if (m.news) { const row = document.createElement("div"); row.append(link, stop); box.append(row); } else p.append(" ", link);
+    if (m.news || m === ME) { const row = document.createElement("div"); row.append(link, m === ME ? Object.assign(document.createElement("span"), { id: "rs-version", textContent: version }) : stop); box.append(row); } else p.append(" ", link);
     says.append(box); $(".tools").append(says);
   }
   async function heardNews({ ask, text, gone: put, none }, opened) {
     for (const id of Array.isArray(put) ? put : []) gone.add(id);
     noNews ||= !!none;
-    if (!opened) { if (saying !== newsIn(text)?.id) bubble(null); return; }      // put away in another window of this host: here too, and nothing new said
+    if (!opened) { if (latest?.id !== newsIn(text)?.id) report(null); return; }      // put away in another window of this host: here too, and nothing new said
     if (asking) return;
     // once per window: after no answer, or a 503, the next window that opens tries again
     if (ask && !asked) { asked = asking = true; const fresh = await askClub(); asking = false; tell({ t: "asked", text: fresh }); text = fresh || text; }
-    bubble(newsIn(text));
+    report(newsIn(text));
   }
   /** a link in the window's text: a button, as the plugin opens it in the browser and the web view stays where it is */
   const opens = (text, url) => { const b = Object.assign(document.createElement("button"), { type: "button", textContent: text }); b.addEventListener("click", () => tell({ t: "open", url })); return b; };
   function windowUp() {
-    const me = document.createElement("div"); me.className = "me";
-    me.innerHTML = `<button type="button" id="rs-write" data-help="Something broken, or something you like? This opens a small form on brumm.club.">Write to Daniel</button><span id="rs-version"></span>`;
-    $(".tools").append(me); $("#write").addEventListener("click", () => tell({ t: "open", url: `${HOME}#write` }));
+    const hey = Object.assign(document.createElement("button"), { type: "button", id: "rs-hey" });
+    hey.setAttribute("aria-label", "Write to Daniel, and the version"); hey.dataset.help = "Something broken, or something you like? Click Mika to write to Daniel.";
+    hey.addEventListener("click", () => answer(!clicked));
+    hey.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") hop(); });
+    window.addEventListener("pointerdown", (e) => { if (clicked && !e.target.closest?.(".says, #rs-hey")) answer(false); }, true);
+    mika.removeAttribute("aria-hidden"); mika.append(hey);
     const asks = document.createElement("p");
-    asks.append("When its window opens, the plugin asks brumm.club whether there is a new version or news. It sends nothing about you or your music. ", opens("Privacy", "https://brumm.club/privacy#plugin-news")); $("#explain").append(asks);
+    asks.append("When its window opens, the plugin asks brumm.club whether there is a new version or news. It sends nothing about you or your music. ", opens("Privacy", "https://brumm.club/privacy#plugin-news"), ". Something broken, or something you like? ", opens("Write to Daniel", ME.url)); $("#explain").append(asks);
     gripCorner();
     setTimeout(uninvite, 10000);                            // whoever plays a clip never presses Play: it does not call for good (fromPlugin ends it sooner)
     fit(); window.addEventListener("resize", fit);
     // focus, keys and wheels find nothing to scroll (plugin/ui/index.html); whatever still does is put back
     window.addEventListener("scroll", (e) => { const el = e.target === document ? document.scrollingElement : e.target; if (el && !el.matches(".explain, .sheet > div") && (el.scrollLeft || el.scrollTop)) el.scrollTo(0, 0); }, true);
     NATIVE.addEventListener("rs", (m) => {
-      if (m.t === "state") { version = String(m.version ?? ""); $("#version").textContent = version; }
+      if (m.t === "state") version = String(m.version ?? "");
       if (m.news) heardNews(m.news, m.t === "state");
     });
   }

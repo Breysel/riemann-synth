@@ -113,10 +113,11 @@ class Instrument
         return player.handChord(step, out);
     }
     void allOff() { player.allOff(); }
-    void play()
+    /** `atOnce`: pressed by hand, so its chords sound also while the host stands still */
+    void play(bool atOnce = false)
     {
         sync();
-        player.start(synth.seconds());
+        player.start(synth.seconds(), atOnce && !transport.playing);
     }
     void stop() { player.stop(); }
 

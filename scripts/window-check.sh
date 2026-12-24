@@ -62,7 +62,10 @@ xdotool mousemove $(at 984 677) click --repeat 2 --delay 60 1
 size 6-double-click
 corner 120
 size 7-corner-120
-click 850 29                    # Write to Daniel
+click 941 44                    # Mika
+sleep 1
+shot 11-mika
+click 768 60                    # Write to Daniel
 sleep 1
 stop
 export ANSWER='{"latest":{"version":"99.0","url":"https://brumm.club/learn/riemann-synth#download"},"news":{"id":"quantum-bass","say":"Quantum Bass is out: a bass made from an atom.","link":"Have a look","url":"https://brumm.club/learn/quantum-bass"}}'

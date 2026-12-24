@@ -357,7 +357,8 @@ jobs:
             echo
             echo "**New in 0.1.1.** It installs over the old version, and projects open as before, but for two things: pitch wheel movements in a clip did nothing until now, and bend; and a held bass note plays on (below)."
             echo
-            echo "- Play follows the host: its chords sound while the song runs and stop with it."
+            echo "- Play follows the host: its chords stay in step with the song and stop with it. Pressed while the host stands still, it plays by itself until the song starts."
+            echo "- A click on Mika, top right, shows the version and opens a form to write to the maker."
             echo "- The − and + move everything the synth plays by octaves: the keys, the chords and the notes from the host."
             echo "- The pitch wheel bends two semitones."
             echo "- Play, Hold, the octave switch and the four chord buttons can be mapped to a controller and automated."

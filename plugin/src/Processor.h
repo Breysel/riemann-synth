@@ -112,8 +112,15 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
 
     riemann::Ring<riemann::Shown, 256> hits; // notes as they start, for the picture
     std::atomic<int> notes{0}, held{0}, voices{0}; // voices: the zeros sounding in all notes (tests/stress, heavy)
-    /** the host tells where its song is, and it stands still: Play's chords wait for it (the face's button reads Waiting) */
+    /** the host tells where its song is, and it stands still: Play's chords wait for it (the face's button reads Waiting),
+        unless Play was pressed on the face since */
     std::atomic<int> waits{0};
+    /** Play was pressed on the face (once "play" is set): it sounds at once, also while the host stands still. Not what a
+        host sets: a project that loads, an undo or an automation passed over with the song stopped starts no chords. */
+    void playPressed() { pressed = juce::Time::getMillisecondCounterHiRes(); }
+    /** `waits` as the face shows it: a press the sound hasn't taken yet counts as taken, for the moment that takes (some
+        hosts ask for no sound while they stand still, and Play waits after all) */
+    bool waiting() const { return waits.load() != 0 && juce::Time::getMillisecondCounterHiRes() - pressed.load() > 300; }
     std::atomic<long long> tick{0};
     std::atomic<float> wheelHeight{-1};      // the modulation wheel's height, while it is the one that counts
     std::atomic<int> program{0};
@@ -168,6 +175,7 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     float lastHeight = -1;
     bool pedal = false, bypassed = false, fresh = true;
     std::atomic<bool> missed{false};           // a request from the face did not fit the queue
+    std::atomic<double> pressed{-1e12};        // when Play was pressed on the face, in the computer's ms, until the sound took it
     std::atomic<bool> letGo{false};            // the host stopped the plugin: every note ends at the next block
     void release();                            // every note, the pedal and the pitch wheel
     void roomNow(bool first);

@@ -200,18 +200,65 @@ static juce::MidiBuffer chord(bool on)
 }
 
 /** Play in a host (5 Dec: testers found a synth that played on after the DAW stopped hard to handle). Play means "play
-    the chords": they sound while the host's transport runs, and Play pressed with the host stopped waits for it. Notes
+    the chords": they sound while the host's transport runs, and stop with it; pressed on the face with the host
+    stopped, they sound right away (the owner, 24 Dec). Notes
     held by hand keep the own clock; a host with no transport leaves Play to it. */
 static void playFollowsTheHost()
 {
     const double sr = 48000;
     {
-        // pressed while the host stands still: on, waiting, and silent
+        // switched on by the host while it stands still: on, waiting, and silent
         Track a("pad", 512, true);
-        a.p->setByName("play", 1); // Play on the face (Editor.cpp)
+        a.p->setByName("play", 1);
         const float level = a.run(2);
-        check("Play pressed with the host stopped: on and waiting (" + juce::String(int(a.p->playing())) + ", " + juce::String(a.p->waits.load()) + "), no note in 2 s (" + juce::String(int(a.hits.size())) + "), silent (peak " + juce::String(level, 7) + ")",
+        check("Play switched on by the host, stopped: on and waiting (" + juce::String(int(a.p->playing())) + ", " + juce::String(a.p->waits.load()) + "), no note in 2 s (" + juce::String(int(a.hits.size())) + "), silent (peak " + juce::String(level, 7) + ")",
               a.p->playing() && a.p->waits == 1 && a.hits.empty() && level < 1e-6f);
+    }
+    for (const char *preset : {"pad", "trance"})
+    {
+        // pressed on the face while the host stands still: it plays right away, from the first chord. The host starts: the
+        // chord of the own clock ends, the song's play. The host stops: silence, Play waits. Pressed off and on: plays again.
+        Track a(preset, 512);
+        a.host.ppq = 9; // the pad's next chord is three quarters away, 1.45 s
+        auto press = [&] {
+            a.p->setByName("play", 1);
+            a.p->playPressed(); // Editor.cpp
+        };
+        press();
+        const bool shown = !a.p->waiting();
+        a.run(1);
+        const int alone = int(a.hits.size()), sounds = a.p->notes.load(), first = alone ? a.hits[0].second % 12 : -1;
+        const double began = alone ? a.hits[0].first : 9;
+        const bool plays = a.p->waits == 0 && !a.p->waiting();
+        a.host.playing = true;
+        a.run(1.4);
+        const int left = a.p->notes.load();
+        a.run(1);
+        const int song = int(a.hits.size()) - alone;
+        a.host.playing = false;
+        const size_t before = a.hits.size();
+        a.run(2);
+        const size_t after = a.hits.size();
+        const bool waits = a.p->playing() && a.p->waits == 1;
+        a.p->setByName("play", 0);
+        a.run(0.1);
+        press();
+        a.run(1);
+        check(juce::String("Play pressed on the face with the host stopped (") + preset + "): it plays at once (" + juce::String(alone) + " notes in 1 s, the first after " + juce::String(began * 1000, 1) + " ms), then the host's song takes over (" + juce::String(song) + " notes in 2.4 s, " + juce::String(left) + " sounding before the next bar), the host stops: " + juce::String(int(after - before)) + " more, waiting; off and pressed again: " + juce::String(int(a.hits.size() - after)),
+              shown && alone >= 4 && sounds > 0 && first == 5 && began < 0.035 && plays && song >= 4 && (left == 0 || juce::String(preset) != "pad") && after == before && waits && a.hits.size() > after);
+    }
+    {
+        // the host's own word with the song stopped is no press: a project, an undo, automation passed over
+        Track a("trance", 512, true);
+        a.p->setByName("play", 1);
+        a.p->playPressed();
+        a.run(0.5);
+        juce::MemoryBlock saved;
+        a.p->getStateInformation(saved);
+        Track b("trance", 512, true);
+        b.p->setStateInformation(saved.getData(), int(saved.getSize()));
+        const float level = b.run(1);
+        check("saved while it played like that, opened again: Play is on and waits, silent", b.p->playing() && b.p->waits == 1 && b.hits.empty() && level < 1e-6f);
     }
     {
         // the host starts in the middle of bar 2: the chords from there on, on the song's sixteenths (an arp in sixteenths)
