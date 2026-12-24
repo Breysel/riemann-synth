@@ -313,7 +313,8 @@ void letGo(Rig &r)
 
 struct EndReport
 {
-    double dieSeconds = 0, limit = 0;
+    double dieSeconds = 0, limit = 0, bpm = 0;
+    int groove = 0;
     int notesLeft = 0, heldLeft = 0;
     float tailPeak = 0;
 };
@@ -321,11 +322,14 @@ struct EndReport
 EndReport finish(Rig &r)
 {
     EndReport e;
+    e.bpm = r.head.bpm;
+    e.groove = int(std::lround(r.param("groove")->getValue() * 4));
     letGo(r);
     r.head.bpm = 124;
     r.run(r.size);
     std::this_thread::sleep_for(std::chrono::milliseconds(400)); // the room's thread makes the echo for 124 bpm
-    e.limit = 1.4 * r.releaseSeconds() + 0.5;
+    // a key struck within 10 ms before the groove changed still sounds its groove's length, a second at 22 bpm
+    e.limit = 1.4 * r.releaseSeconds() + 0.5 + 0.2 * 124 / std::max(5.0, std::min(124.0, e.bpm));
     double t = 0;
     while (r.p->notes.load() > 0 && t < 60)
     {
@@ -341,7 +345,8 @@ EndReport finish(Rig &r)
     return e;
 }
 
-int fuzz(double wallSeconds, uint64_t seed)
+/** random hosts for so long, or only the episodes with these seeds (a failed run prints them) */
+int fuzz(double wallSeconds, uint64_t seed, const std::vector<uint64_t> &only = {})
 {
     Rand rng(seed);
     Rig r;
@@ -350,9 +355,9 @@ int fuzz(double wallSeconds, uint64_t seed)
     double rendered = 0;
     long long blocks = 0;
     const int np = r.p->getParameters().size();
-    while (ms() < until)
+    while (only.empty() ? ms() < until : episodes < int(only.size()))
     {
-        const uint64_t es = rng.g();
+        const uint64_t es = only.empty() ? rng.g() : only[size_t(episodes)];
         Rand e(es);
         ++episodes;
         r.trace.clear();
@@ -531,7 +536,7 @@ int fuzz(double wallSeconds, uint64_t seed)
             late += isLate;
             loud += isLoud;
             if (badEpisodes <= 8)
-                std::cout << fmt("  episode %d (seed %llu): notes left %d, held %d, died after %.2f s (limit %.2f), tail peak %.1f dB, bad samples %lld\n", episodes, (unsigned long long)es, end.notesLeft, end.heldLeft, end.dieSeconds, end.limit, db(end.tailPeak), badBefore)
+                std::cout << fmt("  episode %d (seed %llu): notes left %d, held %d, died after %.2f s (limit %.2f; %.1f bpm, groove %d), tail peak %.1f dB, bad samples %lld\n", episodes, (unsigned long long)es, end.notesLeft, end.heldLeft, end.dieSeconds, end.limit, end.bpm, end.groove, db(end.tailPeak), badBefore)
                           << "    last host actions:\n"
                           << r.dump();
         }
@@ -540,7 +545,7 @@ int fuzz(double wallSeconds, uint64_t seed)
     std::cout << fmt("fuzz: %d episodes, %.0f s of sound in %lld blocks\n", episodes, rendered, blocks);
     check(fmt("no wrong numbers and nothing over full scale (peak %.3f)", r.peak), badEpisodes == 0 || (stuck + late + loud) == badEpisodes);
     check(fmt("no stuck notes: every note dies after the host lets go (%d episodes with notes left)", stuck), stuck == 0);
-    check(fmt("every note dies within 1.4 x its release + 0.5 s (%d episodes late)", late), late == 0);
+    check(fmt("every note dies within its groove's length + 1.4 x its release + 0.5 s (%d episodes late)", late), late == 0);
     check(fmt("silence after the tail: under -80 dB 16 s after the last note (%d episodes louder)", loud), loud == 0);
     return failures;
 }
@@ -2014,6 +2019,13 @@ int main(int argc, char **argv)
     int r = 0;
     if (mode == "fuzz")
         r = fuzz(arg(2, 60), uint64_t(arg(3, 1)));
+    else if (mode == "episode")
+    {
+        std::vector<uint64_t> seeds;
+        for (int i = 2; i < argc; ++i)
+            seeds.push_back(std::strtoull(argv[i], nullptr, 10));
+        r = seeds.empty() ? 1 : fuzz(0, 1, seeds);
+    }
     else if (mode == "threads")
         r = threads(arg(2, 30), uint64_t(arg(3, 1)), argc > 4 && std::string(argv[4]) == "rude");
     else if (mode == "state")
