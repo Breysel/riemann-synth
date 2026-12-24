@@ -65,7 +65,7 @@ size 7-corner-120
 click 941 44                    # Mika
 sleep 1
 shot 11-mika
-click 768 60                    # Write to Daniel
+click 738 51                    # Write to Daniel
 sleep 1
 stop
 export ANSWER='{"latest":{"version":"99.0","url":"https://brumm.club/learn/riemann-synth#download"},"news":{"id":"quantum-bass","say":"Quantum Bass is out: a bass made from an atom.","link":"Have a look","url":"https://brumm.club/learn/quantum-bass"}}'
@@ -79,6 +79,11 @@ size 9-opened-again-news
 click 887 23                    # its x: the news is put away
 sleep 1.5
 shot 10-news-put-away
+click 941 44                    # Mika: both are there again
+sleep 1
+shot 12-mika-all
+click 802 64                    # the news's link
+sleep 1
 stop
 INNER
 chmod +x "$OUT/run.sh"

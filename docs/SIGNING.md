@@ -2,7 +2,7 @@
 
 Status: live since 1 Dec 2026. The five secrets exist, and every build signs with the Developer ID (team BX276TC6TT), notarises the installer and staples the ticket. Build 24 was the first: Apple accepted it, Gatekeeper accepts it for install, and on Daniel's Mac it opened with no "Open Anyway" and played in Ableton as VST3 and AU. The certificates were made on the website (developer.apple.com → Certificates → **+**, uploading a request file), not in Xcode as step 1 says: Xcode refused with "only the account holder" although Daniel, enrolled as an Individual, is the Account Holder. The pair in use was made from keys created outside any keychain; it expires on 31 Dec 2027.
 
-Windows is not signed in the beta (a certificate is a separate purchase): SmartScreen warns about an unknown publisher (More info → Run anyway), and on a Windows 11 PC with Smart App Control switched on the installer may be blocked outright.
+Windows is not signed yet (a certificate is a separate purchase): SmartScreen warns about an unknown publisher (More info → Run anyway), and on a Windows 11 PC with Smart App Control switched on the installer may be blocked outright.
 
 ## What Daniel does, once (about 15 minutes, on his Mac)
 

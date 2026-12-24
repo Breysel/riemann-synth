@@ -9,7 +9,7 @@
 #            It is replaced on every push, and this job refuses to touch it once someone has published it. On the way
 #            there the installers are a run's artifacts, which anyone logged in to GitHub can fetch: kept one day.
 #
-# On a tag v<version> (v0.1.0-beta.1, v0.1.1 ...): the same builds with that version number, and a public release
+# On a tag v<version> (v0.2.0, v1.0.0 ...): the same builds with that version number, and a public release
 # under that tag, which nothing here ever deletes. That is how a download goes out: push a tag.
 #
 # Secrets: only the two steps that sign and notarise see the Apple secrets, and they run after every downloaded tool
@@ -103,11 +103,11 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # the version: a tag's (v0.1.1-beta.2 is 0.1.1), else 0.1.1; the label says which build it is
+      # the version: a tag's (v0.2.0-beta.2 is 0.2.0), else 0.2.0; the label says which build it is
       - name: Version
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; V="${V%%-*}"; LABEL="${GITHUB_REF_NAME#v}"; else V=0.1.1; LABEL="0.1.1-build.${GITHUB_RUN_NUMBER}"; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; V="${V%%-*}"; LABEL="${GITHUB_REF_NAME#v}"; else V=0.2.0; LABEL="0.2.0-build.${GITHUB_RUN_NUMBER}"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
           echo "LABEL=$LABEL" >> "$GITHUB_ENV"
 
@@ -279,11 +279,11 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # the version: a tag's (v0.1.1-beta.2 is 0.1.1), else 0.1.1; the label says which build it is
+      # the version: a tag's (v0.2.0-beta.2 is 0.2.0), else 0.2.0; the label says which build it is
       - name: Version
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; V="${V%%-*}"; LABEL="${GITHUB_REF_NAME#v}"; else V=0.1.1; LABEL="0.1.1-build.${GITHUB_RUN_NUMBER}"; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; V="${V%%-*}"; LABEL="${GITHUB_REF_NAME#v}"; else V=0.2.0; LABEL="0.2.0-build.${GITHUB_RUN_NUMBER}"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
           echo "LABEL=$LABEL" >> "$GITHUB_ENV"
 
@@ -350,15 +350,15 @@ jobs:
           merge-multiple: true
       - name: What this build is, for whoever downloads it
         run: |
-          case "$GITHUB_REF_NAME" in v0.1.1*|main) ;; *) echo "::error::What is new below is 0.1.1's: write this version's first."; exit 1;; esac
+          case "$GITHUB_REF_NAME" in v0.2.0*|main) ;; *) echo "::error::What is new below is 0.2.0's: write this version's first."; exit 1;; esac
           JUCE=$(git ls-tree HEAD libs/JUCE | awk '{print $3}')
           {
-            echo "Riemann Synth: VST3 and AU for macOS (Apple and Intel chips), VST3 for 64-bit Windows. A beta."
+            echo "Riemann Synth: VST3 and AU for macOS (Apple and Intel chips), VST3 for 64-bit Windows."
             echo
-            echo "**New in 0.1.1.** It installs over the old version, and projects open as before, but for two things: pitch wheel movements in a clip did nothing until now, and bend; and a held bass note plays on (below)."
+            echo "**New in 0.2.0.** It installs over the old version, and projects open as before, but for two things: pitch wheel movements in a clip did nothing until now, and bend; and a held bass note plays on (below)."
             echo
             echo "- Play follows the host: its chords stay in step with the song and stop with it. Pressed while the host stands still, it plays by itself until the song starts."
-            echo "- A click on Mika, top right, shows the version and opens a form to write to the maker."
+            echo "- A click on Mika, top right, shows what is new, the version, a form to write to the maker and the way to more free synths and tools on brumm.club."
             echo "- The − and + move everything the synth plays by octaves: the keys, the chords and the notes from the host."
             echo "- The pitch wheel bends two semitones."
             echo "- Play, Hold, the octave switch and the four chord buttons can be mapped to a controller and automated."

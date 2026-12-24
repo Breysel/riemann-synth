@@ -13,7 +13,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 
-set(RIEMANN_VERSION "0.1.1" CACHE STRING "The plugin's version: a release tag's, so a host notices an update")
+set(RIEMANN_VERSION "0.2.0" CACHE STRING "The plugin's version: a release tag's, so a host notices an update")
 project(RiemannSynth VERSION ${RIEMANN_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)

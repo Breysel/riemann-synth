@@ -14,7 +14,7 @@ pinned in `libs/JUCE` (8.0.15, 91ad83ae). GitHub's automatic "Source code" archi
 `git clone --recurse-submodules` gets both. Microsoft's WebView2 loader (Windows only) is published by Microsoft in
 binary form only; see its entry.
 
-**Changed.** From version 0.1.1 on (December 2026) the VST 3 is built with one JUCE file changed by the Riemann synth's
+**Changed.** From version 0.2.0 on (December 2026) the VST 3 is built with one JUCE file changed by the Riemann synth's
 project: `juce_audio_plugin_client_VST3.cpp` gives a host seven MIDI parameters instead of 2,080.
 `CMakeLists.txt` makes the changed copy in the build folder and holds the change in full; `libs/JUCE` stays as published.
 
@@ -22,7 +22,7 @@ project: `juce_audio_plugin_client_VST3.cpp` gives a host seven MIDI parameters 
 
 | Component | Version | Licence (SPDX) | Copyright | In | Full text |
 | --- | --- | --- | --- | --- | --- |
-| Riemann synth (dsp/, plugin/, zeta/partials.h, web/ face) | 0.1.1 | GPL-3.0-or-later | Copyright (C) 2026 Daniel Breyer | all | `LICENSE` |
+| Riemann synth (dsp/, plugin/, zeta/partials.h, web/ face) | 0.2.0 | GPL-3.0-or-later | Copyright (C) 2026 Daniel Breyer | all | `LICENSE` |
 | JUCE (modules juce_core, juce_events, juce_data_structures, juce_graphics, juce_gui_basics, juce_gui_extra, juce_audio_basics, juce_audio_devices, juce_audio_formats, juce_audio_processors, juce_audio_processors_headless, juce_audio_utils, juce_audio_plugin_client) | 8.0.15 (commit 91ad83ae) | AGPL-3.0-only (JUCE is dual-licensed AGPLv3 / commercial; used here under the AGPLv3) | Copyright (c) Raw Material Software Limited | all | `licenses/AGPL-3.0.txt` |
 | Steinberg VST 3 SDK (base, pluginterfaces, public.sdk; two lines changed by JUCE) | 3.8.0 | MIT | Copyright (c) 2025, Steinberg Media Technologies GmbH | VST 3 (macOS, Windows) | below; `licenses/MIT-VST3-SDK.txt` |
 | Apple AudioUnitSDK (two changes by JUCE, listed in its `JUCE CHANGES.txt`) | as bundled in JUCE 8.0.15 | Apache-2.0 | © 2000-2021 Apple Inc. | AU (macOS) | `licenses/Apache-2.0.txt` |

@@ -1278,15 +1278,16 @@
   const short = (s, n) => { const t = typeof s === "string" ? s.replace(/\s+/g, " ").trim() : ""; return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t; };
   const isNewer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 4; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0); return false; };
   const isVersion = (v) => typeof v === "string" && /^\d{1,5}(\.\d{1,5}){0,3}$/.test(v);
-  let version = "", gone = new Set(), asked = false, asking = false, saying = "";
-  /** what there is to say of an answer: { id, say, link, url }, or null */
-  function newsIn(text) {
-    let a; try { a = JSON.parse(text); } catch { return null; }
+  let version = "", gone = new Set(), asked = false, asking = false, saying = "", known = "";
+  /** what there is to say of an answer, put away or not: { id, say, link, url } each, a newer version first */
+  function allIn(text) {
+    let a; try { a = JSON.parse(text); } catch { return []; }
     const l = a?.latest, n = a?.news, out = [];
     if (isVersion(l?.version) && isVersion(version) && isNewer(l.version, version)) out.push({ id: `v${l.version}`, say: `Version ${l.version} is out. ${short(l.say, 70)}`.trim(), link: short(l.link, 24) || "Get it", url: ours(l.url) });
     if (typeof n?.id === "string" && /^[\w.-]{1,60}$/.test(n.id)) out.push({ id: n.id, say: short(n.say, 70), link: short(n.link, 24) || "Have a look", url: ours(n.url) });
-    return out.find((m) => m.say && m.url && !gone.has(m.id)) ?? null;
+    return out.filter((m) => m.say && m.url);
   }
+  const newsIn = (text) => allIn(text).find((m) => !gone.has(m.id)) ?? null;
   async function askClub() {
     const stop = new AbortController(), t = setTimeout(() => stop.abort(), 4000);
     try {
@@ -1299,40 +1300,48 @@
     } catch { return ""; } finally { clearTimeout(t); stop.abort(); }
   }
   // What stands beside Mika: his answer to a click on him (the owner, 24 Dec: Write to Daniel and the version were too
-  // loud on the face), else the news there is, which comes back after it.
+  // loud on the face; and what was clicked away must be findable again), else the news there is, which comes back after it.
   const ME = { id: "@me", say: "Something broken, or something you like?", link: "Write to Daniel", url: `${HOME}#write` };
+  const MORE = { id: "@more", say: "Find more free synths and tools at", link: "brumm.club", url: "https://brumm.club/" };
   let clicked = false, latest = null;
-  const answer = (on) => { clicked = on; bubble(on ? ME : latest); };
+  const answer = (on) => { clicked = on; bubble(on ? [...allIn(known), ME, MORE] : latest ? [latest] : []); };
   const report = (m) => { latest = m; answer(clicked); };
-  function bubble(m) {
-    if (saying === (m?.id ?? "")) return;                   // the host changed something meanwhile: he goes on saying it
-    saying = m?.id ?? "";
+  /** one message, or all he has to say when clicked, the version at the end */
+  function bubble(all) {
+    const words = all.map((m) => m.id).join(" "), make = (tag, more) => Object.assign(document.createElement(tag), more);
+    if (saying === words) return;                           // the host changed something meanwhile: he goes on saying it
+    saying = words;
     root.querySelector(".says")?.remove();
-    if (!m) return;
-    const says = document.createElement("div"), box = document.createElement("div"), p = document.createElement("p"), [link, x] = ["link", "x"].map((name) => Object.assign(document.createElement("button"), { type: "button", className: name }));
-    says.className = m.say.length + m.link.length > 66 ? "says long" : "says"; says.setAttribute("role", "status");
-    link.textContent = m.link; x.setAttribute("aria-label", "Close");
-    x.innerHTML = `<svg viewBox="0 0 10 10" aria-hidden="true"><path d="m1.5 1.5 7 7m0-7-7 7"/></svg>`;
-    const away = () => { if (m === ME) { answer(false); return; } gone.add(m.id); tell({ t: "gone", id: m.id }); report(null); };
-    link.addEventListener("click", () => { tell({ t: "open", url: m.url }); away(); });
-    x.addEventListener("click", away);
-    p.append(x, m.say); box.append(p);
-    if (m === ME) { const row = document.createElement("div"); row.append(link, Object.assign(document.createElement("span"), { id: "rs-version", textContent: version })); box.append(row); } else p.append(" ", link);
+    if (!all.length) return;
+    const says = make("div", { className: clicked ? "says all" : all[0].say.length + all[0].link.length > 66 ? "says long" : "says" }), box = make("div");
+    says.setAttribute("role", "status");
+    for (const m of all) {
+      const p = make("p"), link = make("button", { type: "button", className: "link", textContent: m.link });
+      const away = () => { if (m !== ME && m !== MORE && !gone.has(m.id)) { gone.add(m.id); tell({ t: "gone", id: m.id }); } clicked = false; report(latest?.id === m.id ? null : latest); };
+      link.addEventListener("click", () => { tell({ t: "open", url: m.url }); away(); });
+      if (m === all[0]) {
+        const x = make("button", { type: "button", className: "x", innerHTML: `<svg viewBox="0 0 10 10" aria-hidden="true"><path d="m1.5 1.5 7 7m0-7-7 7"/></svg>` });
+        x.setAttribute("aria-label", "Close"); x.addEventListener("click", () => (clicked ? answer(false) : away())); p.append(x);
+      }
+      p.append(m.say, " ", link); box.append(p);
+    }
+    if (clicked) box.lastChild.append(make("span", { id: "rs-version", textContent: version }));
     says.append(box); $(".tools").append(says);
   }
   async function heardNews({ ask, text, gone: put }, opened) {
     for (const id of Array.isArray(put) ? put : []) gone.add(id);
+    if (text) known = text;
     if (!opened) { if (latest?.id !== newsIn(text)?.id) report(null); return; }      // put away in another window of this host: here too, and nothing new said
     if (asking) return;
     // once per window: after no answer, or a 503, the next window that opens tries again
-    if (ask && !asked) { asked = asking = true; const fresh = await askClub(); asking = false; tell({ t: "asked", text: fresh }); text = fresh || text; }
+    if (ask && !asked) { asked = asking = true; const fresh = await askClub(); asking = false; tell({ t: "asked", text: fresh }); text = fresh || text; known = text || known; }
     report(newsIn(text));
   }
   /** a link in the window's text: a button, as the plugin opens it in the browser and the web view stays where it is */
   const opens = (text, url) => { const b = Object.assign(document.createElement("button"), { type: "button", textContent: text }); b.addEventListener("click", () => tell({ t: "open", url })); return b; };
   function windowUp() {
     const hey = Object.assign(document.createElement("button"), { type: "button", id: "rs-hey" });
-    hey.setAttribute("aria-label", "Write to Daniel, and the version"); hey.dataset.help = "Something broken, or something you like? Click Mika to write to Daniel.";
+    hey.setAttribute("aria-label", "News, Write to Daniel, and the version"); hey.dataset.help = "Click Mika for what is new, to write to Daniel, and for more free synths and tools.";
     hey.addEventListener("click", () => answer(!clicked));
     hey.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") hop(); });
     window.addEventListener("pointerdown", (e) => { if (clicked && !e.target.closest?.(".says, #rs-hey")) answer(false); }, true);

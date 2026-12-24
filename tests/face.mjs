@@ -529,7 +529,7 @@ for (const width of [320, 340, 390]) {
   const news = (n, version = "0.1.1") => ({ latest: { version, url: GET }, news: n });
   const look = (page) => page.evaluate(() => {
     const b = document.querySelector(".says"), r = b?.getBoundingClientRect(), n = document.querySelector("#rs-next").getBoundingClientRect(), m = document.querySelector(".mika").getBoundingClientRect(), s = document.querySelector(".screen").getBoundingClientRect();
-    return { text: b?.querySelector("p").textContent ?? "", say: [...(b?.querySelector("p").childNodes ?? [])].filter((x) => x.nodeType === 3).map((x) => x.data).join("").trim(), link: b?.querySelector(".link").textContent ?? "", tags: b?.querySelectorAll("img, b, i").length ?? 0, fits: !b || (r.left > n.right && r.right < m.left && r.top >= 0), clear: !b || (r.left > n.right && r.right < m.left && r.top >= 0 && r.bottom <= s.top + 3), version: document.querySelector("#rs-version")?.textContent ?? "", face: document.querySelector("[data-synth]").textContent.replace(document.querySelector("#rs-explain").textContent, "") };
+    return { text: b?.querySelector("p").textContent ?? "", say: [...(b?.querySelector("p").childNodes ?? [])].filter((x) => x.nodeType === 3).map((x) => x.data).join("").trim(), link: b?.querySelector(".link").textContent ?? "", rows: [...(b?.querySelectorAll("p") ?? [])].map((p) => p.textContent.trim()), inside: !b || (r.left >= 0 && r.top >= 0 && r.right < m.left && r.bottom <= innerHeight), tags: b?.querySelectorAll("img, b, i").length ?? 0, fits: !b || (r.left > n.right && r.right < m.left && r.top >= 0), clear: !b || (r.left > n.right && r.right < m.left && r.top >= 0 && r.bottom <= s.top + 3), version: document.querySelector("#rs-version")?.textContent ?? "", face: document.querySelector("[data-synth]").textContent.replace(document.querySelector("#rs-explain").textContent, "") };
   });
   /** a window opened on this state and this answer: what it shows, what it told, what it asked */
   const opened = async ({ answer = null, ask = true, text = "", gone = [], version = "0.1.1", wait = 250, then = null, width, height, moving }) => {
@@ -552,20 +552,35 @@ for (const width of [320, 340, 390]) {
     await page.click("#rs-hey"); const again = await look(page);
     await page.click("#rs-hey"); await page.click(".says .x"); const x = await look(page);
     await page.click("#rs-hey"); await page.click("#rs-next"); const elsewhere = await look(page); await told();
-    await page.click("#rs-hey"); await page.click(".says .link");
-    return { help, hops, open, shut: [again, x, elsewhere, await look(page)].map((l) => l.text), told: await told() };
+    await page.click("#rs-hey"); await page.click(".says p:nth-child(1) .link"); const shut = (await look(page)).text; await page.click("#rs-hey"); await page.click(".says p:nth-child(2) .link");
+    return { help, hops, open, shut: [again.text, x.text, elsewhere.text, shut, (await look(page)).text], told: await told() };
   } });
-  check("Mika hops under the mouse and says what a click does", /Click Mika to write to Daniel/.test(o.more.help) && o.more.hops > 0, JSON.stringify([o.more.help, o.more.hops]));
-  check("clicked, he offers Write to Daniel, with the version beside it, clear of the presets and the screen", o.more.open.say === WRITE && o.more.open.link === "Write to Daniel" && o.more.open.version === "0.1.1" && o.more.open.clear, JSON.stringify(o.more.open));
+  check("Mika hops under the mouse and says what a click does", /^Click Mika .*write to Daniel.*free synths and tools/.test(o.more.help) && o.more.hops > 0, JSON.stringify([o.more.help, o.more.hops]));
+  const MINE = [`${WRITE} Write to Daniel`, "Find more free synths and tools at brumm.club0.1.1"];
+  check("clicked, he offers Write to Daniel and brumm.club, with the version at the end, clear of the presets and in the window", o.more.open.rows.join("|") === MINE.join("|") && o.more.open.version === "0.1.1" && o.more.open.inside && o.more.open.fits, JSON.stringify(o.more.open));
   check("clicked again, its x, or a press anywhere else: gone", o.more.shut.join("") === "", JSON.stringify(o.more.shut));
-  check("Write to Daniel opens the form on brumm.club through the plugin, and tells nothing else", o.more.told.length === 1 && o.more.told[0].t === "open" && o.more.told[0].url === `${SITE}#write`, JSON.stringify(o.more.told));
+  check("Write to Daniel opens the form on brumm.club through the plugin, the other its home, and nothing else is told", o.more.told.map((m) => `${m.t} ${m.url}`).join("|") === `open ${SITE}#write|open https://brumm.club/`, JSON.stringify(o.more.told));
   o = await opened({ answer: json(latest("0.1.2")), then: async ({ page, told, say }) => {
-    await page.click("#rs-hey"); const mine = (await look(page)).link; await say({ t: "news", news: { ask: false, text: "", gone: [] } }); const kept = (await look(page)).link;
+    await page.click("#rs-hey"); const mine = (await look(page)).rows; await say({ t: "news", news: { ask: false, text: JSON.stringify(latest("0.1.2")), gone: ["v0.1.2"] } }); const kept = (await look(page)).rows;
     await page.click("#rs-hey"); return { mine, kept, after: (await look(page)).say, told: await told() };
   } });
-  check("while there is news: a click offers Write to Daniel; the news, put away in another window meanwhile, does not come back", o.say === "Version 0.1.2 is out." && o.more.mine === "Write to Daniel" && o.more.kept === "Write to Daniel" && o.more.after === "" && !o.more.told.some((m) => m.t === "gone"), JSON.stringify(o.more));
+  const NEW = ["Version 0.1.2 is out. Get it", ...MINE].join("|");
+  check("while there is news: a click shows it above the rest; put away in another window meanwhile, it does not come back by itself", o.say === "Version 0.1.2 is out." && o.more.mine.join("|") === NEW && o.more.kept.join("|") === NEW && o.more.after === "" && !o.more.told.some((m) => m.t === "gone"), JSON.stringify(o.more));
   o = await opened({ answer: json(latest("0.1.2")), then: async ({ page }) => { await page.click("#rs-hey"); await page.click("#rs-hey"); return (await look(page)).say; } });
   check("and news still there comes back after it", o.more === "Version 0.1.2 is out.", o.more);
+  // clicked away, and then: "oh, damn it" (the owner, 24 Dec). A click on Mika has it again
+  for (const [width, height] of [[988, 681], [593, 409]]) {
+    o = await opened({ width, height, answer: json(news(bass, "0.1.2")), then: async ({ page, told }) => {
+      await page.click(".says .x"); const shut = await look(page); await told();
+      await page.click("#rs-hey"); const all = await look(page); await page.screenshot({ path: join(shots, `plugin-mika-all-${width}.png`) });
+      await page.click(".says p:nth-child(1) .link"); const got = await told(), after = await look(page);
+      await page.click("#rs-hey"); await page.click(".says p:nth-child(2) .link"); return { shut: shut.text, all, got, after: after.text, then: await told(), end: (await look(page)).text };
+    } });
+    check(`at ${width} by ${height}: a version clicked away is there again on a click on Mika, with the news, Write to Daniel and brumm.club, in the window`, o.more.shut === "" && o.more.all.rows.join("|") === ["Version 0.1.2 is out. Get it", `${bass.say} Listen`, ...MINE].join("|") && o.more.all.inside && o.more.all.fits, JSON.stringify(o.more));
+    check("its link opens the page, and nothing is told twice", o.more.got.map((m) => `${m.t} ${m.url}`).join("|") === `open ${GET}` && o.more.after === "" && o.more.then.map((m) => `${m.t} ${m.url ?? m.id}`).join("|") === `open ${bass.url}|gone quantum-bass` && o.more.end === "", JSON.stringify(o.more));
+  }
+  o = await opened({ ask: false, text: JSON.stringify(news(bass, "0.1.2")), gone: ["v0.1.2", "quantum-bass"], then: async ({ page }) => { await page.click("#rs-hey"); return (await look(page)).rows.length; } });
+  check("put away in another project: a click here has them too", !o.text && o.more === 4, JSON.stringify(o));
 
   o = await opened({ answer: json(latest("0.1.2")), then: async ({ page, told }) => { await page.click(".says .link"); return { told: await told(), after: await look(page) }; } });
   check("a newer version: Mika says it, between the presets and himself", o.say === "Version 0.1.2 is out." && o.link === "Get it" && o.clear, JSON.stringify(o));
