@@ -70,7 +70,7 @@ python3 tests/zeros.py                  # the zero tables against an independent
 
 - MIDI notes play it. A groove (Stabs, Pulse, Arp) plays the notes you hold in the host's tempo, on the host's bars.
 - The modulation wheel moves Height, the pitch wheel bends two semitones. The sustain pedal holds.
-- The − and + by the face's keys are the synth's octave switch, from three octaves down to two up: the keys, the chord buttons, Play's chords and the host's MIDI notes all move with it. A preset leaves it where it is; the project saves it.
+- The − and + by the face's keys are the synth's octave switch, from three octaves down to two up: the keys, the chord buttons, Play's chords and the host's MIDI notes all move with it. A preset puts it back to normal; the project saves it.
 - Every knob is a parameter a host can automate, and so are Play, Hold, the octave switch and the chord buttons (Chord 1 to 4), so a controller can be mapped to them; the 33 presets are the plugin's programs. Automate the knobs, not the program: a host changes programs from its window, not in time with the sound, so no two exports of such a song are the same.
 - Play on the face runs the preset's groove over a chord progression while the host plays, for trying a sound without a clip. Pressed with the host stopped, it plays by itself until the song starts. The host stopping stops it; it then reads Waiting and goes on with the host's play button. Notes you hold play their groove with the host stopped too.
 - The window's bottom right corner makes it bigger or smaller, from 60% to 200%; a double-click there brings back its normal size. Your computer remembers it for every project.

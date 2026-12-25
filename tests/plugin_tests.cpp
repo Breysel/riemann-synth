@@ -546,6 +546,15 @@ static void octaveSwitch()
         check("a project saved with the switch at -2 reopens with it (" + juce::String(g.p->shift()) + ", the window told " + g.p->settings()["shift"].toString() + "): the host's C4 sounds " + names(g.hits),
               back && g.hits.size() == 1 && g.hits[0].second == 36);
 
+        // a preset loads as it was made (the owner, 25 Dec), in the host's list too; the host naming the one it has changes nothing
+        g.hits.clear();
+        g.p->setCurrentProgram(presetAt("pad"));
+        const int kept = g.p->shift();
+        g.p->setCurrentProgram(presetAt("wide"));
+        g.run(0.5, key(60, true));
+        check("another preset puts the switch back to " + juce::String(g.p->shift()) + " (the same one again leaves it at " + juce::String(kept) + "): the host's C4 sounds " + names(g.hits),
+              kept == -2 && g.p->shift() == 0 && int(g.p->settings()["shift"]) == 0 && g.hits.size() == 1 && g.hits[0].second == 60);
+
         auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), int(saved.getSize()));
         const bool had = xml && xml->getIntAttribute("shift", 99) == -2;
         juce::MemoryBlock old;
@@ -786,20 +795,21 @@ static void hands()
               before == 7 && quiet && same == 1 && told && other == 6 && after == 1 && toldToo && t.p->held == 0);
     }
     {
-        // a program is the sound's: it leaves the hands alone
+        // a program is the sound's: it leaves the hands alone, but for the octave switch, which goes back to 0 (the owner, 25 Dec)
         RiemannProcessor p;
         p.prepareToPlay(48000, 512);
         p.setByName("play", 1);
         p.setByName("hold", 1);
-        p.setByName("shift", -2);
         automate(p, "chord3", 1);
         bool same = true;
         for (int i = 0; i < p.getNumPrograms(); ++i)
         {
+            const bool other = i != p.getCurrentProgram();
+            p.setByName("shift", -2);
             p.setCurrentProgram(i);
-            same = same && p.playing() && p.holding() && p.shift() == -2 && p.params.getParameter("chord3")->getValue() == 1;
+            same = same && p.playing() && p.holding() && p.shift() == (other ? 0 : -2) && p.params.getParameter("chord3")->getValue() == 1;
         }
-        check("every program leaves Play, Hold, the octave switch and a pressed chord as they are", same);
+        check("every program leaves Play, Hold and a pressed chord as they are, and puts the octave switch back", same);
     }
     {
         // a project: Play and the switch come back, Hold and the chords open off, also if a file says otherwise; and one

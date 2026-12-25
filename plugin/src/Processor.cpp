@@ -308,6 +308,7 @@ void RiemannProcessor::applyPreset(int index)
     setByName("oct", p.groove.octaves);
     setByName("follow", p.sound.follow ? 1 : 0);
     setByName("up", p.groove.up);
+    setByName("shift", 0); // a preset loads as it was made (the owner, 25 Dec); a project keeps the switch as it was saved
 }
 
 void RiemannProcessor::setCurrentProgram(int index)

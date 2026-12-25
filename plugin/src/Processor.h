@@ -93,7 +93,7 @@ class RiemannProcessor : public juce::AudioProcessor, private juce::Thread
     bool playing() const { return raw[PLAY]->load() > 0.5f; }
     /** Hold: a chord button or a key of the face pressed now sounds until it is pressed again */
     bool holding() const { return raw[HOLD]->load() > 0.5f; }
-    /** The octave switch (the face's − and +), −3 to +2: the player's own, so a program leaves it. The face shifts its
+    /** The octave switch (the face's − and +), −3 to +2: a program puts it back to 0, a project keeps it. The face shifts its
         keys and chord buttons itself; the sound shifts the host's notes, the chord parameters and Play's chords, and
         lets go of what sounds when it moves (processBlock). */
     int shift() const;

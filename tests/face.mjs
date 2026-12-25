@@ -879,9 +879,29 @@ const lookOf = () => { const y = document.querySelector("[data-synth]").synth; r
   await say({ t: "params", p: { shift: 1 } });
   l = await look();
   check("the plugin moves it (a project opened under the window): the keys follow, the face tells nothing back", l.shift === 1 && l.label === "C5" && (await told()).length === 0, JSON.stringify(l));
+  // a preset loads as it was made (Daniel, 25 Dec: he moved the octave under an arp, and the next preset kept it)
   await page.evaluate(() => document.querySelector("[data-synth]").synth.preset("pad", false));
   t = await told(); l = await look();
-  check("a preset picked leaves the switch where it is", l.shift === 1 && l.label === "C5" && !t.some((m) => m.k === "shift"), JSON.stringify({ l, t: t.filter((m) => m.t !== "set") }));
+  check("a preset picked puts the switch back: the keys from C4, what the face held let go, the plugin told once", l.shift === 0 && l.label === "C4" && t[0].t === "alloff" && t.filter((m) => m.k === "shift").map((m) => m.v).join(" ") === "0", JSON.stringify({ l, t: t.filter((m) => m.t !== "set" || m.k === "shift") }));
+  await page.evaluate(() => document.querySelector("[data-synth]").synth.preset("wide", false));
+  t = await told();
+  check("with the switch at 0 already, a preset lets go of nothing and says nothing of it", !t.some((m) => m.k === "shift"), JSON.stringify(t.filter((m) => m.t !== "set")));
+  // what Hold keeps comes along: a chord held an octave up on one arp is where Play has it on the next
+  {
+    const [a, b] = await page.evaluate(() => document.querySelector("[data-synth]").synth.presets.filter((x) => x.p.groove === "arp" && !x.p.up).slice(0, 2).map((x) => x.id));
+    await page.evaluate((id) => document.querySelector("[data-synth]").synth.preset(id, false), a);
+    await page.click("#rs-hold"); await page.click("#rs-octUp"); await told();
+    const [high] = await press('[data-chord="1"]');
+    await page.evaluate((id) => document.querySelector("[data-synth]").synth.preset(id, false), b);
+    t = await told(); l = await look();
+    const ons = (list) => list.filter((m) => m.t === "on"), low = ons(t), lit = await page.getAttribute('[data-chord="1"]', "aria-pressed");
+    check(`Fm7 held at +1 on ${a} (${ons(high).map((m) => m.midi).join(" ")}), then ${b}: the switch at 0 and the chord an octave down (${low.map((m) => m.midi).join(" ")}), its button still lit`,
+      l.shift === 0 && low.length === 4 && low.every((m, i) => m.midi === ons(high)[i].midi - 12) && lit === "true" && t.findIndex((m) => m.t === "alloff") < t.indexOf(low[0]), JSON.stringify({ high, low, lit }));
+    await page.click('[data-chord="1"]');
+    t = await told();
+    check("and its button ends it", (await page.evaluate(() => document.querySelector("[data-synth]").synth.state.held.size)) === 0 && t.some((m) => m.t === "alloff"), JSON.stringify(t));
+    await page.click("#rs-hold"); await told();
+  }
   check("no script error", errors.length === 0, errors.join(" | "));
   await close();
 
@@ -931,7 +951,9 @@ const lookOf = () => { const y = document.querySelector("[data-synth]").synth; r
   let l = await look();
   check("the web page: + moves the keys to C5 and the status line says what moved", l.shift === 1 && l.label === "C5" && l.status === OCT.up1, JSON.stringify(l));
   await page.evaluate(() => document.querySelector("[data-synth]").synth.preset("pluck", false));
-  check("a preset picked leaves the switch where it is", (await look()).shift === 1);
+  l = await look();
+  check("a preset picked puts the switch back, the keys from C4", l.shift === 0 && l.label === "C4", JSON.stringify(l));
+  await page.click("#rs-octUp");
 
   // Play started at +1, every groove: the notes and steps of the preset's Play as written, each an octave up
   for (const groove of ["held", "stabs", "pulse", "arp", "one"]) {
@@ -944,6 +966,23 @@ const lookOf = () => { const y = document.querySelector("[data-synth]").synth; r
     const live = got.length ? steps(got, want) : [], last = Math.max(...live.map((x) => x[0]));
     const up = want.filter(([n]) => n <= last).map(([n, m]) => [n, m + 12]);
     check(`Play on ${groove} at +1: ${live.length} notes, each an octave above Play as written at the same step`, live.length > 0 && same(live, up), JSON.stringify({ live: live.slice(0, 12), up: up.slice(0, 12) }));
+  }
+  // another preset while Play runs an octave up: from there on Play is the new preset's, as written
+  {
+    const next = await page.evaluate(() => { const y = document.querySelector("[data-synth]").synth; return y.presets.find((x) => x.p.groove === "arp" && !x.p.up && x.id !== y.state.last).id; });
+    await page.click('[data-groove="arp"]');
+    await page.click("#rs-play", { force: true }); await page.waitForTimeout(700);
+    const i = await mark();
+    await page.evaluate((id) => document.querySelector("[data-synth]").synth.preset(id), next);
+    await page.waitForTimeout(1300);
+    const got = playNotes(await sentSince(i));
+    await page.click("#rs-play", { force: true }); await page.waitForTimeout(150);
+    const want = await page.evaluate(async (id) => { await document.querySelector("[data-synth]").synth.render({ preset: id, bars: 2, seconds: 0.01, room: false }); return window.__play; }, next).then((notes) => notes.map(([at, f]) => [Math.round((at - notes[0][0]) / TK), midiOf(f)]));
+    const from = got.map(([at]) => at).findIndex((at, j, a) => j > 0 && at < a[j - 1]);      // what the old one lined up again is flushed; the new one starts over
+    const live = steps(got.slice(Math.max(0, from)), want), last = Math.max(...live.map((x) => x[0]));
+    check(`Play an octave up on an arp, then ${next}: its own arp from the start, where it is written (${live.length} notes)`, live.length > 3 && same(live, want.filter(([n]) => n <= last)) && (await look()).shift === 0, JSON.stringify({ from, live: live.slice(0, 12), want: want.slice(0, 12) }));
+    await page.evaluate(() => document.querySelector("[data-synth]").synth.preset("pluck", false));
+    await page.click("#rs-octUp");
   }
   // the switch moved while Play runs: what it had lined up and holds is let go, and from that moment on every step
   // sounds an octave higher, the arp carrying on where it was in its pattern

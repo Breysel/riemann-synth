@@ -501,13 +501,15 @@
   function allKnobs() { for (const k of Object.keys(knobs)) knobView(k); }
   function preset(id, start = true) {
     const pr = byId(id); if (!pr) return;
-    const p = pr.p;
+    const p = pr.p, by = 12 * S.shift, kept = by && S.hold && S.groove === p.groove ? [...S.held] : [];
+    if (by) { allOff(); toOctave(0); }                    // a preset loads as it was made: the octave switch goes back
     S.preset = id; S.last = id;
     for (const k of [...SOUND, ...FX]) set(k, p[k]);
     S.base = Object.fromEntries(Object.keys(KN).map((k) => [k, p[k]]));
     if (S.groove !== p.groove) { allOff(); S.arpI = 0; }
     S.groove = p.groove; S.arp = { ...p.arp }; S.up = p.up;
     presetView(); grooveView(); allKnobs(); dirty = true;
+    for (const [k, { midi, v }] of kept) on(String(k).replace(/\d+$/, midi - by), midi - by, v);      // and what Hold keeps comes along
     status(pr.say, S.ready ? "ok" : "", true);
     tell({ t: "preset", id });
     if (NATIVE) return;                                   // a host decides when something plays
@@ -868,16 +870,19 @@
   }
   // The octave switch: − and + move everything the synth plays by whole octaves (S.shift, −3 to +2, the keys from C1 to
   // C6): the keys, the chord buttons, Play's chords and One A's note (chordNotes, tick), and MIDI (played; in the plugin
-  // the host's notes, Processor.cpp). A preset leaves it where it is. What sounds is let go, as the keys' octave
+  // the host's notes, Processor.cpp). A preset puts it back to 0. What sounds is let go, as the keys' octave
   // always did (Hold keeps what it holds), and Play carries on in the new octave from its next step. At either end a
   // button does nothing more.
   const OCTAVES = { "-3": "Three octaves down", "-2": "Two octaves down", "-1": "One octave down", 0: "Back to the normal octave", 1: "One octave up", 2: "Two octaves up" };
   function octave(d) {
     const next = S.shift + d; if (next < -3 || next > 2) return;
-    if (!S.hold) allOff();
-    S.shift = next; keysView(); relineUp();
-    tell({ t: "set", k: "shift", v: next });
+    toOctave(next);
     status(`${OCTAVES[next]}: keys, chords and MIDI.`, S.ready ? "ok" : "");
+  }
+  function toOctave(n) {
+    if (!S.hold) allOff();
+    S.shift = n; keysView(); relineUp();
+    tell({ t: "set", k: "shift", v: n });
   }
   const cycle = (arr, cur) => arr[(arr.findIndex((x) => x[0] === cur) + 1) % arr.length][0];
 
