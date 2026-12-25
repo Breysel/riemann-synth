@@ -156,7 +156,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout RiemannProcessor::layout()
     out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"rate", 1}, "Arp rate", RATES, indexOf(RATE_TICKS, 6, g.rateTicks)));
     out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"oct", 1}, "Arp octaves", juce::StringArray{"1", "2", "3"}, g.octaves - 1));
     // What the player's hands do, so a host can map a controller to it and automate it (testers, Dec): after the
-    // sound's, new in 0.2.0 (the 2: Logic keeps the order of the older ones by it). Choices, not switches, as "late".
+    // sound's, new in 1.0.0 (the 2: Logic keeps the order of the older ones by it). Choices, not switches, as "late".
     const juce::StringArray onOff{"Off", "On"};
     out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"play", 2}, "Play", onOff, 0));
     out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"hold", 2}, "Hold", onOff, 0));
@@ -372,7 +372,7 @@ void RiemannProcessor::setStateInformation(const void *data, int size)
     program = juce::jlimit(0, int(presets().size()) - 1, int(state.getProperty("program", 0)));
     follow = int(state.getProperty("follow", 0)) != 0 ? 1 : 0;
     up = juce::jlimit(-2, 3, int(state.getProperty("up", 0)));
-    // a project from before 0.2.0 has these two by these names only; one from before 5 Dec has neither: Play off, no shift
+    // a project from before 1.0.0 has these two by these names only; one from before 5 Dec has neither: Play off, no shift
     put(state, "play", int(state.getProperty("play", 0)) != 0 ? 1.f : 0.f);
     put(state, "octave", float(juce::jlimit(SHIFT_LO, SHIFT_HI, int(state.getProperty("shift", 0))) - SHIFT_LO));
     // whatever a project says, it opens with no hand on Hold or a chord
