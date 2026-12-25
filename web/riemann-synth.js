@@ -1276,14 +1276,16 @@
 
   // A small file on brumm.club says which version is the latest, and sometimes a piece of news. The plugin says whether to
   // ask (Settings.h, LastAnswer: the first window in a host, then once a day), what the last answer was and what the
-  // player put away; the page asks, sending nothing along, and Mika says it, one thing at a time. No answer, or an odd
-  // one: the last good one stands, nobody hears of it, and the next window asks again.
+  // player did with each message; the page asks, sending nothing along, and Mika says it, one thing a window. No answer,
+  // or an odd one: the last good one stands, nobody hears of it, and the next window asks again.
+  // A message comes back in every window that opens until its link is clicked or it was closed three times; from then on
+  // Mika wears the number of those, until he is clicked and says them; then it is quiet (the owner, 25 Dec).
   const NEWS = "https://brumm.club/plugin/riemann-synth.json", HOME = "https://brumm.club/learn/riemann-synth";
   const ours = (url) => { try { const u = new URL(url).href; return u.length <= 300 && ["https://brumm.club/", "https://github.com/Breysel/riemann-synth"].some((s) => u.startsWith(s)) ? u : ""; } catch { return ""; } };
   const short = (s, n) => { const t = typeof s === "string" ? s.replace(/\s+/g, " ").trim() : ""; return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t; };
   const isNewer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 4; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0); return false; };
   const isVersion = (v) => typeof v === "string" && /^\d{1,5}(\.\d{1,5}){0,3}$/.test(v);
-  let version = "", gone = new Set(), asked = false, asking = false, saying = "", known = "";
+  let version = "", closed = new Map(), hush = false, asked = false, asking = false, saying = "", known = "";
   /** what there is to say of an answer, put away or not: { id, say, link, url } each, a newer version first */
   function allIn(text) {
     let a; try { a = JSON.parse(text); } catch { return []; }
@@ -1292,7 +1294,21 @@
     if (typeof n?.id === "string" && /^[\w.-]{1,60}$/.test(n.id)) out.push({ id: n.id, say: short(n.say, 70), link: short(n.link, 24) || "Have a look", url: ours(n.url) });
     return out.filter((m) => m.say && m.url);
   }
-  const newsIn = (text) => allIn(text).find((m) => !gone.has(m.id)) ?? null;
+  const OFTEN = 3, SEEN = 9, times = (m) => closed.get(m.id) ?? 0;      // closed so often; SEEN: dealt with
+  /** what a window that opens says: of what is not closed three times yet the least closed, a newer version before news */
+  const newsIn = (text) => allIn(text).filter((m) => times(m) < OFTEN).sort((a, b) => times(a) - times(b))[0] ?? null;
+  const waiting = () => allIn(known).filter((m) => times(m) === OFTEN);
+  /** the player closed a message once more, or (seen) clicked its link or looked it up: the plugin keeps that */
+  function put(m, seen = false) {
+    if (m === ME || m === MORE || times(m) === SEEN) return;
+    closed.set(m.id, seen ? SEEN : Math.min(times(m) + 1, OFTEN)); hush = true; tell({ t: "gone", id: m.id, seen }); count();
+  }
+  /** the number Mika wears */
+  function count() {
+    const n = waiting().length, hey = $("#hey"); if (!hey) return;
+    if (n) hey.dataset.n = n; else delete hey.dataset.n;
+    hey.setAttribute("aria-label", `${n ? `${n} new. ` : ""}News, Write to Daniel, and the version`);
+  }
   async function askClub() {
     const stop = new AbortController(), t = setTimeout(() => stop.abort(), 4000);
     try {
@@ -1305,11 +1321,15 @@
     } catch { return ""; } finally { clearTimeout(t); stop.abort(); }
   }
   // What stands beside Mika: his answer to a click on him (the owner, 24 Dec: Write to Daniel and the version were too
-  // loud on the face; and what was clicked away must be findable again), else the news there is, which comes back after it.
+  // loud on the face; and what was clicked away must be findable again), else the news there is.
+  // Clicked while a message stands there, he says it among the rest: that closes it, or it would pop up again behind him.
   const ME = { id: "@me", say: "Something broken, or something you like?", link: "Write to Daniel", url: `${HOME}#write` };
   const MORE = { id: "@more", say: "Find more free synths and tools at", link: "brumm.club", url: "https://brumm.club/" };
   let clicked = false, latest = null;
-  const answer = (on) => { clicked = on; bubble(on ? [...allIn(known), ME, MORE] : latest ? [latest] : []); };
+  const answer = (on) => {
+    if (on && !clicked) { if (latest) put(latest); latest = null; for (const m of waiting()) put(m, true); }
+    clicked = on; bubble(on ? [...allIn(known), ME, MORE] : latest ? [latest] : []);
+  };
   const report = (m) => { latest = m; answer(clicked); };
   /** one message, or all he has to say when clicked, the version at the end */
   function bubble(all) {
@@ -1322,35 +1342,36 @@
     says.setAttribute("role", "status");
     for (const m of all) {
       const p = make("p"), link = make("button", { type: "button", className: "link", textContent: m.link });
-      const away = () => { if (m !== ME && m !== MORE && !gone.has(m.id)) { gone.add(m.id); tell({ t: "gone", id: m.id }); } clicked = false; report(latest?.id === m.id ? null : latest); };
-      link.addEventListener("click", () => { tell({ t: "open", url: m.url }); away(); });
+      link.addEventListener("click", () => { tell({ t: "open", url: m.url }); put(m, true); clicked = false; report(null); });
       if (m === all[0]) {
         const x = make("button", { type: "button", className: "x", innerHTML: `<svg viewBox="0 0 10 10" aria-hidden="true"><path d="m1.5 1.5 7 7m0-7-7 7"/></svg>` });
-        x.setAttribute("aria-label", "Close"); x.addEventListener("click", () => (clicked ? answer(false) : away())); p.append(x);
+        x.setAttribute("aria-label", "Close"); x.addEventListener("click", () => { if (!clicked) { put(m); latest = null; } answer(false); }); p.append(x);
       }
       p.append(m.say, " ", link); box.append(p);
     }
     if (clicked) box.lastChild.append(make("span", { id: "rs-version", textContent: version }));
     says.append(box); $(".tools").append(says);
   }
-  async function heardNews({ ask, text, gone: put }, opened) {
-    for (const id of Array.isArray(put) ? put : []) gone.add(id);
+  async function heardNews({ ask, text, gone }, opened) {
+    const was = latest && times(latest);
+    for (const s of Array.isArray(gone) ? gone : []) { const [, id, n] = /^([\w.-]{1,60})(?::([123]))?$/.exec(s) ?? []; if (id) closed.set(id, Math.max(closed.get(id) ?? 0, n ? +n : SEEN)); }
     if (text) known = text;
-    if (!opened) { if (latest?.id !== newsIn(text)?.id) report(null); return; }      // put away in another window of this host: here too, and nothing new said
+    count();
+    if (!opened) { if (latest && times(latest) > was) { hush = true; report(null); } return; }      // closed in another window of this host: here too, and nothing new said
     if (asking) return;
     // once per window: after no answer, or a 503, the next window that opens tries again
-    if (ask && !asked) { asked = asking = true; const fresh = await askClub(); asking = false; tell({ t: "asked", text: fresh }); text = fresh || text; known = text || known; }
-    report(newsIn(text));
+    if (ask && !asked) { asked = asking = true; const fresh = await askClub(); asking = false; tell({ t: "asked", text: fresh }); text = fresh || text; known = text || known; count(); }
+    report(hush ? null : newsIn(text));
   }
   /** a link in the window's text: a button, as the plugin opens it in the browser and the web view stays where it is */
   const opens = (text, url) => { const b = Object.assign(document.createElement("button"), { type: "button", textContent: text }); b.addEventListener("click", () => tell({ t: "open", url })); return b; };
   function windowUp() {
     const hey = Object.assign(document.createElement("button"), { type: "button", id: "rs-hey" });
-    hey.setAttribute("aria-label", "News, Write to Daniel, and the version"); hey.dataset.help = "Click Mika for what is new, to write to Daniel, and for more free synths and tools.";
+    hey.dataset.help = "Click Mika for what is new, to write to Daniel, and for more free synths and tools.";
     hey.addEventListener("click", () => answer(!clicked));
     hey.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") hop(); });
     window.addEventListener("pointerdown", (e) => { if (clicked && !e.target.closest?.(".says, #rs-hey")) answer(false); }, true);
-    mika.removeAttribute("aria-hidden"); mika.append(hey);
+    mika.removeAttribute("aria-hidden"); mika.append(hey); count();
     const asks = document.createElement("p");
     asks.append("When its window opens, the plugin asks brumm.club whether there is a new version or news. It sends nothing about you or your music. ", opens("Privacy", "https://brumm.club/privacy#plugin-news"), ". Something broken, or something you like? ", opens("Write to Daniel", ME.url)); $("#explain").append(asks);
     gripCorner();

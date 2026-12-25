@@ -2,7 +2,7 @@
 # The plugin's real window with the plugin's real sound behind it, under a virtual screen (Linux, a build with
 # -DRIEMANN_LINUX_WEB=ON): pictures of it at rest, after a click on Play, and after a host switched the program
 # and sent a note; then its corner dragged to 150% and to 60%, double-clicked, dragged again and the window opened anew
-# (it remembers), this time with a new version to tell of, then with news, both put away. For looking at:
+# (it remembers), this time with a new version to tell of, then with news, closed three times. For looking at:
 # .tmp/window/, with the sizes in sizes.txt and what it asked the browser to open in opened.txt.
 #   scripts/window-check.sh build-web/window-check_artefacts/Release/window-check
 # SCREEN=1280x672 (a 1920 by 1080 laptop at 150%) shows the smaller window of a small screen.
@@ -74,12 +74,15 @@ size 8-opened-again-version
 click 854 39                    # Get it: the version is put away
 sleep 1.5
 stop
-start "$1"
-size 9-opened-again-news
-click 887 23                    # its x: the news is put away
-sleep 1.5
-shot 10-news-put-away
-click 941 44                    # Mika: both are there again
+for n in 1 2 3; do               # the news comes back until its x was clicked three times; then Mika wears a 1
+  start "$1"
+  size 9-opened-again-news-$n
+  click 887 23
+  sleep 1.5
+  shot 10-news-closed-$n
+  if [ $n -lt 3 ]; then stop; fi
+done
+click 941 44                    # Mika: both are there again, and the 1 is gone
 sleep 1
 shot 12-mika-all
 click 802 64                    # the news's link

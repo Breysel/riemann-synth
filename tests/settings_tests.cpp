@@ -20,7 +20,7 @@ int main(int argc, char *argv[])
     {
         Settings s{juce::File(juce::String(argv[1]))};
         for (int i = 0; i < juce::String(argv[3]).getIntValue(); ++i)
-            s.putAway(juce::String(argv[2]) + juce::String(i));
+            s.putAway(juce::String(argv[2]) + juce::String(i), false);
         return 0;
     }
     juce::ScopedJuceInitialiser_GUI juce;
@@ -31,12 +31,19 @@ int main(int argc, char *argv[])
         check("no file yet: normal size, nothing put away, and nothing written by looking", a.scale() == 1.0 && a.gone().isEmpty() && !file.exists());
         a.setScale(1.5);
         check("the size one window was given is another's", b.scale() == 1.5, juce::String(b.scale()));
-        a.putAway("v0.1.2");
-        b.putAway("quantum-bass");
-        b.putAway("v0.1.2");
-        a.putAway("two words");
-        a.putAway({});
-        check("what is put away in one window is gone in all, once; an odd id is not kept", a.gone().joinIntoString(",") == "v0.1.2,quantum-bass", a.gone().joinIntoString(","));
+        a.putAway("v0.1.2", false);
+        b.putAway("quantum-bass", true);
+        b.putAway("v0.1.2", false);
+        a.putAway("two words", false);
+        a.putAway("v0.1.2:9", false);
+        a.putAway({}, true);
+        check("a message closed in two windows is closed twice, one whose link was clicked is dealt with; an odd id is not kept", a.gone().joinIntoString(",") == "quantum-bass,v0.1.2:2", a.gone().joinIntoString(","));
+        a.putAway("quantum-bass", false);
+        for (int i = 0; i < 4; ++i)
+            b.putAway("v0.1.2", false);
+        const auto thrice = a.gone().joinIntoString(",");
+        a.putAway("v0.1.2", true);
+        check("three times is as far as it counts, what is dealt with stays so, and looked up it is dealt with too", thrice == "quantum-bass,v0.1.2:3" && b.gone().joinIntoString(",") == "quantum-bass,v0.1.2", thrice + " then " + b.gone().joinIntoString(","));
         check("and the size was not lost on the way", b.scale() == 1.5);
         juce::StringArray kept;
         const auto xml = juce::parseXML(file);
@@ -52,7 +59,7 @@ int main(int argc, char *argv[])
         const bool started = other.start(juce::StringArray{self, file.getFullPathName(), "o", "40"});
         Settings a(file);
         for (int i = 0; i < 40; ++i)
-            a.putAway("m" + juce::String(i));
+            a.putAway("m" + juce::String(i), false);
         const bool ended = other.waitForProcessToFinish(30000);
         const auto gone = a.gone();
         int mine = 0, others = 0;
@@ -63,7 +70,7 @@ int main(int argc, char *argv[])
         }
         check("two hosts putting messages away at the same moment: both keep all of theirs", started && ended && mine == 40 && others == 40, juce::String(mine) + " and " + juce::String(others));
         for (int i = 0; i < 150; ++i)
-            a.putAway("x" + juce::String(i));
+            a.putAway("x" + juce::String(i), true);
         check("the list doesn't grow for ever", a.gone().size() == 100 && a.gone().contains("x149"), juce::String(a.gone().size()));
     }
     for (auto &text : juce::StringArray{"", "not xml at all", "<PROPERTIES><VALUE name=\"scale\" val=", "<OTHER/>", "<PROPERTIES><VALUE name=\"scale\" val=\"nan\"/></PROPERTIES>"})
@@ -85,7 +92,7 @@ int main(int argc, char *argv[])
         blocked.createDirectory();
         Settings a(blocked);
         a.setScale(1.5);
-        a.putAway("v0.1.2");
+        a.putAway("v0.1.2", false);
         check("a file that can't be written: nothing kept, nothing broken", a.scale() == 1.0 && a.gone().isEmpty());
     }
     {

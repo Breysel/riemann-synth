@@ -152,7 +152,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         return steps;
     }
 
-    /** what the page needs to say what is new: whether to ask brumm.club, the last answer, and what the player put away */
+    /** what the page needs to say what is new: whether to ask brumm.club, the last answer, and what the player did with each message */
     juce::var news()
     {
         const auto &last = LastAnswer::inThisHost();
@@ -194,7 +194,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             LastAnswer::inThisHost().keep(m["text"].toString());
         else if (t == "gone")
         {
-            remembered.putAway(m["id"].toString());
+            remembered.putAway(m["id"].toString(), bool(m["seen"]));
             ++putAways; // the other windows of this host hear of it (timerCallback)
         }
         else if (t == "open")
@@ -449,7 +449,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     juce::WebBrowserComponent web;
     std::array<float, 23> shown{};
     int shownChords = 0;
-    static inline int putAways = 0; // how often a message was put away, in all windows of this host
+    static inline int putAways = 0; // how often a message was closed or clicked, in all windows of this host
     int saidAway = 0;
     juce::StringArray grabbed;
     bool ready = false;

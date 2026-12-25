@@ -329,13 +329,13 @@ for (const [width, height, scale] of [[988, 681, 1], [790, 545, 1.5625], [593, 4
   await close();
 }
 {
-  // a message put away in another window of the same host is gone from this one
+  // a message closed in another window of the same host is gone from this one
   const text = JSON.stringify({ latest: { version: "0.1.2", url: "https://brumm.club/learn/riemann-synth" }, news: { id: "qb", say: "Something new.", link: "Listen", url: "https://brumm.club/learn/quantum-bass" } });
   const { page, close, told, say } = await plugin({ state: { news: { ask: false, text, gone: [] } } });
   const says = () => page.evaluate(() => document.querySelector(".says p")?.childNodes[1].data.trim() ?? "");
   const seen = [await says()], hear = async (t, news) => { await say({ ...(t === "state" ? { version: "0.1.1", prog: [1, 6] } : {}), t, news: { ask: false, text, ...news } }); seen.push(await says()); };
-  await hear("news", { gone: ["else"] }); await hear("news", { gone: ["v0.1.2"] }); await hear("state", { gone: ["v0.1.2"] }); await hear("news", { gone: ["v0.1.2", "qb"] });
-  check("a message put away in another window, then the news too: gone here too, nothing said in its place, nothing told back", seen.join("|") === "Version 0.1.2 is out.|Version 0.1.2 is out.||Something new.|" && (await told()).length === 0 && await page.evaluate(() => document.querySelector(".says") === null), seen.join("|"));
+  await hear("news", { gone: ["else:1"] }); await hear("news", { gone: ["else:1", "v0.1.2:1"] }); await hear("state", { gone: ["v0.1.2:1"] }); await hear("news", { gone: ["v0.1.2:2", "qb"] });
+  check("a message closed in another window: gone here too, nothing said in its place while this window is open, nothing told back", seen.join("|") === "Version 0.1.2 is out.|Version 0.1.2 is out.|||" && (await told()).length === 0 && await page.evaluate(() => document.querySelector(".says") === null), seen.join("|"));
   await close();
 }
 {
@@ -561,13 +561,13 @@ for (const width of [320, 340, 390]) {
   check("clicked again, its x, or a press anywhere else: gone", o.more.shut.join("") === "", JSON.stringify(o.more.shut));
   check("Write to Daniel opens the form on brumm.club through the plugin, the other its home, and nothing else is told", o.more.told.map((m) => `${m.t} ${m.url}`).join("|") === `open ${SITE}#write|open https://brumm.club/`, JSON.stringify(o.more.told));
   o = await opened({ answer: json(latest("0.1.2")), then: async ({ page, told, say }) => {
-    await page.click("#rs-hey"); const mine = (await look(page)).rows; await say({ t: "news", news: { ask: false, text: JSON.stringify(latest("0.1.2")), gone: ["v0.1.2"] } }); const kept = (await look(page)).rows;
+    await page.click("#rs-hey"); const mine = (await look(page)).rows; await say({ t: "news", news: { ask: false, text: JSON.stringify(latest("0.1.2")), gone: ["v0.1.2:2"] } }); const kept = (await look(page)).rows;
     await page.click("#rs-hey"); return { mine, kept, after: (await look(page)).say, told: await told() };
   } });
   const NEW = ["Version 0.1.2 is out. Get it", ...MINE].join("|");
-  check("while there is news: a click shows it above the rest; put away in another window meanwhile, it does not come back by itself", o.say === "Version 0.1.2 is out." && o.more.mine.join("|") === NEW && o.more.kept.join("|") === NEW && o.more.after === "" && !o.more.told.some((m) => m.t === "gone"), JSON.stringify(o.more));
+  check("while there is news: a click shows it above the rest, which closes its bubble; closed in another window meanwhile, it stands here on", o.say === "Version 0.1.2 is out." && o.more.mine.join("|") === NEW && o.more.kept.join("|") === NEW && o.more.after === "" && JSON.stringify(o.more.told.filter((m) => m.t === "gone")) === '[{"t":"gone","id":"v0.1.2","seen":false}]', JSON.stringify(o.more));
   o = await opened({ answer: json(latest("0.1.2")), then: async ({ page }) => { await page.click("#rs-hey"); await page.click("#rs-hey"); return (await look(page)).say; } });
-  check("and news still there comes back after it", o.more === "Version 0.1.2 is out.", o.more);
+  check("and it does not pop up again behind him in this window", o.more === "", o.more);
   // clicked away, and then: "oh, damn it" (the owner, 24 Dec). A click on Mika has it again
   for (const [width, height] of [[988, 681], [593, 409]]) {
     o = await opened({ width, height, answer: json(news(bass, "0.1.2")), then: async ({ page, told }) => {
@@ -577,24 +577,63 @@ for (const width of [320, 340, 390]) {
       await page.click("#rs-hey"); await page.click(".says p:nth-child(2) .link"); return { shut: shut.text, all, got, after: after.text, then: await told(), end: (await look(page)).text };
     } });
     check(`at ${width} by ${height}: a version clicked away is there again on a click on Mika, with the news, Write to Daniel and brumm.club, in the window`, o.more.shut === "" && o.more.all.rows.join("|") === ["Version 0.1.2 is out. Get it", `${bass.say} Listen`, ...MINE].join("|") && o.more.all.inside && o.more.all.fits, JSON.stringify(o.more));
-    check("its link opens the page, and nothing is told twice", o.more.got.map((m) => `${m.t} ${m.url}`).join("|") === `open ${GET}` && o.more.after === "" && o.more.then.map((m) => `${m.t} ${m.url ?? m.id}`).join("|") === `open ${bass.url}|gone quantum-bass` && o.more.end === "", JSON.stringify(o.more));
+    check("its link opens the page, and it is dealt with", o.more.got.map((m) => `${m.t} ${m.url}`).join("|") === `open ${GET}|gone undefined` && o.more.after === "" && o.more.then.map((m) => `${m.t} ${m.url ?? m.id}`).join("|") === `open ${bass.url}|gone quantum-bass` && o.more.end === "", JSON.stringify(o.more));
+  }
+  // A message comes back in every window that opens until it was closed three times; then Mika wears a number until he is
+  // clicked; then it is quiet (the owner, 25 Dec). `windows` opens one after the other and keeps what each tells, as the
+  // plugin's settings file does (Settings.h; tests/settings_tests.cpp).
+  {
+    const badge = (page) => page.evaluate(() => document.querySelector("#rs-hey").dataset.n ?? "");
+    const windows = async (text, acts) => {
+      let gone = []; const out = [];
+      for (const act of acts) {
+        const w = await opened({ ask: false, text, gone, then: async ({ page, told }) => {
+          const before = await badge(page); await act?.(page);
+          return { before, t: await told(), after: await badge(page), says: (await look(page)).rows };
+        } });
+        for (const m of w.more.t) if (m.t === "gone") { const had = gone.find((s) => s.split(":")[0] === m.id), n = had?.includes(":") ? +had.split(":")[1] : 0; gone = [...gone.filter((s) => s !== had), m.seen || (had && !had.includes(":")) ? m.id : `${m.id}:${Math.min(n + 1, 3)}`]; }
+        out.push(`${w.more.before || "-"} ${w.say || "quiet"}${act ? ` > ${w.more.after || "-"} ${w.more.says.length ? w.more.says[0] : "quiet"}` : ""}`);
+      }
+      return { out, gone };
+    };
+    const x = (page) => page.click(".says .x"), link = (page) => page.click(".says .link"), mika = (page) => page.click("#rs-hey");
+    const B = bass.say, V = "Version 0.1.2 is out.", same = (a, b) => a.join("|") === b.join("|");
+    const shoot = (name, act) => async (page) => { await act(page); await page.screenshot({ path: join(shots, name) }); };
+    let w = await windows(JSON.stringify(news(bass)), [x, null, x, shoot("plugin-mika-number.png", x), null, mika, null]);
+    check("news closed at each start: back each time, left alone it counts nothing; after the third × Mika wears a 1, also in the next window; clicked he says it and the 1 is gone, and from then on it is quiet",
+      same(w.out, [`- ${B} > - quiet`, `- ${B}`, `- ${B} > - quiet`, `- ${B} > 1 quiet`, "1 quiet", `1 quiet > - ${B} Listen`, "- quiet"]) && same(w.gone, ["quantum-bass"]), JSON.stringify(w));
+    w = await windows(JSON.stringify(news(bass)), [link, null]);
+    check("its link clicked the first time: dealt with, no more bubble and no number", same(w.out, [`- ${B} > - quiet`, "- quiet"]) && same(w.gone, ["quantum-bass"]), JSON.stringify(w));
+    w = await windows(JSON.stringify(news(bass)), [async (page) => { await mika(page); await page.click(".says .x"); }, null, mika, mika, null]);
+    check("Mika clicked while it stands there: that closes it once; the third time he has said it already, so no number", same(w.out, [`- ${B} > - quiet`, `- ${B}`, `- ${B} > - ${B} Listen`, `- ${B} > - ${B} Listen`, "- quiet"]) && same(w.gone, ["quantum-bass"]), JSON.stringify(w));
+    w = await windows(JSON.stringify(news(bass, "0.1.2")), [x, x, x, x, x, shoot("plugin-mika-two.png", x), mika, null]);
+    check("a version and news: in turn, one a window, then a 2, and one click settles both", same(w.out, [`- ${V} > - quiet`, `- ${B} > - quiet`, `- ${V} > - quiet`, `- ${B} > - quiet`, `- ${V} > 1 quiet`, `1 ${B} > 2 quiet`, `2 quiet > - ${V} Get it`, "- quiet"]) && same(w.gone, ["v0.1.2", "quantum-bass"]), JSON.stringify(w));
+    const next = { ...bass, id: "next", say: "Something newer." };
+    o = await opened({ ask: false, text: JSON.stringify(news(next)), gone: ["quantum-bass:3"], then: async ({ page }) => badge(page) });
+    check("the next news starts fresh, and what is no longer in the file counts for no number", o.say === next.say && o.more === "", JSON.stringify(o));
+    for (const gone of [["quantum-bass:7"], ["quantum-bass:"], [5, null, {}], "quantum-bass"]) {
+      o = await opened({ ask: false, text: JSON.stringify(news(bass)), gone });
+      check(`an odd list of what was closed (${JSON.stringify(gone)}): the news is said`, o.say === B, JSON.stringify(o));
+    }
+    o = await opened({ width: 593, height: 409, ask: false, text: JSON.stringify(news(bass)), gone: ["quantum-bass:3"], then: async ({ page }) => { await page.screenshot({ path: join(shots, "plugin-mika-number-small.png") }); return page.evaluate(() => [document.querySelector("#rs-hey").getAttribute("aria-label"), getComputedStyle(document.querySelector("#rs-hey"), "::after").content]); } });
+    check("the number is there in a small window too, and said to a screen reader", o.more.join("|") === '1 new. News, Write to Daniel, and the version|"1"', JSON.stringify(o.more));
   }
   o = await opened({ ask: false, text: JSON.stringify(news(bass, "0.1.2")), gone: ["v0.1.2", "quantum-bass"], then: async ({ page }) => { await page.click("#rs-hey"); return (await look(page)).rows.length; } });
-  check("put away in another project: a click here has them too", !o.text && o.more === 4, JSON.stringify(o));
+  check("dealt with in another project: a click here has them too", !o.text && o.more === 4, JSON.stringify(o));
 
   o = await opened({ answer: json(latest("0.1.2")), then: async ({ page, told }) => { await page.click(".says .link"); return { told: await told(), after: await look(page) }; } });
   check("a newer version: Mika says it, between the presets and himself", o.say === "Version 0.1.2 is out." && o.link === "Get it" && o.clear, JSON.stringify(o));
   const q = o.asked[0] ?? { headers: {} };
   check("the file was asked for once and nothing sent along: no version, no cookie, no page it came from", o.asked.length === 1 && q.url === "https://brumm.club/plugin/riemann-synth.json" && !q.headers.cookie && !q.headers.referer && !/0\.1\.1|riemann/i.test(JSON.stringify(q.headers)), JSON.stringify(o.asked));
   check("the plugin is told the answer, for the host's next window", o.told.length === 1 && o.told[0].t === "asked" && JSON.parse(o.told[0].text).latest.version === "0.1.2", JSON.stringify(o.told));
-  check("Get it opens its page through the plugin and puts the message away", o.more.told.map((m) => m.t).join(" ") === "open gone" && o.more.told[0].url === GET && o.more.told[1].id === "v0.1.2" && !o.more.after.text, JSON.stringify(o.more));
+  check("Get it opens its page through the plugin and puts the message away", o.more.told.map((m) => m.t).join(" ") === "open gone" && o.more.told[0].url === GET && o.more.told[1].id === "v0.1.2" && o.more.told[1].seen === true && !o.more.after.text, JSON.stringify(o.more));
 
   const kept = JSON.stringify(latest("0.1.2"));
   o = await opened({ ask: false, text: kept, then: async ({ page, told, say }) => { await page.click(".says .x"); const t = await told(); await say({ t: "state", p: {}, preset: "pcascade", prog: [1, 6], held: [], hold: false, playing: false, version: "0.1.1", news: { ask: false, text: kept, gone: [] } }); return { t, after: await look(page) }; } });
   check("a later window in the same host uses that answer and nobody asked", o.say === "Version 0.1.2 is out." && o.asked.length === 0 && o.told.length === 0, JSON.stringify(o));
-  check("the × puts it away, and it stays away", o.more.t.length === 1 && o.more.t[0].t === "gone" && o.more.t[0].id === "v0.1.2" && !o.more.after.text, JSON.stringify(o.more));
+  check("the × closes it, once, and it stays away in this window", o.more.t.length === 1 && o.more.t[0].t === "gone" && o.more.t[0].id === "v0.1.2" && o.more.t[0].seen === false && !o.more.after.text, JSON.stringify(o.more));
   o = await opened({ ask: false, text: kept, gone: ["v0.1.2"] });
-  check("put away in another project: not shown here", !o.text, JSON.stringify(o));
+  check("dealt with in another project: not shown here", !o.text, JSON.stringify(o));
 
   for (const [version, own, shown] of [["0.1.1", "0.1.1", false], ["0.1.0", "0.1.1", false], ["0.1.10", "0.1.9", true], ["0.1.9", "0.1.10", false], ["1.0", "0.9.9", true], ["0.2", "0.2.0", false]]) {
     o = await opened({ answer: json(latest(version)), version: own });
@@ -612,7 +651,7 @@ for (const width of [320, 340, 390]) {
   o = await opened({ answer: json(news(bass, "0.1.2")), gone: ["v0.1.2"] });
   check("the version put away: the news", o.say === bass.say, o.text);
   o = await opened({ answer: json(news(bass)), then: async ({ page, told }) => { await page.click(".says .x"); return told(); } });
-  check("the × on news puts away that one only", o.more.length === 1 && o.more[0].t === "gone" && o.more[0].id === "quantum-bass", JSON.stringify(o.more));
+  check("the × on news closes that one only", o.more.length === 1 && o.more[0].t === "gone" && o.more[0].id === "quantum-bass", JSON.stringify(o.more));
   o = await opened({ answer: json(news({ ...bass, say: "This sentence about something new on brumm.club goes on and on well past its room." })) });
   check(`news too long for the bubble is cut (${o.say.length} letters) and still fits`, o.say.length <= 70 && o.say.endsWith("…") && o.clear, JSON.stringify(o));
   o = await opened({ answer: json(news({ ...bass, say: '<img src=x onerror="document.title=1"><b>Hi</b>', link: "<i>Go</i>" })) });

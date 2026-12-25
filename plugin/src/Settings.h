@@ -1,7 +1,7 @@
 // What the plugin remembers on a computer, for every project: one small file per user, "Riemann Synth.settings" in the
 // usual application data folder, shared by all instances in all hosts. It holds the player's own choices and nothing
-// else (brumm.club's privacy notice says so): the window's size and the messages put away. Only the
-// window (Editor.cpp) reads and writes it, on the message thread. Every call reads the file afresh and writes under a
+// else (brumm.club's privacy notice says so): the window's size and what the player did with
+// each message (closed it, clicked it). Only the window (Editor.cpp) reads and writes it, on the message thread. Every call reads the file afresh and writes under a
 // lock between processes, so two hosts can't undo each other's words; a broken file counts as an empty one, and a file
 // that can't be written changes nothing. What brumm.club last answered is never written down: LastAnswer, below.
 #pragma once
@@ -33,18 +33,29 @@ class Settings
         change([&](juce::PropertySet &p) { p.setValue("scale", s); });
     }
 
-    /** the messages put away, by their ids */
+    /** What the player did with each message: "id:1" to "id:3", how often it was closed, or "id" alone once it is dealt
+        with: its link was clicked, or it was looked up with Mika after the third time. Only the player's own acts, never
+        how often a message was shown: noting that on somebody's computer may need their consent (§ 25 TDDDG). */
     juce::StringArray gone() const { return juce::StringArray::fromTokens(read().getValue("gone"), " ", ""); }
-    void putAway(const juce::String &id)
+    /** closed once more, or (`seen`) dealt with */
+    void putAway(const juce::String &id, bool seen)
     {
-        if (id.isEmpty() || id.length() > 64 || id.containsAnyOf(" \t\r\n"))
+        if (id.isEmpty() || id.length() > 64 || id.containsAnyOf(" :\t\r\n"))
             return;
         change([&](juce::PropertySet &p) {
-            auto ids = juce::StringArray::fromTokens(p.getValue("gone"), " ", "");
-            ids.addIfNotAlreadyThere(id);
-            while (ids.size() > 100) // the oldest are long out of the file on brumm.club
-                ids.remove(0);
-            p.setValue("gone", ids.joinIntoString(" "));
+            auto all = juce::StringArray::fromTokens(p.getValue("gone"), " ", "");
+            int closed = 0;
+            for (int i = all.size(); --i >= 0;)
+                if (all[i].upToFirstOccurrenceOf(":", false, false) == id)
+                {
+                    closed = juce::jlimit(0, 3, all[i].fromFirstOccurrenceOf(":", false, false).getIntValue());
+                    seen = seen || !all[i].containsChar(':');
+                    all.remove(i);
+                }
+            all.add(seen ? id : id + ":" + juce::String(juce::jmin(closed + 1, 3)));
+            while (all.size() > 100) // the oldest are long out of the file on brumm.club
+                all.remove(0);
+            p.setValue("gone", all.joinIntoString(" "));
         });
     }
 

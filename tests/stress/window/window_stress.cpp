@@ -1015,8 +1015,8 @@ std::vector<Case> cases()
                        why = "dropped at " + small.toString() + ", the page " + juce::JSON::toString(page, true) + "; opened again at " + again.toString() + "; normal " + normal.toString();
                        return small == juce::Point<int>(790, 545) && again == small && normal == juce::Point<int>(988, 681) && int(page[0]) == 790 && int(page[1]) == 545 && std::abs(int(page[2]) - 784) <= 1;
                    }, 900});
-    all.push_back({"2.window-news", "'asked' and 'gone' with odd payloads; 'gone' twice",
-                   "E({ t: 'asked' }); E({ t: 'asked', text: 5 }); E({ t: 'asked', text: { a: 1 } }); E({ t: 'asked', text: 'x'.repeat(100000) }); E({ t: 'gone' }); E({ t: 'gone', id: 'two words' }); E({ t: 'gone', id: 'x'.repeat(5000) }); E({ t: 'gone', id: ['v1'] }); E({ t: 'gone', id: 'v0.0.1' }); E({ t: 'gone', id: 'v0.0.1' });",
+    all.push_back({"2.window-news", "'asked' and 'gone' with odd payloads; one message closed four times, one dealt with",
+                   "E({ t: 'asked' }); E({ t: 'asked', text: 5 }); E({ t: 'asked', text: { a: 1 } }); E({ t: 'asked', text: 'x'.repeat(100000) }); E({ t: 'gone' }); E({ t: 'gone', id: 'two words' }); E({ t: 'gone', id: 'x'.repeat(5000) }); E({ t: 'gone', id: ['v1'] }); for (const seen of [undefined, false, 0, '']) E({ t: 'gone', id: 'v0.0.1', seen }); E({ t: 'gone', id: 'v0.0.2', seen: true }); E({ t: 'gone', id: 'v0.0.2', seen: false }); E({ t: 'gone', id: 'v0.0.3:1' });",
                    [](Plugin &p, juce::String &why) {
                        emit(p, "window.__news = null; window.__JUCE__.backend.addEventListener('rs', (m) => { if (m.t === 'state') window.__news = m; }); E({ t: 'hello' })");
                        sleepMs(400);
@@ -1024,9 +1024,9 @@ std::vector<Case> cases()
                        int times = 0;
                        if (auto *gone = m["news"]["gone"].getArray())
                            for (auto &id : *gone)
-                               times += id.toString() == "v0.0.1" ? 1 : 0;
+                               times += id.toString() == "v0.0.1:3" ? 1 : id.toString() == "v0.0.2" ? 10 : id.toString().startsWith("v0.0.") ? 100 : 0;
                        why = "the plugin says " + juce::JSON::toString(m, true).substring(0, 160);
-                       return times == 1 && m["news"]["text"].toString().length() < 100 && m["version"].toString().containsChar('.');
+                       return times == 11 && m["news"]["text"].toString().length() < 100 && m["version"].toString().containsChar('.');
                    }});
     // run.sh puts a stand-in for the browser first in the path, which writes down what it is asked to open
     if (const char *opened = std::getenv("OPENED"))
@@ -1519,7 +1519,7 @@ void checkTwo(Plugin &p1, Plugin &p2)
             ++wrongPreset;
         mism += mismatches(x).size();
     }
-    // a message put away in one window is gone from the other, and nothing else is said there in its place
+    // a message closed in one window is gone from the other, once for both, and nothing else is said there in its place
     if (wanted("5.put-away"))
     {
         LastAnswer::inThisHost().keep(R"({"latest":{"version":"99.0","url":"https://brumm.club/x"},"news":{"id":"later","say":"Something new.","link":"Listen","url":"https://brumm.club/y"}})");
