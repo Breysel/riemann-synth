@@ -27,6 +27,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         // lays the face out in it. No corner to drag, nothing to remember.
         setResizable(true, false);
         setResizeLimits(240, 160, 4096, 4096);
+        darken(web);
         trace("editor");
         setSize(WIDE, HIGH);
         if (Push::inApp != nullptr)

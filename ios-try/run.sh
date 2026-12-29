@@ -1,10 +1,10 @@
 #!/bin/bash
-# The app and the plugin inside it in an iPad and an iPhone simulator, on a throwaway GitHub Mac (club.sh changes its
+# The app and the plugin inside it in an iPad or an iPhone simulator, on a throwaway GitHub Mac (club.sh changes its
 # network). Pictures, timings, memory and the system's complaints go to OUT; exits 1 if a test failed.
 #
-#   ios-try/run.sh <Riemann Synth.app> <RiemannHost.app> <RiemannHost.xcodeproj> <host derived data> <out>
+#   ios-try/run.sh <Riemann Synth.app> <RiemannHost.app> <RiemannHost.xcodeproj> <host derived data> <out> <ipad|iphone>
 set -uo pipefail
-APP=$1 HOST=$2 PROJ=$3 DD=$4 OUT=$5
+APP=$1 HOST=$2 PROJ=$3 DD=$4 OUT=$5 KIND=$6
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -98,7 +98,9 @@ run_device() { # ipad|iphone, udid
 
   # the app on its own: a web view in an app
   limit 60 xcrun simctl launch --stdout="$OUT/$NAME-app.txt" --stderr="$OUT/$NAME-app.err" "$UDID" "$SYNTH_ID" >/dev/null
-  sleep 20
+  sleep 2
+  shot "$NAME-app-first" # dark, not white, until the page is there: on a simulator just started that can take half a minute
+  sleep 18
   shot "$NAME-app"
   mem "the app on its own"
   limit 30 xcrun simctl terminate "$UDID" "$SYNTH_ID" >/dev/null 2>&1
@@ -142,8 +144,7 @@ print(pick(["iPad Air 11-inch (M4)", "iPad Air 11-inch (M3)", "iPad Air 11-inch 
 EOF
 )
 limit 120 xcrun simctl shutdown all
-run_device iphone "$IPHONE"
-run_device ipad "$IPAD"
+[ "$KIND" = ipad ] && run_device ipad "$IPAD" || run_device iphone "$IPHONE"
 rm -f "$OUT/.footprint"
 ls -la "$OUT"
 grep -q riemann-synth.json "$OUT/club.txt" && FAILED+=("brumm.club was asked for news")

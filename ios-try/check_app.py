@@ -114,7 +114,8 @@ for who, folder in BOTH:
     check(f"{who} carries the licences of its parts", all(a in text for a in asked) and "@" not in text, ", ".join(a for a in asked if a not in text) or f"{len(text)} letters")
     check(f"{who} is not passed on under the desktop's", not {"LICENSE", "THIRD_PARTY_NOTICES.md", "licenses"} & set(os.listdir(folder)) and "GNU" not in text)
     if folder == APP:
-        check("its device tokens are Apple's production ones", "production" in words and "sandbox" not in words)
+        whose = sorted({s for s in words if s in ("push:production", "push:sandbox")})  # App.mm
+        check("its device tokens are Apple's production ones", whose == ["push:production"], ", ".join(whose))
 
 # ---------- its signature: what it may do ----------
 for who, folder in BOTH:

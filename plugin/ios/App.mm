@@ -131,6 +131,10 @@ void put(NSString *key, const juce::String &value)
         [NSUserDefaults.standardUserDefaults setObject:ns(value) forKey:key];
 }
 
+/** Whose tokens Apple gives this build, set as it is built (CMakeLists.txt), for it goes by how it is signed. In one piece
+    in the program, so that ios-try/check_app.py can read it there. */
+__attribute__((used)) const char ENV[] = "push:" RIEMANN_PUSH_ENV;
+
 class News : public Push
 {
   public:
@@ -219,7 +223,7 @@ class News : public Push
     void settle()
     {
         const bool on = now() == "on";
-        const auto last = get(TOLD), mine = juce::String(RIEMANN_PUSH_ENV) + " " + token;
+        const auto last = get(TOLD), mine = juce::String(ENV).fromFirstOccurrenceOf(":", false, false) + " " + token;
         if (busy || (on ? token.isEmpty() || (last == mine && get(KEPT) == "yes") : last.isEmpty() || now() == "ask"))
             return;
         busy = true;

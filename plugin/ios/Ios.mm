@@ -2,6 +2,17 @@
 
 #import <UIKit/UIKit.h>
 
+void darken(const juce::WebBrowserComponent &web)
+{
+    for (auto *child : web.getChildren())
+        if (auto *holds = dynamic_cast<juce::UIViewComponent *>(child))
+        {
+            auto *view = static_cast<UIView *>(holds->getView());
+            view.opaque = NO; // else its own white is under a page that isn't there yet
+            view.backgroundColor = [UIColor colorWithRed:0x0b / 255.0 green:0x0e / 255.0 blue:0x0c / 255.0 alpha:1];
+        }
+}
+
 void showLicences(const juce::Component &window)
 {
     auto *peer = window.getPeer();

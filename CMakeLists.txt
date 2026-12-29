@@ -270,7 +270,7 @@ foreach(fmt ${FORMATS})
 endforeach()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-  target_sources(RiemannSynth PRIVATE "${ios_dir}/Licences.mm")
+  target_sources(RiemannSynth PRIVATE "${ios_dir}/Ios.mm")
   # The app of its own: the synth full screen, and news by notification (App.mm). Only the app may have those, so only it
   # has the entitlement; its `development` becomes `production` when Xcode exports it for the App Store.
   target_sources(RiemannSynth_Standalone PRIVATE "${ios_dir}/App.mm")

@@ -180,7 +180,6 @@ final class AppTests: XCTestCase {
 
         notification(url: "https://brumm.club/learn/riemann-synth", opens: true)
         notification(url: "https://example.com/", opens: false)
-        XCTAssertEqual(read("club.txt").filter { $0.contains("\"/learn/riemann-synth\"") }.count, 1, "the page, once")
 
         before = heard().count
         settings(on: false)
@@ -239,7 +238,9 @@ final class AppTests: XCTestCase {
         banner.tap()
         if opens {
             XCTAssert(safari.wait(for: .runningForeground, timeout: 30), "the browser opens")
-            sleep(6)
+            let page = url.replacingOccurrences(of: "https://brumm.club", with: "")
+            for _ in 0 ..< 40 where !read("club.txt").contains(where: { $0.contains("\"\(page)\"") }) { sleep(1) }
+            XCTAssertEqual(read("club.txt").filter { $0.contains("\"\(page)\"") }.count, 1, "the page, once")
             save("notification-page")
         } else {
             XCTAssert(app.wait(for: .runningForeground, timeout: 30), "the app opens")
@@ -249,12 +250,12 @@ final class AppTests: XCTestCase {
         app.activate()
     }
 
-    /** the device's own switch: Settings, Notifications, Riemann Synth */
+    /** the device's own switch: Settings, Apps, Riemann Synth, Notifications */
     func settings(on: Bool) {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         settings.terminate()
         settings.launch()
-        for place in ["Notifications", "Riemann Synth"] {
+        for place in ["Apps", "Riemann Synth", "Notifications"] {
             let row = settings.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND (elementType == %d OR elementType == %d OR elementType == %d)", place, XCUIElement.ElementType.cell.rawValue, XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.staticText.rawValue)).firstMatch
             for _ in 0 ..< 8 where !(row.waitForExistence(timeout: 3) && row.isHittable) { settings.swipeUp() }
             row.tap()

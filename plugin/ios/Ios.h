@@ -1,7 +1,7 @@
 // What the plugin's window asks of iOS (Editor.cpp) and plain C++ can't do.
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_gui_extra/juce_gui_extra.h>
 
 /** News by notification. Only the app of its own can have it (App.mm); in a host there is no `inApp`: a plugin in another
     app may not even ask. The window puts the question and has the switch, for Apple wants both on the app's own face and
@@ -18,5 +18,8 @@ struct Push
     static inline Push *inApp = nullptr;
 };
 
-/** the licences of what the app is built from (Licences.txt.in), on a sheet over the window (Licences.mm) */
+// In Ios.mm:
+/** the licences of what the app is built from (Licences.txt.in), on a sheet over the window */
 void showLicences(const juce::Component &window);
+/** the face's dark ground under a web view, for the moment before its page is painted: by itself iOS shows white */
+void darken(const juce::WebBrowserComponent &web);

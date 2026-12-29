@@ -53,11 +53,15 @@ jobs:
           if-no-files-found: warn
 
   ios:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [iphone, ipad]
     runs-on: macos-26
     concurrency:
-      group: ios-try-ios
+      group: ios-try-${{ matrix.kind }}
       cancel-in-progress: true
-    timeout-minutes: 120
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,8 +105,8 @@ jobs:
             > "$GITHUB_WORKSPACE/build-host.log" 2>&1 || { grep -E "error:" -A3 "$GITHUB_WORKSPACE/build-host.log" | head -60; exit 1; }
           echo "HOST=$(find "$GITHUB_WORKSPACE/build-host/Build/Products" -name RiemannHost.app -type d | head -1)" >> "$GITHUB_ENV"
 
-      - name: Run in an iPad and an iPhone simulator
-        run: ios-try/run.sh "$APP" "$HOST" ios-try/host/RiemannHost.xcodeproj "$GITHUB_WORKSPACE/build-host" out
+      - name: Run in a simulator
+        run: ios-try/run.sh "$APP" "$HOST" ios-try/host/RiemannHost.xcodeproj "$GITHUB_WORKSPACE/build-host" out ${{ matrix.kind }}
 
       - name: Summary
         if: always()
@@ -114,7 +118,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-try
+          name: ios-try-${{ matrix.kind }}
           path: |
             out/
             build-ios.log
