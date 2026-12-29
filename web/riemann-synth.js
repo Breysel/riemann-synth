@@ -765,8 +765,9 @@
   // NATIVE: what an opened window says until something in it is touched (a tester, Dec 2026, had not seen that the
   // synth plays the notes of his clips)
   const FIRST = "Play your own notes from a clip or a keyboard, or press Play for chords.";
+  const FIRST_APP = "Play the keys, or press Play for chords.";      // the app of its own on an iPad or iPhone: no host, no clips
   let touched = false;
-  if (NATIVE) for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, () => { touched = true; if (said.text === FIRST) status(sayPreset(), "ok", true); }, true);
+  if (NATIVE) for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, () => { touched = true; if (said.text === FIRST || said.text === FIRST_APP) status(sayPreset(), "ok", true); }, true);
   async function play() {
     if (NATIVE) { S.playing = true; S.waits = false; tell({ t: "play" }); playView(); return; }
     const lbl = $("#playLbl");
@@ -1531,7 +1532,11 @@
     NATIVE.addEventListener("rs", (m) => {
       if (m.t === "state") version = String(m.version ?? "");
       if (IOS && (m.t === "state" || m.t === "push")) {
-        if (m.t === "state") { app = m.app === true; for (const [p, el] of onThePage) { if (app) p.append(el); else el.remove(); } }
+        if (m.t === "state") {
+          app = m.app === true; for (const [p, el] of onThePage) { if (app) p.append(el); else el.remove(); }
+          // without a host the keys are what there is to play: a phone's app opens on them (in a host, on Height)
+          if (app && !touched && ["phone", "strip"].includes(root.dataset.form)) showTab("keys");
+        }
         push = app && ["ask", "on", "off", "blocked"].includes(m.push) ? m.push : "";
         if (latest?.id === "@push:ask" && push !== "ask") latest = null;
         count(); answer(clicked);
@@ -1635,8 +1640,8 @@
         if (m.preset !== undefined && byId(m.preset)) { S.last = m.preset; S.base = Object.fromEntries(Object.keys(KN).map((k) => [k, byId(m.preset).p[k]])); }
         S.preset = isPreset(byId(S.last)) ? S.last : "";
         presetView(); grooveView(); allKnobs(); keysView(); dirty = true;
-        if (m.t === "state") { linked = true; status(S.playing && S.waits ? WAITING : touched ? sayPreset() : FIRST, "ok", true); }
-        else if (picked && said.text !== WAITING && said.text !== FIRST) status(picked.say, "ok", true);
+        if (m.t === "state") { linked = true; status(S.playing && S.waits ? WAITING : touched ? sayPreset() : m.app === true ? FIRST_APP : FIRST, "ok", true); }
+        else if (picked && ![WAITING, FIRST, FIRST_APP].includes(said.text)) status(picked.say, "ok", true);
       } else if (m.t === "now") {
         // the notes that started since the last word, and where the plugin is
         // `sent` is the plugin's clock: the fastest message of the last 3 s shows what the two clocks are apart, and

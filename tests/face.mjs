@@ -1454,6 +1454,11 @@ const words = () => { const r = document.querySelector("[data-synth]"); return [
 {
   const Q = "Want to hear when there is a new version or another free instrument? I'll send you a note. brumm.club";
   const { page, errors, close, told, say, asked, away } = await ios({ width: 390, height: 760, state: { version: "1.0.0", app: true, push: "ask" } });
+  const opened = () => page.evaluate(() => [document.querySelector("#rs-status span").textContent, document.querySelector('[data-tab][aria-selected="true"]').dataset.tab]);
+  const o1 = (await opened()).join("|");
+  await page.tap('[data-tab="space"]'); await say({ t: "state", p: {}, preset: "pcascade", prog: [1, 6], held: [], hold: false, playing: false, version: "1.0.0", app: true, push: "ask" });
+  const o2 = (await opened())[1];
+  check("the app of its own opens on the keys and speaks of them, not of clips; a tab chosen by hand stays", o1 === "Play the keys, or press Play for chords.|keys" && o2 === "space", JSON.stringify({ o1, o2 }));
   const says = () => page.evaluate(() => { const s = document.querySelector(".says"); return s ? { text: s.innerText.replace(/\s+/g, " ").trim(), buttons: [...s.querySelectorAll("button")].map((b) => b.textContent) } : null; });
   await page.waitForTimeout(4300);
   check("the app of its own, just opened and nothing played: he asks nothing yet", (await says()) === null);
