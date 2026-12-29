@@ -8,7 +8,7 @@ cmake_minimum_required(VERSION 3.22)
 
 # The window is the system's WebKit drawing a page that needs Safari 16 (CSS container queries): macOS 13 has it, macOS
 # 11 and 12 once Safari is updated. On Catalina the face would not lay out, so the plugin does not claim to run there.
-# iPad and iPhone (branch ios-auv3-try): the same page needs Safari 16's WebKit, so iOS 16.
+# iPad and iPhone: the same page needs Safari 16's WebKit, so iOS 16.
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   set(CMAKE_OSX_DEPLOYMENT_TARGET "16.0" CACHE STRING "Oldest iOS the plugin runs on")
   # what nothing calls is not in the app: JUCE's Bluetooth dialogue, for one, which Apple would ask a reason for

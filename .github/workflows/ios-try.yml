@@ -1,4 +1,4 @@
-# The iPad and iPhone version (branch ios-auv3-try), built and tried. No Apple secrets, nothing goes to Apple, nothing
+# The iPad and iPhone version, built and tried on the branch ios-auv3-try. No Apple secrets, nothing goes to Apple, nothing
 # is released: that is ios-release.yml. build.yml and stress.yml run on main and tags, not here.
 #
 #   ios        the app with the plugin inside it, for the simulator; a small test host (ios-try/host); both run in an

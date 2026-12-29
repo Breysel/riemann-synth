@@ -1,6 +1,6 @@
 # The Riemann Synth on iPad and iPhone
 
-Branch `ios-auv3-try` until Daniel wants it on `main`. One app: opened by itself it is the synth, full screen; and it
+Built from `main`; the branch `ios-auv3-try` is where it is tried (a push there runs the simulators). One app: opened by itself it is the synth, full screen; and it
 brings the plugin (AUv3) that GarageBand, Logic, AUM and other hosts on the device load. iOS 16 and up.
 
 - `CMakeLists.txt`, iOS only: JUCE's Standalone (the app) with the AUv3 inside it, their facts for Apple, and the
@@ -38,7 +38,11 @@ about 110 MB), a real token from Apple, the signing and the upload (they need th
 app's sound ever drags:** in the cloud's simulators the app (never the plugin in the host) now and then falls to a 30th of
 its speed, for as long as 79 s, at any moment. The Mac's sound system then logs "skipping cycle due to overload" every
 1.3 s (in 24 of 117 starts of the app, 29 Dec, also with nothing playing). Leaving the app and coming back ended the one it
-met. The cause is not known, nor whether a device can do it. No test fails for it: `*-app-speed.txt` in the artifact shows
+met. Whether a device can do it is not known. It does not look like the synth: the
+same marks come while making the sound takes 1 to 2% of a buffer's time (at most half of it with Play on; `load` in
+`*-trace.txt`, no drag was met yet with that number in the log), and once the simulator's sound system hung by itself for
+10 s at a start and ended the app ("RPC timeout. Apparently deadlocked. Aborting now" in `*-problems.txt`; the test then says
+"the face never came up": run it again). No test fails for it: `*-app-speed.txt` in the artifact shows
 the speed. Known and left as it is:
 the app falls silent when it is left and goes on when it is back, it keeps the screen awake, and it opens with the
 first preset once iOS has ended it.
