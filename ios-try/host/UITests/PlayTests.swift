@@ -93,6 +93,7 @@ final class PlayTests: XCTestCase {
         app.buttons["Write to Daniel"].tap()
         let shown = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'https://brumm.club/learn/riemann-synth'")).firstMatch
         XCTAssert(shown.waitForExistence(timeout: 10), "iOS lets a plugin open no page, so it shows the address")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Presets'")).firstMatch.exists, "the tap went on to what lay under Mika's words")
         save("host-address")
     }
 }

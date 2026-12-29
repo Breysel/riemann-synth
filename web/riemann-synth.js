@@ -1508,18 +1508,24 @@
       if (document.fonts) document.fonts.ready.then(fitIOS);
       // The face makes the click of every tap on a button itself, and takes the touch from the browser, so there is never
       // a second one: WebKit makes none while another finger is down (a key held, then Play or a tab), and loses some of
-      // two quick ones.
-      const down = new Map(); let made = null;
-      window.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch") down.set(e.pointerId, { b: e.target.closest?.("button"), x: e.clientX, y: e.clientY }); }, true);
+      // two quick ones. The touched thing itself hears the finger lift too: what a tap takes off the face (what Mika says)
+      // no longer tells the window, and the browser clicked on whatever lay under it.
+      const down = new Map(); let made = false;
+      const take = (e) => { if (made) e.preventDefault(); made = false; }, taking = { passive: false };
+      window.addEventListener("touchend", take, { ...taking, capture: true });
+      window.addEventListener("pointerdown", (e) => {
+        if (e.pointerType !== "touch") return;
+        made = false; e.target.addEventListener("touchend", take, taking);
+        down.set(e.pointerId, { b: e.target.closest?.("button"), x: e.clientX, y: e.clientY });
+      }, true);
       const up = (e) => {
         const d = down.get(e.pointerId); if (!d) return;
         down.delete(e.pointerId);
         if (e.type !== "pointerup" || !d.b || d.b.disabled || d.b.matches("[data-key], [data-chord]") || !root.contains(d.b)) return;
         if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) return;
-        made = d.b; d.b.click();
+        made = true; d.b.click();
       };
       window.addEventListener("pointerup", up, true); window.addEventListener("pointercancel", up, true);
-      window.addEventListener("touchend", (e) => { if (made && [...e.changedTouches].some((t) => made.contains(t.target))) e.preventDefault(); made = null; }, { capture: true, passive: false });
       // he asks about notifications once a visit: something was played, and nothing sounds or is touched for a while
       let played = false, quiet = 0;
       window.addEventListener("pointerdown", () => { quiet = performance.now(); }, true);

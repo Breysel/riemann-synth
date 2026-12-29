@@ -28,7 +28,8 @@ brings the plugin (AUv3) that GarageBand, Logic, AUM and other hosts on the devi
   own run number. `asc.py` registers the ids and the notifications by itself (`python3 tests/ios_asc.py` tests it).
   GitHub only offers a workflow by hand once its file is on `main`.
 
-Macs are scarce at GitHub: "The job was not acquired by Runner" means none was free. Run it again, nothing is wrong.
+Macs are scarce at GitHub, so the jobs run one after another. "The job was not acquired by Runner" means none was free:
+run it again, nothing is wrong.
 
 ## What only a real device or Apple can show
 

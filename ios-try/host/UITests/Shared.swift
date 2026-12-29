@@ -28,7 +28,7 @@ func tab(_ app: XCUIApplication, _ name: String) -> XCUIElement {
 }
 
 /** Two keys with two fingers: both sound together, each until its own finger lifts. Then a key held with one finger and
-    Play tapped with another: Play is on. (A web view makes no click of the second by itself.) Then two quick taps: off, on. */
+    Play tapped with another: Play is on. (A web view makes no click of the second by itself.) Then two quick taps, and a double tap: off, on. */
 func twoFingers(_ app: XCUIApplication, _ place: String) {
     let play = playButton(app), key = app.buttons["C4"], third = app.buttons["E4"]
     if !key.exists { tab(app, "Keys").tap() }
@@ -57,6 +57,11 @@ func twoFingers(_ app: XCUIApplication, _ place: String) {
     XCTAssertNil(why, "\(place): quick taps")
     XCTAssertEqual(Array(told().dropFirst(before)), ["stop", "play"], "\(place): two quick taps on Play")
     XCTAssertEqual(play.value as? String, "1", "\(place): after two quick taps")
+    before = told().count
+    play.doubleTap()
+    sleep(3)
+    XCTAssertEqual(Array(told().dropFirst(before)), ["stop", "play"], "\(place): a double tap on Play")
+    XCTAssertEqual(play.value as? String, "1", "\(place): after a double tap")
 }
 
 /** what the face told the plugin about notes and Play, from the system log */

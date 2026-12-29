@@ -52,9 +52,12 @@ jobs:
             AppIcon*.png
           if-no-files-found: warn
 
+  # one Mac after another: GitHub seldom has two free, and gives a job up that waits 15 minutes for one
   ios:
+    needs: device
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         kind: [iphone, ipad]
     runs-on: macos-26

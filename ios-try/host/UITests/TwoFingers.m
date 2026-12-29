@@ -5,7 +5,6 @@
 @interface NSObject (InsideXCTest)
 - (instancetype)initForTouchAtPoint:(CGPoint)point offset:(double)seconds;
 - (void)liftUpAtOffset:(double)seconds;
-- (void)pressDownAtOffset:(double)seconds;
 - (instancetype)initWithName:(NSString *)name interfaceOrientation:(NSInteger)orientation;
 - (void)addPointerEventPath:(id)path;
 - (BOOL)synthesizeWithError:(NSError **)error;
@@ -38,12 +37,12 @@ NSString *holdAndTap(CGPoint held, CGPoint tapped)
 
 NSString *tapQuickly(CGPoint point, int times)
 {
-    id one = finger(point);
-    for (int i = 0; i < times; ++i)
+    NSString *wrong = nil;
+    for (int i = 0; i < times && wrong == nil; ++i)
     {
-        if (i > 0)
-            [one pressDownAtOffset:0.2 * i];
-        [one liftUpAtOffset:0.2 * i + 0.06];
+        id one = finger(point); // a finger that comes down twice in one event stays down for XCTest
+        [one liftUpAtOffset:0.05];
+        wrong = play(@[ one ]);
     }
-    return play(@[ one ]);
+    return wrong;
 }

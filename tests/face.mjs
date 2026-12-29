@@ -1544,10 +1544,13 @@ const words = () => { const r = document.querySelector("[data-synth]"); return [
   const { page, errors, close, told } = await ios({ width: 750, height: 260, state: { version: "1.0.0", app: true, push: "ask" } });
   await page.tap("#rs-hey");
   const l = await page.evaluate(look), has = await page.evaluate(() => /Want to hear when there is a new version/.test(document.querySelector(".says").innerText));
+  await page.evaluate(() => { window.__beneath = []; window.addEventListener("click", (e) => { if (e.isTrusted) window.__beneath.push(e.target.tagName); }, true); });
   await told(); await page.tap('.says .choice button:has-text("No thanks")');
   const t = await told();
   await page.tap("#rs-hey");
   check("tapped before anything was played, he asks then, whole in a phone's low room; No thanks: the app hears it, the bubble closes, and from then on he shows them off with the way to turn them on", has && l.bad.out.length === 0 && l.bad.small.length === 0 && t.length === 1 && t[0].t === "push" && t[0].on === false && await page.evaluate(() => /Notifications: off\. Turn on/.test(document.querySelector(".says").innerText) && !/Want to hear/.test(document.querySelector(".says").innerText)) && errors.length === 0, JSON.stringify({ has, bad: l.bad, t }));
+  const beneath = await page.evaluate(() => window.__beneath);
+  check("a tap that takes what he says away does not go on to what lay beneath", beneath.length === 0, beneath.join());
   await close();
 }
 
