@@ -24,18 +24,30 @@ func tab(_ app: XCUIApplication, _ name: String) -> XCUIElement {
                                                          XCUIElement.ElementType.tab.rawValue, XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.radioButton.rawValue)).firstMatch
 }
 
-/** a key held with one finger, Play tapped with another: Play is on. (A web view makes no click of the second by itself.) */
+/** Two keys with two fingers: both sound together, each until its own finger lifts. Then a key held with one finger and
+    Play tapped with another: Play is on, and stays on. (A web view makes no click of the second by itself.) */
 func twoFingers(_ app: XCUIApplication, _ place: String) {
-    let play = playButton(app), key = app.buttons["C4"]
+    let play = playButton(app), key = app.buttons["C4"], third = app.buttons["E4"]
     if !key.exists { tab(app, "Keys").tap() }
     XCTAssert(key.waitForExistence(timeout: 10), "\(place): no keys")
-    let from = CGPoint(x: key.frame.midX, y: key.frame.maxY - 8), to = CGPoint(x: play.frame.midX, y: play.frame.midY)
-    if let why = holdAndTap(from, to) {
-        note("\(place)-two-fingers", "not tried: \(why)")
-        play.tap()
-    } else {
-        note("\(place)-two-fingers", "the key at \(from), Play at \(to), after it Play is \(play.value ?? "?")")
-    }
-    XCTAssertEqual(play.value as? String, "1", "\(place): Play tapped while a key is held")
+    let foot = { (k: XCUIElement) in CGPoint(x: k.frame.midX, y: k.frame.maxY - 8) }
+    let from = foot(key), middle = CGPoint(x: play.frame.midX, y: play.frame.midY)
+
+    let before = told().count
+    var why = holdAndTap(from, foot(third))
+    sleep(2)
+    XCTAssertNil(why, "\(place): two fingers")
+    XCTAssertEqual(Array(told().dropFirst(before)), ["on k60", "on k64", "off k64", "off k60"], "\(place): two keys")
+
+    why = holdAndTap(from, middle)
+    sleep(2)
+    note("\(place)-two-fingers", "the key at \(from), Play at \(middle), after it Play is \(play.value ?? "?"); \(why ?? "")")
     save("\(place)-two-fingers")
+    XCTAssertEqual(play.value as? String, "1", "\(place): Play tapped while a key is held")
+}
+
+/** what the face told the plugin about notes and Play, from the system log */
+func told() -> [String] {
+    read("\(device)-trace.txt").compactMap { $0.components(separatedBy: "RIEMANN-AUV3 face ").dropFirst().first }
+        .map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.hasPrefix("on ") || $0.hasPrefix("off ") || $0 == "play" || $0 == "stop" }
 }

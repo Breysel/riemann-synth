@@ -55,6 +55,7 @@ final class AppTests: XCTestCase {
         app.launchEnvironment = ["RIEMANN_PUSH_TOKEN": token] // Apple gives a cloud Mac's simulator none
         app.launch()
         XCTAssert(mika.waitForExistence(timeout: 90), "the face never came up")
+        sleep(3)
     }
 
     var mika: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Write to Daniel, brumm.club, notifications'")).firstMatch }
