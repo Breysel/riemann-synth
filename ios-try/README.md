@@ -34,7 +34,12 @@ run it again, nothing is wrong.
 ## What only a real device or Apple can show
 
 The sound by ear and its delay under a finger, memory in a real host (in the simulator the plugin with its window takes
-about 110 MB), a real token from Apple, the signing and the upload (they need the keys below). Known and left as it is:
+about 110 MB), a real token from Apple, the signing and the upload (they need the keys below). **Listen first whether the
+app's sound ever drags:** in the cloud's simulators the app (never the plugin in the host) now and then falls to a 30th of
+its speed, for as long as 79 s, at any moment. The Mac's sound system then logs "skipping cycle due to overload" every
+1.3 s (in 24 of 117 starts of the app, 29 Dec, also with nothing playing). Leaving the app and coming back ended the one it
+met. The cause is not known, nor whether a device can do it. No test fails for it: `*-app-speed.txt` in the artifact shows
+the speed. Known and left as it is:
 the app falls silent when it is left and goes on when it is back, it keeps the screen awake, and it opens with the
 first preset once iOS has ended it.
 

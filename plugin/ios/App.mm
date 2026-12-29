@@ -60,8 +60,9 @@ class Screen : public juce::Component, private juce::Timer
     void paint(juce::Graphics &g) override { g.fillAll(juce::Colour(0xff0b0e0c)); }
     void resized() override { editor->setBounds(getLocalBounds()); }
 
-    /** Back in front: while the app was away iOS took the sound's device from it, and what it gives back can say it runs
-        and hardly do (in the simulator at a 25th of its speed). So it is opened anew, once iOS is done giving. */
+    /** Back in front: while the app was away iOS took the sound's device from it and does not always say when it gives it
+        back. So it is opened anew, once iOS is done giving. That also ends a crawl of the simulator's sound, if one is on
+        (ios-try/README.md). */
     void back()
     {
         juce::Timer::callAfterDelay(300, [here = juce::Component::SafePointer<Screen>(this)] {
