@@ -14,6 +14,7 @@ final class AppTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         answer(204)
         before = heard().count
+        turnedDown = refused()
     }
 
     override func tearDown() {
@@ -41,16 +42,27 @@ final class AppTests: XCTestCase {
         }
     }
 
-    /** it has heard exactly this since `before`, and hears nothing more for a while */
+    /** it has heard exactly this since `before`, and hears nothing more for a while. A cloud simulator now and then takes
+        20 s to look at the stand-in's certificate and then turns it down: a try that failed, so the app tries again at its
+        next start, which it gets here. */
     func expect(_ all: [String], _ why: String) {
-        for _ in 0 ..< 20 where heard().count - before < all.count { sleep(1) }
+        for _ in 0 ..< 3 {
+            for _ in 0 ..< 30 where heard().count - before < all.count { sleep(1) }
+            if heard().count - before >= all.count || refused() == turnedDown { break }
+            turnedDown = refused()
+            note("app-again", "started again for \"\(why)\": the stand-in's certificate was turned down\n")
+            start(token: launched)
+        }
         sleep(4)
+        turnedDown = refused()
         XCTAssertEqual(Array(heard().dropFirst(before)), all, why)
     }
-    var before = 0
+    var before = 0, turnedDown = 0, launched = ""
+    func refused() -> Int { read("club.err").filter { $0.hasPrefix("Exception occurred") }.count }
 
     // ---------- the app, Mika and the system's question ----------
     func start(token: String) {
+        launched = token
         app.terminate()
         app.launchEnvironment = ["RIEMANN_PUSH_TOKEN": token] // Apple gives a cloud Mac's simulator none
         app.launch()
@@ -195,7 +207,7 @@ final class AppTests: XCTestCase {
         start(token: other)
         says(Self.on, "switched on in the device's settings")
         expect(["DELETE \(other) sandbox 204", "POST \(other) sandbox 204"], "and sent again")
-
+        says(Self.on, "still")
         app.buttons["Licences"].tap()
         let text = app.textViews.firstMatch
         XCTAssert(text.waitForExistence(timeout: 10), "the licences")
