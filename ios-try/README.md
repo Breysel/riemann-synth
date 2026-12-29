@@ -38,11 +38,12 @@ about 110 MB), a real token from Apple, the signing and the upload (they need th
 app's sound ever drags:** in the cloud's simulators the app (never the plugin in the host) now and then falls to a 30th of
 its speed, for as long as 79 s, at any moment. The Mac's sound system then logs "skipping cycle due to overload" every
 1.3 s (in 24 of 117 starts of the app, 29 Dec, also with nothing playing). Leaving the app and coming back ended the one it
-met. Whether a device can do it is not known. It does not look like the synth: the
-same marks come while making the sound takes 1 to 2% of a buffer's time (at most half of it with Play on; `load` in
-`*-trace.txt`, no drag was met yet with that number in the log), and once the simulator's sound system hung by itself for
-10 s at a start and ended the app ("RPC timeout. Apparently deadlocked. Aborting now" in `*-problems.txt`; the test then says
-"the face never came up": run it again). No test fails for it: `*-app-speed.txt` in the artifact shows
+met. It is
+not the synth being slow: while it dragged, making the sound took 1% of a buffer's time with nothing playing and 22% with
+Play on, never more than 40% (`load` in `*-trace.txt`; two drags on an iPhone, 29 Dec). The simulator's sound system asks
+too seldom. It also once hung by itself for 10 s at a start and ended the app ("RPC timeout. Apparently deadlocked. Aborting
+now" in `*-problems.txt`; the test then says "the face never came up": run it again). Whether a device ever does either is
+not known. No test fails for it: `*-app-speed.txt` in the artifact shows
 the speed. Known and left as it is:
 the app falls silent when it is left and goes on when it is back, it keeps the screen awake, and it opens with the
 first preset once iOS has ended it.
