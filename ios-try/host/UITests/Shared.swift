@@ -16,7 +16,10 @@ func read(_ file: String) -> [Substring] {
     ((try? String(contentsOf: out.appendingPathComponent(file), encoding: .utf8)) ?? "").split(separator: "\n")
 }
 
-func playButton(_ app: XCUIApplication) -> XCUIElement { app.switches.matching(NSPredicate(format: "label ==[c] 'play'")).firstMatch }
+/** it reads Stop once it plays, and Waiting while it waits for a host */
+func playButton(_ app: XCUIApplication) -> XCUIElement {
+    app.switches.matching(NSPredicate(format: "label ==[c] 'play' OR label ==[c] 'stop' OR label ==[c] 'waiting'")).firstMatch
+}
 
 /** one of the face's tabs, where the room is too small for everything at once */
 func tab(_ app: XCUIApplication, _ name: String) -> XCUIElement {
@@ -38,7 +41,8 @@ func twoFingers(_ app: XCUIApplication, _ place: String) {
     var why = holdAndTap(from, beside)
     sleep(2)
     XCTAssertNil(why, "\(place): two fingers")
-    XCTAssertEqual(Array(told().dropFirst(before)), ["on k60", "on k64", "off k64", "off k60"], "\(place): two keys")
+    let keys = Array(told().dropFirst(before))
+    XCTAssertEqual(keys.prefix(2).sorted() + keys.dropFirst(2), ["on k60", "on k64", "off k64", "off k60"], "\(place): two keys") // down together, in either order
 
     before = told().count
     why = holdAndTap(from, middle)
