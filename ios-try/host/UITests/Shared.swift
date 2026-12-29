@@ -30,11 +30,12 @@ func twoFingers(_ app: XCUIApplication, _ place: String) {
     let play = playButton(app), key = app.buttons["C4"], third = app.buttons["E4"]
     if !key.exists { tab(app, "Keys").tap() }
     XCTAssert(key.waitForExistence(timeout: 10), "\(place): no keys")
-    let foot = { (k: XCUIElement) in CGPoint(x: k.frame.midX, y: k.frame.maxY - 8) }
-    let from = foot(key), middle = CGPoint(x: play.frame.midX, y: play.frame.midY)
+    let from = CGPoint(x: key.frame.midX, y: key.frame.maxY - 8)
+    let beside = CGPoint(x: third.frame.midX, y: third.frame.maxY - 8)
+    let middle = CGPoint(x: play.frame.midX, y: play.frame.midY)
 
     let before = told().count
-    var why = holdAndTap(from, foot(third))
+    var why = holdAndTap(from, beside)
     sleep(2)
     XCTAssertNil(why, "\(place): two fingers")
     XCTAssertEqual(Array(told().dropFirst(before)), ["on k60", "on k64", "off k64", "off k60"], "\(place): two keys")
@@ -48,6 +49,11 @@ func twoFingers(_ app: XCUIApplication, _ place: String) {
 
 /** what the face told the plugin about notes and Play, from the system log */
 func told() -> [String] {
-    read("\(device)-trace.txt").compactMap { $0.components(separatedBy: "RIEMANN-AUV3 face ").dropFirst().first }
-        .map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.hasPrefix("on ") || $0.hasPrefix("off ") || $0 == "play" || $0 == "stop" }
+    var all: [String] = []
+    for line in read("\(device)-trace.txt") {
+        guard let mark = line.range(of: "RIEMANN-AUV3 face ") else { continue }
+        let what: String = line[mark.upperBound...].trimmingCharacters(in: .whitespaces)
+        if what.hasPrefix("on ") || what.hasPrefix("off ") || what == "play" || what == "stop" { all.append(what) }
+    }
+    return all
 }
