@@ -1,6 +1,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 
-/// One finger holds `held` for two and a half seconds, another taps `tapped` meanwhile (points on an upright screen).
+/// One finger holds `held` for two and a half seconds, another comes down with it and only taps `tapped` (points on an
+/// upright screen). A second finger that comes later would touch twice: XCTest sets every finger down at the start.
 /// Returns nil, or why it could not. XCTest has no public way to do this; these are its own inner parts, for a test only.
 NSString *_Nullable holdAndTap(CGPoint held, CGPoint tapped);

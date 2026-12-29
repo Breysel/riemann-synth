@@ -25,26 +25,32 @@ func tab(_ app: XCUIApplication, _ name: String) -> XCUIElement {
 }
 
 /** Two keys with two fingers: both sound together, each until its own finger lifts. Then a key held with one finger and
-    Play tapped with another: Play is on, and stays on. (A web view makes no click of the second by itself.) */
+    Play tapped with another: Play is on. (A web view makes no click of the second by itself.) Then two quick taps: off, on. */
 func twoFingers(_ app: XCUIApplication, _ place: String) {
     let play = playButton(app), key = app.buttons["C4"], third = app.buttons["E4"]
     if !key.exists { tab(app, "Keys").tap() }
     XCTAssert(key.waitForExistence(timeout: 10), "\(place): no keys")
-    let from = CGPoint(x: key.frame.midX, y: key.frame.maxY - 8)
-    let beside = CGPoint(x: third.frame.midX, y: third.frame.maxY - 8)
+    let low = third.frame.maxY - 8 // below the black keys; C4 has a letter on it and says it is taller than it is
+    let from = CGPoint(x: key.frame.midX, y: low), beside = CGPoint(x: third.frame.midX, y: low)
     let middle = CGPoint(x: play.frame.midX, y: play.frame.midY)
 
-    let before = told().count
+    var before = told().count
     var why = holdAndTap(from, beside)
     sleep(2)
     XCTAssertNil(why, "\(place): two fingers")
     XCTAssertEqual(Array(told().dropFirst(before)), ["on k60", "on k64", "off k64", "off k60"], "\(place): two keys")
 
+    before = told().count
     why = holdAndTap(from, middle)
     sleep(2)
-    note("\(place)-two-fingers", "the key at \(from), Play at \(middle), after it Play is \(play.value ?? "?"); \(why ?? "")")
+    note("\(place)-two-fingers", "C4 \(key.frame), E4 \(third.frame), Play \(play.frame); \(told().suffix(9)); \(why ?? "")")
     save("\(place)-two-fingers")
+    XCTAssertEqual(Array(told().dropFirst(before)), ["on k60", "play", "off k60"], "\(place): a key held, Play tapped")
     XCTAssertEqual(play.value as? String, "1", "\(place): Play tapped while a key is held")
+    before = told().count
+    play.doubleTap()
+    sleep(2)
+    XCTAssertEqual(Array(told().dropFirst(before)), ["stop", "play"], "\(place): two quick taps on Play")
 }
 
 /** what the face told the plugin about notes and Play, from the system log */

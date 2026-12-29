@@ -1507,18 +1507,19 @@
       fitIOS(); window.addEventListener("resize", fitIOS); new ResizeObserver(fitIOS).observe(root.parentElement);
       if (document.fonts) document.fonts.ready.then(fitIOS);
       // A browser makes no click of a tap while another finger is down, so with a key held nothing else would answer:
-      // the face makes that click (Play, a tab, an arrow, + and −), and should the browser make one after all, drops it.
-      const down = new Map(); let made = null, madeAt = 0;
+      // the face makes that click (Play, a tab, an arrow, + and −), and takes that touch from the browser, so there is
+      // never a second one. (A guard by time swallowed the next quick tap.)
+      const down = new Map(); let made = null;
       window.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch") down.set(e.pointerId, { b: e.target.closest?.("button"), x: e.clientX, y: e.clientY, alone: !down.size }); }, true);
       const up = (e) => {
         const d = down.get(e.pointerId); if (!d) return;
         down.delete(e.pointerId);
         if (e.type !== "pointerup" || !d.b || (d.alone && !down.size) || d.b.disabled || d.b.matches("[data-key], [data-chord]") || !root.contains(d.b)) return;
         if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) return;
-        made = d.b; madeAt = performance.now(); d.b.click();
+        made = d.b; d.b.click();
       };
       window.addEventListener("pointerup", up, true); window.addEventListener("pointercancel", up, true);
-      window.addEventListener("click", (e) => { if (e.isTrusted && made && performance.now() - madeAt < 600 && made.contains(e.target)) { e.stopPropagation(); e.preventDefault(); } }, true);
+      window.addEventListener("touchend", (e) => { if (made && [...e.changedTouches].some((t) => made.contains(t.target))) e.preventDefault(); made = null; }, { capture: true, passive: false });
       // he asks about notifications once a visit: something was played, and nothing sounds or is touched for a while
       let played = false, quiet = 0;
       window.addEventListener("pointerdown", () => { quiet = performance.now(); }, true);

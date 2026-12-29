@@ -17,8 +17,8 @@ NSString *holdAndTap(CGPoint held, CGPoint tapped)
         return @"this XCTest has other inner parts";
     id first = [[path alloc] initForTouchAtPoint:held offset:0];
     [first liftUpAtOffset:2.5];
-    id second = [[path alloc] initForTouchAtPoint:tapped offset:1];
-    [second liftUpAtOffset:1.1];
+    id second = [[path alloc] initForTouchAtPoint:tapped offset:0];
+    [second liftUpAtOffset:0.1];
     id both = [[record alloc] initWithName:@"hold and tap" interfaceOrientation:1];
     [both addPointerEventPath:first];
     [both addPointerEventPath:second];

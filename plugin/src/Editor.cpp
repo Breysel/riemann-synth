@@ -340,19 +340,10 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         if (t == "drawn")
         {
             trace("drawn " + juce::String(int(m["w"])) + "x" + juce::String(int(m["h"])));
-#if TARGET_OS_SIMULATOR // looking for what a second finger's tap does; goes again
-            web.evaluateJavascript(R"js((() => { if (window.looked) return; window.looked = true; const t0 = performance.now(), name = (e) => { const b = e.target.closest && e.target.closest("button"); return b ? b.id || b.dataset.key || b.dataset.chord || b.textContent.slice(0, 12) : e.target.tagName || "window"; };
-                for (const k of ["touchstart", "touchend", "touchcancel", "pointerdown", "pointerup", "pointercancel", "click", "blur", "gesturestart"]) window.addEventListener(k, (e) => window.__JUCE__.backend.emitEvent("rs", { t: "looked", e: [Math.round(performance.now() - t0), Math.round(e.timeStamp - t0), k, e.pointerId ?? "", e.isTrusted ? "" : "made", e.defaultPrevented ? "prevented" : "", name(e), e.touches ? e.touches.length + " down" : ""].join(" ") }), true); })())js");
-#endif
             return;
         }
 #if TARGET_OS_SIMULATOR
-        if (t == "looked")
-        {
-            trace("page " + m["e"].toString());
-            return;
-        }
-        if (t != "set") // the test reads what two fingers did
+        if (t != "set") // the test reads what its fingers did
             trace("face " + t + " " + m["id"].toString());
 #endif
 #endif

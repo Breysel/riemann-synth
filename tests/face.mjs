@@ -1396,6 +1396,17 @@ for (const [what, width, height, form] of IOS_ROOMS) {
   const t = await told();
   check(`a phone turned on its side and back, a strip, an iPad turned, Split View, and back (${forms.join(", ")}): each time the arrangement of that room, whole, with every control; the chord Hold keeps and Play stay on, and the plugin hears nothing of it`,
     wrong.length === 0 && n >= 4 && t.length === 0 && await page.evaluate(() => document.querySelector("#rs-play").getAttribute("aria-pressed") === "true" && document.querySelector("#rs-hold").getAttribute("aria-pressed") === "true"), JSON.stringify({ wrong: wrong.slice(0, 8), n, t: t.slice(0, 4) }));
+  // a key held, Play tapped with a second finger: the face makes the click and takes the touch, so the browser makes none.
+  // One finger alone is the browser's, and two quick taps are two, also right after
+  await page.evaluate(() => { window.__taken = []; window.addEventListener("touchend", (e) => window.__taken.push(e.defaultPrevented)); });
+  const taken = () => page.evaluate(() => window.__taken.splice(0)), kinds = async () => (await told()).map((m) => m.t).filter((k) => k !== "off" && k !== "alloff").join();
+  if (await page.evaluate(() => document.querySelector("#rs-hold").getAttribute("aria-pressed") === "true")) await h.tap("#rs-hold");
+  if (await page.evaluate(() => document.querySelector("#rs-play").getAttribute("aria-pressed") === "true")) await h.tap("#rs-play");
+  await h.tap('.tabs [data-tab="keys"]'); await told(); await taken();
+  await h.down(1, await h.mid('[data-key="4"]', 0.8)); await h.tap("#rs-play"); const second = await kinds(), took = await taken();
+  await h.up(1); await h.tap("#rs-play"); await h.tap("#rs-play"); const quick = await kinds(), left = await taken();
+  check("a key held and Play tapped with a second finger: Play starts, once; two quick taps right after it stop and start it", second === "on,play" && took.join() === "true" && quick === "stop,play" && left.join() === "false,false,false", JSON.stringify({ second, took, quick, left }));
+  await h.tap("#rs-hold");
   // a finger on a key while the phone turns: the note ends when the finger lifts, wherever the key is by then
   await h.tap("#rs-hold"); await h.tap("#rs-play"); await h.tap('.tabs [data-tab="keys"]'); await told();
   await h.down(1, await h.mid('[data-key="4"]', 0.8));

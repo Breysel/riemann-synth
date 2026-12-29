@@ -1,66 +1,66 @@
-# Being tried: the plugin on iPad and iPhone (AUv3)
+# The Riemann Synth on iPad and iPhone
 
-Branch `ios-auv3-try` only. The question: does the plugin's web window work inside an iOS Audio Unit (AUv3), the
-extension inside an app that iPad and iPhone music apps load? Nothing here reaches `main` or a release.
+Branch `ios-auv3-try` until Daniel wants it on `main`. One app: opened by itself it is the synth, full screen; and it
+brings the plugin (AUv3) that GarageBand, Logic, AUM and other hosts on the device load. iOS 16 and up.
 
-- `CMakeLists.txt`, iOS only: the formats are JUCE's Standalone (the app) with the AUv3 inside it, iOS 16 and up.
-- `plugin/src/Editor.cpp`, iOS only: the window takes whatever size the host gives and the page fills it (scrolling
-  when the host is shorter than the face), the page stays loaded while a host hides the view, and four moments go to
-  the system log (`RIEMANN-AUV3 editor`, `hello`, `drawn`, `shown`). The desktop window is unchanged.
-- `ios-try/host`: a small host app (XcodeGen spec) that loads the plugin as an iOS host does (out of process), renders
-  a note offline, asks for the plugin's view and shows it in a magenta slot; its UI test taps Play on the face.
-- `ios-try/run.sh`, `ios-try/timing.py`: what `.github/workflows/ios-try.yml` runs in an iPad and an iPhone simulator.
+- `CMakeLists.txt`, iOS only: JUCE's Standalone (the app) with the AUv3 inside it, their facts for Apple, and the
+  licence JUCE is used under there (its free EULA, not the AGPL: the app must not be passed on under the GPL).
+- `plugin/ios/`: the app (`App.mm`), the icon (`icon.html` is the drawing, `node scripts/ios-icon.mjs` renders it), the
+  launch screen, the licences shown in the window, and what Apple wants declared (`*.xcprivacy`).
+- `plugin/src/Editor.cpp`, iOS only: the window takes whatever size the host gives, stays loaded while a host hides it,
+  and never lets the page ask brumm.club for news (Apple allows a plugin none).
+- **The face** is laid out for fingers in whatever room it gets (`web/riemann-synth.js`, `fitIOS`; CLAUDE.md).
+- **News by notification,** the app only: the window has the question and the switch, the app does the rest
+  (`plugin/ios/Ios.h`). Only a yes there brings the system's question. On yes the device's token goes to
+  `https://brumm.club/plugin/push` (`POST`, JSON `app`, `token`, `env`), again only when it changed or the last try
+  failed; on a no, there or in the device's settings, `DELETE` with the same body. No sound, no badge. `env` is a build
+  flag: `production` for what `archive.sh` makes, else `sandbox`.
+- iOS lets a plugin inside a host open no page: there a link shows its address, to copy.
 
-Simulator only: ad hoc signatures, no Apple account, no secrets.
+## What GitHub runs
 
-## What came out (1 Dec 2026, run 46628011218; Xcode 16.4, iOS 26.2 simulators: iPad Air 11-inch M3, iPhone 17)
+- `ios-try.yml`, on every push to the branch, no secrets. *device*: archives for real devices, unsigned (`archive.sh`),
+  and checks what Apple refuses an upload for (`check_app.py`). *ios*: an iPad and an iPhone simulator (`run.sh`): the
+  plugin in a small host (`host/`), sound after a tap on Play, the app turned and left, the question asked once, every
+  answer to it. brumm.club is a stand-in there (`club.sh`, `club.py`): nothing in a check reaches the real one. Pictures are in
+  the run's artifact. `[desktop]` in the commit message also builds Linux, Mac and Windows.
+- `ios-release.yml`, by hand: the same archive, signed in Apple's cloud and sent to TestFlight. Its build number is its
+  own run number. `asc.py` registers the ids and the notifications by itself (`python3 tests/ios_asc.py` tests it).
+  GitHub only offers a workflow by hand once its file is on `main`.
 
-1. Builds for the simulator: the app with the AUv3 inside (`PlugIns/Riemann Synth.appex`, type `aumu`, `Rsyn`,
-   `Brsl`), about 3.5 minutes on a GitHub Mac. Linux, Mac and Windows desktop builds and tests pass on the branch.
-2. The app on its own shows the face on iPad and iPhone.
-3. The AUv3, loaded by the test host, shows the face in the host's view on iPad (upright, sideways, a 340-point strip)
-   and iPhone (whole screen, strip). No sandbox denials in the plugin's or the web view's logs.
-4. Sound: a middle C held 3 s renders at peak −4.8 dBFS, rms −16.1 dBFS, nothing non-finite; silent before the note,
-   the hall's tail after it. Play tapped on the face by the UI test (found by its accessibility label): the host's
-   meter goes from silence to about −4 dBFS within a second, the face shows Stop and the chord lit.
-5. Size: the face fills the width it is given (up to 980 wide, centred beyond that). In a short strip only its top
-   half shows; the rest sits below. A strip needs a compact layout of its own.
-6. Measured, simulator on a shared GitHub Mac (not a device): physical footprint of the plugin's process about
-   28–31 MB, its web view's three helper processes 14–36 MB (content), 11–26 MB (GPU), 16–17 MB (network);
-   70–110 MB together. The face is on screen 0.07–0.6 s after the host asks for the view; JUCE then loads the page a
-   second time on first show (fully drawn again 0.4–3.2 s after the request). Loading the plugin takes 1.5–7 s,
-   because JUCE's AUv3 builds the window (and starts the web view's processes, about 1 s each here) while loading.
+Macs are scarce at GitHub: "The job was not acquired by Runner" means none was free. Run it again, nothing is wrong.
 
-## Licence (facts, not advice)
+## What only a real device or Apple can show
 
-- JUCE as shipped (`libs/JUCE/LICENSE.md`): its modules are dual-licensed under the AGPLv3 and the commercial JUCE
-  licence, the JUCE 8 End User Licence Agreement (juce.com/legal/juce-8-licence).
-- The App Store and the GPL family: the FSF's view (2010, VLC and GNU Go) is that the App Store's usage rules are
-  "further restrictions" the GPL forbids; AGPLv3 section 10 carries the same sentence. Daniel can make an exception
-  for his own code, not for JUCE's, so an App Store build would use JUCE under the JUCE 8 EULA, not the AGPL.
-- JUCE 8 tiers (EULA 1.2, and JUCE's own forum announcement): Starter free, revenue or funding limit up to $20,000;
-  Indie $40 a month or $800 once, up to $300,000; Pro no limit. For an individual the limit counts the revenue
-  "generated by that individual or entity's use of the Framework". JUCE 8 dropped the splash-screen requirement.
-- Not sure: the full EULA text could not be fetched from here (only its tier table and revenue clause, via search),
-  so any conditions on how a Product is passed to its users are unread; whether Apple's current terms still read as
-  the FSF analysed them; JUCE 9 has its own EULA (the repo is on 8.0.15).
+The sound by ear and its delay under a finger, memory in a real host (in the simulator the plugin with its window takes
+about 110 MB), a real token from Apple, the signing and the upload (they need the keys below). Known and left as it is:
+the app falls silent when it is left and goes on when it is back, it keeps the screen awake, and it opens with the
+first preset once iOS has ended it.
 
-## To TestFlight (what Daniel would click)
+## To TestFlight: what Daniel clicks
 
-1. Apple Developer Program approved (the same membership the Mac signing waits for, `docs/SIGNING.md`).
-2. App Store Connect → Users and Access → Integrations → App Store Connect API → Team Keys → **+** → name "GitHub",
-   access **Admin** (Apple refuses cloud signing with lesser keys) → Generate → Download API Key (only once) → note
-   the Key ID and the Issuer ID.
-3. developer.apple.com/account → Certificates, IDs & Profiles → Identifiers → **+** → App IDs → App → Explicit
-   `club.brumm.riemann-synth` → Register; again for `club.brumm.riemann-synth.riemann-synthAUv3`.
-4. App Store Connect → Apps → **+** → New App → iOS, name, language, bundle ID `club.brumm.riemann-synth`, SKU
-   `riemann-synth` → Create.
-5. That app → TestFlight → Internal Testing → **+** → a group with himself in it.
-6. GitHub → Settings → Secrets and variables → Actions: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (the .p8 file's
-   text); `APPLE_TEAM_ID` as for the Mac. With these, `xcodebuild -allowProvisioningUpdates -authenticationKey…`
-   signs in the cloud and uploads; no certificate files. (Without an Admin key: an Apple Distribution certificate as
-   .p12 with its password, and two App Store provisioning profiles, as secrets.)
-7. On the iPhone: the TestFlight app, same Apple ID, Install.
+Once:
 
-Before the first upload the build also needs an app icon, `ITSAppUsesNonExemptEncryption` = NO, a device (not
-simulator) archive, the licences inside the app, and an upload job; that is agent work.
+1. [App Store Connect](https://appstoreconnect.apple.com) → Users and Access → Integrations → App Store Connect API.
+   The first time: Request Access, tick, Submit.
+2. There: Generate API Key. Name `GitHub`, access **Admin**, Generate. (With less, Apple signs nothing; with it, the app's
+   ids, its notifications, certificates and profiles need no clicks.)
+3. There: Download, next to the new key. It works only once.
+4. GitHub → riemann-synth → Settings → Secrets and variables → Actions → New repository secret, three times:
+   `ASC_KEY_ID` (the key's ID, in its row), `ASC_ISSUER_ID` (above the list), `ASC_KEY_P8` (the file's whole text; it opens
+   in TextEdit). `APPLE_TEAM_ID` is there already.
+5. GitHub → Actions → ios-release → Run workflow → Run workflow. It registers the ids and stops: the app is missing.
+6. App Store Connect → Apps → **+** → New App: iOS, `Riemann Synth`, English, the bundle ID `club.brumm.riemann-synth`
+   from the list, SKU `riemann-synth`, Full Access → Create.
+7. That app → TestFlight → **+** next to Internal Testing → a name, Enable automatic distribution ticked → Create.
+8. In that group: Invite Testers → tick himself → Add.
+9. On the iPad: the TestFlight app from the App Store, the same Apple ID.
+
+Every time: step 5. The build is in TestFlight some minutes later.
+
+For sending news, not needed for TestFlight (the server's side, `docs/specs/2026-12-29-ios-push.md` in Brumm's repo):
+
+10. [developer.apple.com/account](https://developer.apple.com/account) → Certificates, IDs & Profiles → Keys → **+** →
+    name `brumm news`, tick Apple Push Notifications service (APNs) → Configure: Sandbox & Production, Team Scoped → Save →
+    Continue → Register.
+11. Download the key (only once), and put it with its ID and the team's into the server's settings (Render), as the spec says.

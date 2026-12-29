@@ -80,7 +80,10 @@ run_device() { # ipad|iphone, udid
   say "$NAME: $(xcrun simctl list devices | grep "$UDID" | sed 's/^ *//')"
   limit 120 xcrun simctl boot "$UDID"
   limit 300 xcrun simctl bootstatus "$UDID" -b >/dev/null || say "$NAME did not finish booting"
-  limit 60 xcrun simctl keychain "$UDID" add-root-cert "$ROOT_CERT" || say "$NAME does not take the stand-in's certificate"
+  for try in 1 2 3 no; do # just started, it can be too busy for it
+    [ $try = no ] && FAILED+=("$NAME does not take the stand-in's certificate")
+    limit 120 xcrun simctl keychain "$UDID" add-root-cert "$ROOT_CERT" && break
+  done
   # the system log, as it happens: the two programs' own marks, and the plugin's and the web view's errors
   xcrun simctl spawn "$UDID" log stream --style compact --level default \
     --predicate 'eventMessage CONTAINS "RIEMANN"' >"$OUT/$NAME-trace.txt" 2>&1 &
