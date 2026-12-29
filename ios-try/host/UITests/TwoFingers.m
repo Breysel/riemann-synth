@@ -5,23 +5,45 @@
 @interface NSObject (InsideXCTest)
 - (instancetype)initForTouchAtPoint:(CGPoint)point offset:(double)seconds;
 - (void)liftUpAtOffset:(double)seconds;
+- (void)pressDownAtOffset:(double)seconds;
 - (instancetype)initWithName:(NSString *)name interfaceOrientation:(NSInteger)orientation;
 - (void)addPointerEventPath:(id)path;
 - (BOOL)synthesizeWithError:(NSError **)error;
 @end
 
+static NSString *play(NSArray *fingers)
+{
+    Class record = NSClassFromString(@"XCSynthesizedEventRecord");
+    if (![record instancesRespondToSelector:@selector(initWithName:interfaceOrientation:)] || ![record instancesRespondToSelector:@selector(synthesizeWithError:)])
+        return @"this XCTest has other inner parts";
+    id all = [[record alloc] initWithName:@"fingers" interfaceOrientation:1];
+    for (id finger in fingers)
+        [all addPointerEventPath:finger];
+    NSError *error = nil;
+    return [all synthesizeWithError:&error] ? nil : error.description ?: @"no reason given";
+}
+
+static id finger(CGPoint at)
+{
+    return [[NSClassFromString(@"XCPointerEventPath") alloc] initForTouchAtPoint:at offset:0];
+}
+
 NSString *holdAndTap(CGPoint held, CGPoint tapped)
 {
-    Class path = NSClassFromString(@"XCPointerEventPath"), record = NSClassFromString(@"XCSynthesizedEventRecord");
-    if (![path instancesRespondToSelector:@selector(initForTouchAtPoint:offset:)] || ![record instancesRespondToSelector:@selector(initWithName:interfaceOrientation:)] || ![record instancesRespondToSelector:@selector(synthesizeWithError:)])
-        return @"this XCTest has other inner parts";
-    id first = [[path alloc] initForTouchAtPoint:held offset:0];
+    id first = finger(held), second = finger(tapped);
     [first liftUpAtOffset:2.5];
-    id second = [[path alloc] initForTouchAtPoint:tapped offset:0];
     [second liftUpAtOffset:0.1];
-    id both = [[record alloc] initWithName:@"hold and tap" interfaceOrientation:1];
-    [both addPointerEventPath:first];
-    [both addPointerEventPath:second];
-    NSError *error = nil;
-    return [both synthesizeWithError:&error] ? nil : error.description ?: @"no reason given";
+    return play(@[ first, second ]);
+}
+
+NSString *tapQuickly(CGPoint point, int times)
+{
+    id one = finger(point);
+    for (int i = 0; i < times; ++i)
+    {
+        if (i > 0)
+            [one pressDownAtOffset:0.2 * i];
+        [one liftUpAtOffset:0.2 * i + 0.06];
+    }
+    return play(@[ one ]);
 }

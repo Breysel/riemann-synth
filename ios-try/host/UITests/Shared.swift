@@ -52,9 +52,11 @@ func twoFingers(_ app: XCUIApplication, _ place: String) {
     XCTAssertEqual(Array(told().dropFirst(before)), ["on k60", "play", "off k60"], "\(place): a key held, Play tapped")
     XCTAssertEqual(play.value as? String, "1", "\(place): Play tapped while a key is held")
     before = told().count
-    play.doubleTap()
-    sleep(2)
+    why = tapQuickly(middle, 2)
+    sleep(3)
+    XCTAssertNil(why, "\(place): quick taps")
     XCTAssertEqual(Array(told().dropFirst(before)), ["stop", "play"], "\(place): two quick taps on Play")
+    XCTAssertEqual(play.value as? String, "1", "\(place): after two quick taps")
 }
 
 /** what the face told the plugin about notes and Play, from the system log */

@@ -10,7 +10,7 @@ final class AppTests: XCTestCase {
     let token = String(repeating: "a1", count: 32), other = String(repeating: "b2", count: 32)
 
     override func setUp() {
-        continueAfterFailure = false
+        continueAfterFailure = name.contains("testSynth") // its steps stand alone, those of the others build on each other
         XCUIDevice.shared.orientation = .portrait
         answer(204)
         before = heard().count

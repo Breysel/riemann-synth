@@ -1506,15 +1506,15 @@
       // the host owns the size: no corner. The room is the window's box inside the safe areas, also when only those move.
       fitIOS(); window.addEventListener("resize", fitIOS); new ResizeObserver(fitIOS).observe(root.parentElement);
       if (document.fonts) document.fonts.ready.then(fitIOS);
-      // A browser makes no click of a tap while another finger is down, so with a key held nothing else would answer:
-      // the face makes that click (Play, a tab, an arrow, + and −), and takes that touch from the browser, so there is
-      // never a second one. (A guard by time swallowed the next quick tap.)
+      // The face makes the click of every tap on a button itself, and takes the touch from the browser, so there is never
+      // a second one: WebKit makes none while another finger is down (a key held, then Play or a tab), and loses some of
+      // two quick ones.
       const down = new Map(); let made = null;
-      window.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch") down.set(e.pointerId, { b: e.target.closest?.("button"), x: e.clientX, y: e.clientY, alone: !down.size }); }, true);
+      window.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch") down.set(e.pointerId, { b: e.target.closest?.("button"), x: e.clientX, y: e.clientY }); }, true);
       const up = (e) => {
         const d = down.get(e.pointerId); if (!d) return;
         down.delete(e.pointerId);
-        if (e.type !== "pointerup" || !d.b || (d.alone && !down.size) || d.b.disabled || d.b.matches("[data-key], [data-chord]") || !root.contains(d.b)) return;
+        if (e.type !== "pointerup" || !d.b || d.b.disabled || d.b.matches("[data-key], [data-chord]") || !root.contains(d.b)) return;
         if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) return;
         made = d.b; d.b.click();
       };

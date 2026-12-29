@@ -1396,8 +1396,8 @@ for (const [what, width, height, form] of IOS_ROOMS) {
   const t = await told();
   check(`a phone turned on its side and back, a strip, an iPad turned, Split View, and back (${forms.join(", ")}): each time the arrangement of that room, whole, with every control; the chord Hold keeps and Play stay on, and the plugin hears nothing of it`,
     wrong.length === 0 && n >= 4 && t.length === 0 && await page.evaluate(() => document.querySelector("#rs-play").getAttribute("aria-pressed") === "true" && document.querySelector("#rs-hold").getAttribute("aria-pressed") === "true"), JSON.stringify({ wrong: wrong.slice(0, 8), n, t: t.slice(0, 4) }));
-  // a key held, Play tapped with a second finger: the face makes the click and takes the touch, so the browser makes none.
-  // One finger alone is the browser's, and two quick taps are two, also right after
+  // the click of a tap is the face's own, and it takes the touch, so the browser makes none: with a key held Play answers a
+  // second finger, and two quick taps are two, also right after
   await page.evaluate(() => { window.__taken = []; window.addEventListener("touchend", (e) => window.__taken.push(e.defaultPrevented)); });
   const taken = () => page.evaluate(() => window.__taken.splice(0)), kinds = async () => (await told()).map((m) => m.t).filter((k) => k !== "off" && k !== "alloff").join();
   if (await page.evaluate(() => document.querySelector("#rs-hold").getAttribute("aria-pressed") === "true")) await h.tap("#rs-hold");
@@ -1405,7 +1405,14 @@ for (const [what, width, height, form] of IOS_ROOMS) {
   await h.tap('.tabs [data-tab="keys"]'); await told(); await taken();
   await h.down(1, await h.mid('[data-key="4"]', 0.8)); await h.tap("#rs-play"); const second = await kinds(), took = await taken();
   await h.up(1); await h.tap("#rs-play"); await h.tap("#rs-play"); const quick = await kinds(), left = await taken();
-  check("a key held and Play tapped with a second finger: Play starts, once; two quick taps right after it stop and start it", second === "on,play" && took.join() === "true" && quick === "stop,play" && left.join() === "false,false,false", JSON.stringify({ second, took, quick, left }));
+  check("a key held and Play tapped with a second finger: Play starts, once; two quick taps right after it stop and start it", second === "on,play" && took.join() === "true" && quick === "stop,play" && left.join() === "false,true,true", JSON.stringify({ second, took, quick, left }));
+  // a finger that scrolls the list of presets, or slides off a button, picks nothing
+  await h.tap("#rs-pname"); await page.waitForTimeout(60);
+  const item = await h.mid('[data-pick="dark"]'); await h.down(1, item); for (const dy of [-10, -30, -60]) { await h.move(1, { x: item.x, y: item.y + dy }); await page.waitForTimeout(20); } await h.up(1);
+  const scrolled = await told(), open = await page.evaluate(() => !document.querySelector("#rs-sheet").hidden);
+  await h.tap("#rs-sheetClose"); const next = await h.mid("#rs-next"); await h.down(1, next); await h.move(1, { x: next.x, y: next.y + 60 }); await h.up(1);
+  const slid = await told(); for (let i = 0; i < 3; ++i) await h.tap("#rs-next"); const flipped = (await told()).filter((m) => m.t === "preset").length;
+  check("a finger that scrolls the list of presets, or slides off the arrow, picks nothing; three quick taps on the arrow are three presets on", scrolled.length === 0 && open && slid.length === 0 && flipped === 3, JSON.stringify({ scrolled, open, slid, flipped }));
   await h.tap("#rs-hold");
   // a finger on a key while the phone turns: the note ends when the finger lifts, wherever the key is by then
   await h.tap("#rs-hold"); await h.tap("#rs-play"); await h.tap('.tabs [data-tab="keys"]'); await told();

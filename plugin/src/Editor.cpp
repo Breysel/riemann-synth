@@ -340,9 +340,20 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         if (t == "drawn")
         {
             trace("drawn " + juce::String(int(m["w"])) + "x" + juce::String(int(m["h"])));
+#if TARGET_OS_SIMULATOR // looking for what quick taps do; goes again
+            web.evaluateJavascript(R"js((() => { if (window.looked) return; window.looked = true; const t0 = performance.now(), name = (e) => { const b = e.target.closest && e.target.closest("button"); return b ? b.id || b.dataset.key || b.dataset.chord || b.textContent.slice(0, 12) : e.target.tagName || "window"; }, say = (e) => window.__JUCE__.backend.emitEvent("rs", { t: "looked", e });
+                for (const k of ["touchstart", "touchend", "touchcancel", "pointerdown", "pointerup", "pointercancel", "click", "dblclick", "blur"]) window.addEventListener(k, (e) => setTimeout(() => say([Math.round(performance.now() - t0), Math.round(e.timeStamp - t0), k, e.pointerId ?? "", e.isTrusted ? "" : "made", e.defaultPrevented ? "prevented" : "", name(e), e.touches ? e.touches.length + " down" : ""].join(" "))), true);
+                let words = 0, last = null; window.__JUCE__.backend.addEventListener("rs", (m) => { if (m.t === "now") { words++; last = m; } });
+                setInterval(() => { say("beat " + Math.round(performance.now() - t0) + " " + document.querySelector("#rs-playLbl").textContent + ", " + words + " words, the last: playing " + (last && last.playing) + " tick " + (last && last.tick)); words = 0; }, 500); })())js");
+#endif
             return;
         }
 #if TARGET_OS_SIMULATOR
+        if (t == "looked")
+        {
+            trace("page " + m["e"].toString() + (synth.playing() ? " [plugin plays]" : " [plugin off]"));
+            return;
+        }
         if (t != "set") // the test reads what its fingers did
             trace("face " + t + " " + m["id"].toString());
 #endif
