@@ -150,10 +150,15 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     }
 
 #if JUCE_IOS
-    /** On iOS the page also says when its first frame is drawn, for the test host's clock (ios-try/). */
+    /** On iOS the page is told so before its scripts run (data-ios on <html>): it lays the face out in whatever room the
+        host gives it (riemann-synth.js, fitIOS; the rules are at the end of plugin/ui/index.html), and may draw to the
+        screen's edges, which it keeps clear of by itself. tests/face.mjs makes these same edits and fails if one finds
+        nothing to replace. The page also says when its first frame is drawn, for the test host's clock (ios-try/). */
     static juce::WebBrowserComponent::Resource page(const char *data, int size)
     {
         auto html = juce::String::fromUTF8(data, size);
+        html = html.replace("<html lang=\"en\">", "<html lang=\"en\" data-ios>");
+        html = html.replace("width=device-width, initial-scale=1", "width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no");
         html = html.replace("</body>", "<script>requestAnimationFrame(() => requestAnimationFrame(() => window.__JUCE__?.backend?.emitEvent(\"rs\", "
                                        "{ t: \"drawn\", w: innerWidth, h: innerHeight })));</script>\n</body>");
         const auto utf8 = html.toStdString();
