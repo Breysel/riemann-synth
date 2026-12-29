@@ -79,7 +79,9 @@ class Screen : public juce::Component, private juce::Timer
 #if TARGET_OS_SIMULATOR
         auto *d = synth.deviceManager.getCurrentAudioDevice();
         trace("level " + juce::String(juce::Decibels::gainToDecibels(level->getCurrentLevel(), -120.0), 1) + " dB, " +
-              (d == nullptr ? juce::String("no sound device") : juce::String(d->isPlaying() ? "running" : "stopped") + " at " + juce::String(d->getCurrentSampleRate(), 0) + " Hz, " + juce::String(d->getCurrentBufferSizeSamples())));
+              (d == nullptr ? juce::String("no sound device") : juce::String(d->isPlaying() ? "running" : "stopped") + " at " + juce::String(d->getCurrentSampleRate(), 0) + " Hz, " + juce::String(d->getCurrentBufferSizeSamples())) +
+              // of the time a buffer lasts, how much making it takes: tells a slow synth from a system that asks too seldom
+              ", load " + juce::String(synth.deviceManager.getCpuUsage(), 2));
 #endif
     }
     juce::AudioDeviceManager::LevelMeter::Ptr level;
