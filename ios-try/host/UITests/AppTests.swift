@@ -77,6 +77,19 @@ final class AppTests: XCTestCase {
             .compactMap { Double($0.components(separatedBy: "RIEMANN-APP level ")[1].components(separatedBy: " dB")[0]) }
     }
 
+    /** how fast the sound has run lately, with Play on: 1 is right (48 ticks a bar at 124 bpm) */
+    func speed() -> Double {
+        var seen: [(at: Double, tick: Double)] = []
+        for line in read("\(device)-trace.txt").suffix(200) {
+            guard let mark = line.range(of: "RIEMANN-AUV3 tick "), let tick = Double(line[mark.upperBound...].trimmingCharacters(in: .whitespaces)) else { continue }
+            let clock: [Double] = line.dropFirst(11).prefix(12).split(separator: ":").compactMap { Double($0) }
+            if clock.count == 3 { seen.append((clock[0] * 3600 + clock[1] * 60 + clock[2], tick)) }
+        }
+        let last = seen.suffix(5)
+        guard let from = last.first, let to = last.last, to.at > from.at else { return 0 }
+        return (to.tick - from.tick) / (to.at - from.at) / 24.8
+    }
+
     func loud(_ why: String) {
         sleep(3)
         let now = levels(4)
@@ -106,11 +119,14 @@ final class AppTests: XCTestCase {
             if turn.isLandscape { XCTAssertGreaterThan(wide.width, wide.height, name) }
             if turn == .portrait { XCTAssertLessThan(wide.width, wide.height, name) }
         }
+        let before = speed()
         XCUIDevice.shared.press(.home)
         sleep(5)
         save("home")
         app.activate()
         loud("back from the home screen")
+        sleep(3)
+        note("app-speed", String(format: "the sound's speed before leaving the app %.2f, after coming back %.2f (1 is right)\n", before, speed()))
         save("app-back")
 
         play.tap() // off; once it is quiet Mika asks by himself, and only he

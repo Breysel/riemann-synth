@@ -122,6 +122,7 @@ run_device() { # ipad|iphone, udid
     fresh
     ui_test "$test" "AppTests/$test"
   done
+  cat "$OUT/$NAME-app-speed.txt"
   grep -q "RIEMANN-AUV3 state app false push off" "$OUT/$NAME-trace.txt" || FAILED+=("$NAME: the window in the host does not know that it is in one")
 
   kill $trace $problems $notify 2>/dev/null

@@ -114,7 +114,7 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          for f in out/failed.txt out/*-timing.txt out/*-play.txt out/*-memory.txt; do [ -f "$f" ] && { echo "### $f"; echo '```'; cat "$f"; echo '```'; }; done >> "$GITHUB_STEP_SUMMARY" || true
+          for f in out/failed.txt out/*-timing.txt out/*-play.txt out/*-speed.txt out/*-memory.txt; do [ -f "$f" ] && { echo "### $f"; echo '```'; cat "$f"; echo '```'; }; done >> "$GITHUB_STEP_SUMMARY" || true
           grep -hE "Test Case.*(passed|failed|skipped)" out/*.log >> "$GITHUB_STEP_SUMMARY" || true
           grep -h "render \|view-\|not-found\|failed" out/*.txt 2>/dev/null | head -40 >> "$GITHUB_STEP_SUMMARY" || true
 
