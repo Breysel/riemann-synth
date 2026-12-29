@@ -55,6 +55,29 @@ int indexOf(const int *list, int count, int value)
             return i;
     return 0;
 }
+/** the octave switch's reach, as the face's − and + (web/riemann-synth.js, octave) */
+constexpr int SHIFT_LO = -3, SHIFT_HI = 2;
+/** how far the pitch wheel bends, up and down, in semitones */
+constexpr double BEND = 2;
+/** a host's note in the player, by its own key: its note-off ends what its note-on started, wherever the octave switch is */
+std::string keyId(int n) { return "m" + std::to_string(n); }
+/** A note of Chord 1 to 4, the host's parameters. It starts with "c", as the face's chord buttons do ("c1:60", by step):
+    such a note has no velocity of its own (dsp/player.h, byHand). And with "cp", so the two never end each other's. */
+std::string chordId(size_t button, int n) { return "cp" + std::to_string(button + 1) + ":" + std::to_string(n); }
+/** how loud a chord button is (web/riemann-synth.js, chordOn) */
+constexpr double CHORD_LOUD = 0.75;
+/** a parameter in a saved project: put there, or changed there */
+void put(juce::ValueTree &state, const char *id, float value)
+{
+    auto child = state.getChildWithProperty("id", id);
+    if (!child.isValid())
+    {
+        child = juce::ValueTree("PARAM");
+        child.setProperty("id", id, nullptr);
+        state.appendChild(child, nullptr);
+    }
+    child.setProperty("value", value, nullptr);
+}
 juce::String seconds(double s) { return s < 1 ? juce::String(juce::roundToInt(s * 1000)) + " ms" : juce::String(s, 1) + " s"; }
 juce::String percent(double v) { return juce::String(juce::roundToInt(v * 100)) + "%"; }
 } // namespace
@@ -132,6 +155,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout RiemannProcessor::layout()
     out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"rhythm", 1}, "Arp rhythm", juce::StringArray{"Straight", "Primes", "3-3-2", "Gallop"}, int(g.rhythm)));
     out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"rate", 1}, "Arp rate", RATES, indexOf(RATE_TICKS, 6, g.rateTicks)));
     out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"oct", 1}, "Arp octaves", juce::StringArray{"1", "2", "3"}, g.octaves - 1));
+    // What the player's hands do, so a host can map a controller to it and automate it (testers, Dec): after the
+    // sound's, new in 1.0.0 (the 2: Logic keeps the order of the older ones by it). Choices, not switches, as "late".
+    const juce::StringArray onOff{"Off", "On"};
+    out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"play", 2}, "Play", onOff, 0));
+    out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"hold", 2}, "Hold", onOff, 0));
+    out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"octave", 2}, "Octave", juce::StringArray{"-3", "-2", "-1", "0", "+1", "+2"}, -SHIFT_LO));
+    for (int i = 1; i <= 4; ++i)
+        out.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"chord" + juce::String(i), 2}, "Chord " + juce::String(i), onOff, 0));
     return out;
 }
 
@@ -144,12 +175,17 @@ RiemannProcessor::RiemannProcessor()
         raw[size_t(i++)] = params.getRawParameterValue(k.id);
     for (auto *id : ids::choices)
         raw[size_t(i++)] = params.getRawParameterValue(id);
+    for (auto *id : ids::hands)
+        raw[size_t(i++)] = params.getRawParameterValue(id);
     follow = presets()[0].patch.sound.follow ? 1 : 0;
     up = presets()[0].patch.groove.up;
     startThread();
 }
 
-RiemannProcessor::~RiemannProcessor() { stopThread(4000); }
+RiemannProcessor::~RiemannProcessor()
+{
+    stopThread(4000);
+}
 
 bool RiemannProcessor::isBusesLayoutSupported(const BusesLayout &layouts) const { return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo(); }
 
@@ -199,6 +235,8 @@ juce::var RiemannProcessor::settings() const
     o->setProperty("oct", p.groove.octaves);
     o->setProperty("follow", p.sound.follow ? 1 : 0);
     o->setProperty("up", p.groove.up);
+    o->setProperty("shift", shift());
+    o->setProperty("hold", holding() ? 1 : 0);
     return juce::var(o);
 }
 
@@ -228,11 +266,23 @@ void RiemannProcessor::setByName(const juce::String &name, double value)
         follow = value > 0.5 ? 1 : 0;
     else if (name == "up")
         up = juce::jlimit(-2, 3, juce::roundToInt(value));
+    else if (name == "shift") // the sound takes it at its next block
+        pick("octave", juce::jlimit(SHIFT_LO, SHIFT_HI, juce::roundToInt(value)) - SHIFT_LO);
+    else if (name == "hold")
+        pick("hold", value > 0.5 ? 1 : 0);
+    else if (name == "play")
+        pick("play", value > 0.5 ? 1 : 0);
     else if (name == "groove" || name == "order" || name == "rhythm" || name == "rate")
         pick(name.toRawUTF8(), juce::roundToInt(value));
 }
 
-const char *RiemannProcessor::parameterId(int index) { return index < NK ? KNOBS[index].id : index < NK + 8 ? ids::choices[index - NK] : index == NK + 8 ? "follow" : "up"; }
+const char *RiemannProcessor::parameterId(int index) { return index < NK ? KNOBS[index].id : index < NK + 8 ? ids::choices[index - NK] : index == NK + 8 ? "follow" : index == NK + 9 ? "up" : index == NK + 10 ? "shift" : "hold"; }
+
+int RiemannProcessor::shift() const
+{
+    const float v = raw[OCTAVE]->load();
+    return std::isfinite(v) ? juce::jlimit(SHIFT_LO, SHIFT_HI, juce::roundToInt(v) + SHIFT_LO) : 0;
+}
 
 int RiemannProcessor::choiceIndex(const juce::String &name, const juce::String &id)
 {
@@ -258,6 +308,7 @@ void RiemannProcessor::applyPreset(int index)
     setByName("oct", p.groove.octaves);
     setByName("follow", p.sound.follow ? 1 : 0);
     setByName("up", p.groove.up);
+    setByName("shift", 0); // a preset loads as it was made (the owner, 25 Dec); a project keeps the switch as it was saved
 }
 
 void RiemannProcessor::setCurrentProgram(int index)
@@ -278,17 +329,43 @@ void RiemannProcessor::getStateInformation(juce::MemoryBlock &to)
     state.setProperty("program", program.load(), nullptr);
     state.setProperty("follow", follow.load(), nullptr);
     state.setProperty("up", up.load(), nullptr);
-    state.setProperty("tempo", double(tempo.load()), nullptr); // the song's, as last heard: a reopened project has its echo at once
+    // Play and the octave switch by these names too: that is how the first beta kept them, and reads them
+    state.setProperty("play", playing() ? 1 : 0, nullptr);
+    state.setProperty("shift", shift(), nullptr);
+    put(state, "play", playing() ? 1.f : 0.f);
+    for (auto *id : {"hold", "chord1", "chord2", "chord3", "chord4"}) // a hand's, not the project's
+        put(state, id, 0.f);
+    if (heard.load()) // the song's, as last heard: a reopened project has its echo at once
+        state.setProperty("tempo", double(tempo.load()), nullptr);
+    else
+        state.removeProperty("tempo", nullptr);
     juce::StringArray steps;
-    for (int s : progression)
+    for (int s : progression())
         steps.add(juce::String(s));
     state.setProperty("chords", steps.joinIntoString(","), nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary(*xml, to);
 }
 
+/** A project or a preset can come from anyone, and JUCE's XML reader follows tags inside tags and entities naming
+    themselves until the stack ends, and the host with it (55 bytes are enough). Ours is about 1 KB, some thirty tags and
+    nothing that starts with "<!". Looked at letter by letter as the reader will see it, so no odd encoding slips by. */
+static bool isPlainState(const void *data, int size)
+{
+    if (size <= 8 || size > 65536)
+        return false;
+    const auto text = juce::String::fromUTF8(static_cast<const char *>(data) + 8, size - 8);
+    int tags = 0;
+    for (auto p = text.getCharPointer(); !p.isEmpty();)
+        if (p.getAndAdvance() == '<' && (*p == '!' || ++tags > 200))
+            return false;
+    return true;
+}
+
 void RiemannProcessor::setStateInformation(const void *data, int size)
 {
+    if (!isPlainState(data, size))
+        return;
     auto xml = getXmlFromBinary(data, size);
     if (!xml || !xml->hasTagName(params.state.getType()))
         return;
@@ -296,6 +373,12 @@ void RiemannProcessor::setStateInformation(const void *data, int size)
     program = juce::jlimit(0, int(presets().size()) - 1, int(state.getProperty("program", 0)));
     follow = int(state.getProperty("follow", 0)) != 0 ? 1 : 0;
     up = juce::jlimit(-2, 3, int(state.getProperty("up", 0)));
+    // a project from before 1.0.0 has these two by these names only; one from before 5 Dec has neither: Play off, no shift
+    put(state, "play", int(state.getProperty("play", 0)) != 0 ? 1.f : 0.f);
+    put(state, "octave", float(juce::jlimit(SHIFT_LO, SHIFT_HI, int(state.getProperty("shift", 0))) - SHIFT_LO));
+    // whatever a project says, it opens with no hand on Hold or a chord
+    for (auto *id : {"hold", "chord1", "chord2", "chord3", "chord4"})
+        put(state, id, 0.f);
     juce::StringArray steps;
     steps.addTokens(state.getProperty("chords", "1,6,3,7").toString(), ",", "");
     std::vector<int> next;
@@ -314,7 +397,12 @@ void RiemannProcessor::setStateInformation(const void *data, int size)
     const double bpm = state.getProperty("tempo", 0.0);
     if (std::isfinite(bpm) && bpm > 20 && bpm < 999)
     {
-        tempo = float(bpm);
+        const double b = double(float(bpm));
+        tempo = float(b);
+        heard = true;
+        askTime = patch().etime;
+        askTempo = b;
+        restored = b;
         hallNow = true;
         echoNow = true;
         notify();
@@ -323,12 +411,16 @@ void RiemannProcessor::setStateInformation(const void *data, int size)
 
 void RiemannProcessor::setChords(const std::vector<int> &steps)
 {
-    progression = steps;
     Ask a;
     a.kind = Ask::chords;
     a.count = int(juce::jmin(size_t(8), steps.size()));
+    int all = 0;
     for (int i = 0; i < a.count; ++i)
+    {
         a.steps[i] = steps[size_t(i)];
+        all |= a.steps[i] << 3 * i;
+    }
+    chordSteps = all;
     ask(a);
 }
 
@@ -337,121 +429,159 @@ void RiemannProcessor::setChords(const std::vector<int> &steps)
 void RiemannProcessor::prepareToPlay(double sampleRate, int)
 {
     std::lock_guard<std::mutex> lock(roomLock);
+    if (inst && inst->player.heldCount() > 0) // the notes held end with the old instrument
+        ++letGoes;
     const Patch p = patch();
     auto next = std::make_unique<Instrument>(zeros, sampleRate);
     next->patch = p;
     next->synth.settings = p.sound;
     next->synth.reset();
-    next->player.progression = progression;
+    next->player.progression = progression();
+    next->player.shift = shift();
     roomHall = hallSeconds(p.size);
     roomTime = p.etime;
     roomTempo = tempo.load();
     next->room.setHall(roomHall);
     next->room.setEcho(roomTime, 60.0 / roomTempo / 4);
-    madeHall = roomHall;
-    madeTime = roomTime;
-    madeTempo = roomTempo;
-    madeHallId = next->room.hallMade();
+    madeHall = askedHall = restHall = roomHall;
+    restSince = -1e9;
+    echoTime = roomTime;
+    echoTempo = roomTempo;
+    echoAskedAt = -1e9;
+    lastBpm = -1;
+    bpmSince = 0;
     madeEchoId = next->room.echoMade();
+    guessed = !heard.load();
+    restored = 0;
     hallNow = echoNow = false;
     inst = std::move(next);
     lastHeight = raw[0]->load();
+    wheelHeight = -1; // the new instrument knows of no wheel
     fresh = true; // the first block knows the song's tempo (a new instance knows 124 bpm)
     down.reset();
     sustained.reset();
     pedal = false;
+    buttonsAsTheyAre();
 }
 
-/** the hall and the echo the settings ask for, made at once if they are not the ones playing (the caller is not in a hurry) */
-void RiemannProcessor::roomNow()
+/** An export: the hall the settings ask for, made on the spot if it is not the one playing. While Hall size moves, the old
+    one sounds on until it has rested 120 ms of the song, as played: a new hall every block had no tail at all. */
+void RiemannProcessor::roomNow(bool first)
 {
     std::lock_guard<std::mutex> lock(roomLock);
-    const Patch p = patch();
-    const double hall = hallSeconds(p.size), bpm = tempo.load();
-    if (std::abs(hall - roomHall) > 1e-6)
+    const double hall = hallSeconds(inst->patch.size), now = inst->seconds();
+    if (hall != restHall)
+    {
+        restHall = hall;
+        restSince = now;
+    }
+    if (std::abs(hall - roomHall) > 1e-6 && (first || now - restSince > 0.12 - 1e-9))
     {
         inst->room.setHall(hall);
         roomHall = hall;
     }
-    if (p.etime != roomTime || std::abs(bpm - roomTempo) > 0.005)
-    {
-        inst->room.setEcho(p.etime, 60.0 / bpm / 4);
-        roomTime = p.etime;
-        roomTempo = bpm;
-    }
 }
 
-/** In real time the sound's thread never makes a response: it asks the room's thread, and wakes it at once. Right
-    after prepareToPlay, a hall or echo made for other settings than the song's (a new instance knows 124 bpm) is
-    silent until the room's thread has made the right one, which then fades in. */
+/** Real time: the sound's thread never makes a hall; it wakes the room's thread when the size changes, and right after
+    prepareToPlay asks for one at once if the song's size is not the one made (the old hall sounds until then). */
 void RiemannProcessor::roomAsk(bool first)
 {
-    const double hall = hallSeconds(inst->patch.size), bpm = tempo.load();
-    const int time = inst->patch.etime;
-    if (first)
-    {
-        const bool hallWrong = std::abs(hall - madeHall) > 1e-6, echoWrong = time != madeTime || std::abs(bpm - madeTempo) > 0.005;
-        inst->room.hold(hallWrong ? madeHallId : 0, echoWrong ? madeEchoId : 0);
-        if (hallWrong)
-            hallNow = true;
-        if (echoWrong)
-            echoNow = true;
-    }
-    if (first || hall != askedHall || time != askedTime || bpm != askedTempo)
+    const double hall = hallSeconds(inst->patch.size);
+    if (first && std::abs(hall - madeHall) > 1e-6)
+        hallNow = true;
+    if (first || hall != askedHall)
     {
         askedHall = hall;
-        askedTime = time;
-        askedTempo = bpm;
         notify();
     }
 }
 
-/** The room's responses are long: a new hall size, echo time or tempo is worked out here, off the sound's thread. The
-    sound's thread wakes it when one changes; it makes the new one once the setting has rested 120 ms (a knob being
-    turned, a tempo ramp), or at once when the room has nothing right to play or a project was just restored. */
+/** When the echo is made anew, by the song's own clock and the same in an export as in real time: at once for a new
+    echo time, or right after prepareToPlay for a tempo it was not made for; while the tempo moves, at most every 100 ms
+    and only when it is 0.5% away from the echo's; once the tempo has stood still for 100 ms, for its exact value. An
+    export makes it on the spot; in real time the room's thread makes it, and the echo playing sounds on until the new
+    one takes over what it has heard (dsp/room.cpp). Only an echo that was a guess (a new instance knows 124 bpm) is
+    silent until the right one is there. */
+void RiemannProcessor::echoRule(bool first)
+{
+    const double now = inst->seconds(), bpm = tempo.load();
+    const int time = inst->patch.etime;
+    const bool live = !isNonRealtime();
+    if (const double r = restored.exchange(0); live && r > 0) // a restored project: its echo is on the way
+    {
+        echoTempo = r;
+        echoTime = askTime.load();
+        echoAskedAt = now;
+    }
+    if (bpm != lastBpm)
+    {
+        lastBpm = bpm;
+        bpmSince = now;
+    }
+    const bool wrong = time != echoTime || std::abs(bpm - echoTempo) > 0.005, due = now - echoAskedAt > 0.1 - 1e-9;
+    if (first && live && guessed && wrong)
+        inst->room.hold(madeEchoId);
+    if (!(time != echoTime || (first && wrong) || (due && std::abs(bpm / echoTempo - 1) > 0.005) || (due && wrong && now - bpmSince > 0.1 - 1e-9)))
+        return;
+    echoTime = time;
+    echoTempo = bpm;
+    echoAskedAt = now;
+    if (live)
+    {
+        askTime = time;
+        askTempo = bpm;
+        echoNow = true;
+        notify();
+        return;
+    }
+    std::lock_guard<std::mutex> lock(roomLock);
+    inst->room.setEcho(time, 60.0 / bpm / 4);
+    roomTime = time;
+    roomTempo = bpm;
+}
+
+/** The room's responses are long: they are made here, off the sound's thread. A new hall once its size has rested
+    120 ms (a knob being turned), or at once when asked; an echo when the sound's thread asks for one (`echoRule`). */
 void RiemannProcessor::run()
 {
-    double seenHall = -1, seenTempo = -1;
-    int seenTime = -1;
+    double seenHall = -1;
     while (!threadShouldExit())
     {
         wait(120);
         std::lock_guard<std::mutex> lock(roomLock);
         if (!inst)
             continue;
-        const Patch p = patch();
-        const double hall = hallSeconds(p.size), bpm = tempo.load();
-        const bool nowHall = hallNow.exchange(false), nowEcho = echoNow.exchange(false);
-        const bool still = hall == seenHall && p.etime == seenTime && bpm == seenTempo;
+        const double hall = hallSeconds(patch().size);
+        const bool nowHall = hallNow.exchange(false), still = hall == seenHall;
         seenHall = hall;
-        seenTime = p.etime;
-        seenTempo = bpm;
         if ((nowHall || still) && std::abs(hall - roomHall) > 1e-6)
         {
             inst->room.setHall(hall);
             roomHall = hall;
         }
-        if ((nowEcho || still) && (p.etime != roomTime || std::abs(bpm - roomTempo) > 0.005))
+        if (echoNow.exchange(false))
         {
-            inst->room.setEcho(p.etime, 60.0 / bpm / 4);
-            roomTime = p.etime;
+            const int time = askTime.load();
+            const double bpm = askTempo.load();
+            inst->room.setEcho(time, 60.0 / bpm / 4);
+            roomTime = time;
             roomTempo = bpm;
         }
-        // one held silent at the start that is the last made and right after all (the setting went back): it plays
-        if (nowHall || nowEcho)
-            inst->room.release(inst->room.hallMade(), inst->room.echoMade());
     }
 }
 
 void RiemannProcessor::midi(const juce::MidiMessage &m)
 {
-    auto id = [](int n) { return "m" + std::to_string(n); };
     if (m.isNoteOn())
     {
-        const int n = m.getNoteNumber();
+        // The octave switch moves the host's notes. One it takes past MIDI's range (0 to 127) is not played: no note
+        // folded or pinned into the range, nothing far below hearing or above the sound card's rate; its note-off then
+        // finds nothing to end.
+        const int n = m.getNoteNumber(), at = n + 12 * inst->player.shift;
         down.set(size_t(n));
         sustained.reset(size_t(n));
-        inst->noteOn(id(n), n, m.getFloatVelocity());
+        if (at >= 0 && at <= 127)
+            inst->noteOn(keyId(n), at, m.getFloatVelocity());
     }
     else if (m.isNoteOff())
     {
@@ -460,7 +590,12 @@ void RiemannProcessor::midi(const juce::MidiMessage &m)
         if (pedal)
             sustained.set(size_t(n));
         else
-            inst->noteOff(id(n));
+            inst->noteOff(keyId(n));
+    }
+    else if (m.isPitchWheel()) // 0 to 16,383, 8,192 in the middle: bends everything the synth plays
+    {
+        const int at = m.getPitchWheelValue() - 8192;
+        inst->synth.bend = BEND * at / (at > 0 ? 8191 : 8192);
     }
     else if (m.isController() && m.getControllerNumber() == 1) // the modulation wheel moves Height
     {
@@ -474,36 +609,179 @@ void RiemannProcessor::midi(const juce::MidiMessage &m)
         pedal = false;
         for (int n = 0; n < 128; ++n)
             if (sustained.test(size_t(n)))
-                inst->noteOff(id(n));
+                inst->noteOff(keyId(n));
         sustained.reset();
     }
     else if (m.isAllNotesOff() || m.isAllSoundOff() || m.isResetAllControllers())
     {
         // A host's panic or stop: every note ends, and the pedal comes up (left down, every later note would hold
         // for good). "Reset all controllers" counts too: hosts send it when they stop, often without the note-offs.
+        if (inst->player.heldCount() > 0)
+            ++letGoes;
         inst->allOff();
         pedal = false;
         down.reset();
         sustained.reset();
         if (m.isResetAllControllers())
         {
+            inst->synth.bend = 0;
             inst->wheel = -1;
             wheelHeight = -1;
         }
     }
 }
 
+/** The octave switch, as the face, the host or a reopened project left it: from here on the host's notes, the chord
+    parameters and Play's chords sound that many octaves away (the face sends its own notes already moved). What sounds
+    is let go: the host's notes, by their keys, so their note-offs find nothing; what the hand holds, unless Hold keeps
+    it (as on the face); and what Play's chords, or a groove played by hand, hold and had lined up (dsp/player.h, moveTo). */
+void RiemannProcessor::octaveNow()
+{
+    const int s = shift();
+    if (s == inst->player.shift)
+        return;
+    if (!holding())
+        offHand();
+    for (int n = 0; n < 128; ++n)
+        if (down.test(size_t(n)) || sustained.test(size_t(n)))
+            inst->noteOff(keyId(n), true);
+    down.reset();
+    sustained.reset();
+    inst->player.moveTo(s);
+}
+
+// ---------- the chord buttons and Hold, as the host moves them ----------
+
+/** Everything held on the face or by the chord parameters ends, latched or not; the host's own notes play on. The face is
+    told (letGoOfFace). */
+void RiemannProcessor::offHand()
+{
+    if (inst->player.offHand())
+        ++letGoes;
+}
+
+bool RiemannProcessor::sounds(size_t button) const
+{
+    const Button &b = buttons[button];
+    for (int i = 0; i < b.count; ++i)
+        if (inst->player.isHeld(chordId(button, b.notes[size_t(i)])))
+            return true;
+    return false;
+}
+
+/** the notes the button started, by their own keys, end */
+void RiemannProcessor::lift(size_t button)
+{
+    Button &b = buttons[button];
+    for (int i = 0; i < b.count; ++i)
+        inst->noteOff(chordId(button, b.notes[size_t(i)]), true);
+    b.count = 0;
+}
+
+/** Chord 1 to 4 pressed: what the face's button for that chord does (web/riemann-synth.js, pointerdown). With Hold on, a
+    press of the chord that is held, by the face or by the host, lets it go, and a press of another takes its place. */
+void RiemannProcessor::press(size_t button, bool hold)
+{
+    Button &b = buttons[button];
+    const int step = inst->player.button(int(button) + 1); // 0: a progression of two chords has no Chord 3
+    std::array<int, 5> chord{};
+    const int count = step > 0 ? inst->handChord(step, chord) : 0;
+    bool was = false;
+    if (hold && step > 0)
+    {
+        was = true;
+        for (int i = 0; i < count; ++i)
+        {
+            const int m = chord[size_t(i)];
+            was = was && (inst->player.isHeld("c" + std::to_string(step) + ":" + std::to_string(m)) || inst->player.isHeld(chordId(button, m)));
+        }
+        offHand();
+        for (auto &other : buttons)
+            other.spent = true;
+    }
+    lift(button);
+    if (step == 0 || was)
+        return;
+    b.step = step;
+    b.latched = hold;
+    b.spent = false;
+    b.notes = chord;
+    b.count = count;
+    for (int i = 0; i < count; ++i)
+        inst->noteOn(chordId(button, chord[size_t(i)]), chord[size_t(i)], CHORD_LOUD);
+}
+
+/** The chord parameters and Hold, once a block. On is the button pressed, Off is let go. The host stopping lets a pressed
+    button go, or an automation that stands on On would sound on with the song standing still; the host starting presses it
+    again, so a song sounds the same wherever its parameters stood before (an export). */
+void RiemannProcessor::buttonsNow(const Transport &t)
+{
+    const bool hold = holding(), starts = t.playing && !hostRan, stops = !t.playing && hostRan;
+    hostRan = t.playing;
+    if (heldOn && !hold)
+        offHand();
+    heldOn = hold;
+    std::array<bool, 4> pressed{};
+    for (size_t i = 0; i < buttons.size(); ++i) // what ends goes first: it makes room among the notes at once
+    {
+        Button &b = buttons[i];
+        const bool on = raw[CHORDS + i]->load() > 0.5f;
+        pressed[i] = on && (!b.on || (starts && !b.spent && !sounds(i)));
+        if ((stops || (b.on && !on)) && !b.latched)
+            lift(i);
+        b.on = on;
+    }
+    for (size_t i = 0; i < buttons.size(); ++i)
+        if (pressed[i])
+            press(i, hold);
+}
+
+/** Nothing is held any more: a chord parameter that stands on On (a project, an automation) sounds only once it is
+    pressed anew, or the host starts. */
+void RiemannProcessor::buttonsAsTheyAre()
+{
+    for (size_t i = 0; i < buttons.size(); ++i)
+    {
+        buttons[i] = {};
+        buttons[i].on = raw[CHORDS + i]->load() > 0.5f;
+    }
+    heldOn = holding();
+    hostRan = false;
+}
+
+/** As a new one, with the settings as they are now (a preset picked since the last block would glide in from the one
+    before). The sound's clock begins at 0 again, so what was timed by it does too: or the echo waits to follow a new
+    tempo until the clock has caught up with where it was. */
+void RiemannProcessor::clean()
+{
+    inst->patch = patch();
+    inst->synth.settings = inst->patch.sound;
+    inst->reset();
+    echoAskedAt = -1e9;
+    lastBpm = -1;
+    bpmSince = 0;
+    restHall = hallSeconds(inst->patch.size);
+    restSince = -1e9;
+}
+
 void RiemannProcessor::release()
 {
     if (inst)
+    {
+        if (inst->player.heldCount() > 0)
+            ++letGoes;
         inst->allOff();
+        inst->synth.bend = 0;
+    }
     pedal = false;
     down.reset();
     sustained.reset();
 }
 
 /** Bypassed, a host hands the notes over but wants no sound. A note-off that falls in the bypass must not be lost, or
-    its note plays on for good afterwards: so everything is let go when the bypass starts, and nothing is taken in. */
+    its note plays on for good afterwards: so everything is let go when the bypass starts, and nothing is taken in.
+    Play stays on and goes on after it, at the song's place: a bypass that turned it off left a song with an automated
+    bypass silent from the second pass on, an export from start to end (audit, 23 Dec). */
 void RiemannProcessor::processBlockBypassed(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midiMessages)
 {
     buffer.clear();
@@ -515,6 +793,7 @@ void RiemannProcessor::processBlockBypassed(juce::AudioBuffer<float> &buffer, ju
         if (inst)
             inst->stop();
     }
+    buttonsAsTheyAre();
 }
 
 /** A host that stops the plugin (VST3's setProcessing off) may never send the note-offs: every note ends. */
@@ -524,16 +803,25 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
 {
     juce::ScopedNoDenormals quiet;
     const int n = buffer.getNumSamples();
+    // for the picture: when this call began, and the synth's second its first sample is (some may be made already)
+    const double called = juce::Time::getMillisecondCounterHiRes();
     buffer.clear();
     if (!inst || buffer.getNumChannels() < 2)
         return;
     if (bypassed) // back from a bypass: no tail of what rang when it began
     {
         bypassed = false;
-        inst->reset();
+        clean();
     }
     if (letGo.exchange(false))
+    {
         release();
+        if (isNonRealtime()) // a new export: nothing of the last one in it, no tail, no arp half way
+            clean();
+        for (auto &b : buttons)
+            b.latched = b.spent = false;
+        hostRan = false;
+    }
 
     inst->patch = patch();
     const float h = raw[0]->load();
@@ -548,20 +836,32 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
         if (auto pos = head->getPosition())
         {
             if (auto bpm = pos->getBpm(); bpm && *bpm > 20 && *bpm < 999)
+            {
                 t.tempo = *bpm;
+                if (!heard.load(std::memory_order_relaxed))
+                    heard = true;
+            }
             if (auto q = pos->getPpqPosition())
             {
+                t.known = true;
                 t.quarters = *q;
                 t.playing = pos->getIsPlaying();
+                // an export runs through a loop's end, whatever the loop switch says
+                if (auto loop = pos->getLoopPoints(); loop && pos->getIsLooping() && !isNonRealtime())
+                {
+                    t.loopFrom = loop->ppqStart;
+                    t.loopTo = loop->ppqEnd;
+                }
             }
         }
     tempo = float(t.tempo);
     // an export runs faster than the clock: a new hall, echo time or tempo is worked out here and now, so the song
     // sounds the same exported as played, and the same on every export
     if (isNonRealtime())
-        roomNow();
+        roomNow(fresh);
     else
         roomAsk(fresh);
+    echoRule(fresh);
     fresh = false;
     inst->at(t);
 
@@ -571,17 +871,34 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
         {
         case Ask::noteOn: inst->noteOn(a.id, a.midi, a.v); break;
         case Ask::noteOff: inst->noteOff(a.id, true); break;
-        case Ask::allOff: inst->allOff(); break;
-        case Ask::play: inst->play(); break;
-        case Ask::stop: inst->stop(); break;
-        case Ask::chords:
+        case Ask::allOff: inst->player.offHand(); break; // Hold off, another chord under Hold: never the host's own notes
+        case Ask::chords: // the buttons are other chords now: what they hold is let go, as on the face
             if (a.count > 0)
+            {
+                for (size_t i = 0; i < buttons.size(); ++i)
+                    lift(i);
                 inst->player.progression.assign(a.steps, a.steps + a.count);
+            }
             break;
         }
     if (missed.exchange(false)) // something the face asked for was lost: nothing may be left ringing
         release();
+    octaveNow();
+    buttonsNow(t);
+    // Play as the face, the host or a reopened project left it, again after a bypass. With the host's transport known, its chords
+    // sound only while the host plays (dsp/player.h, followHost), or from a press on the face on; a new instrument
+    // (prepareToPlay) takes Play over.
+    double press = pressed.load();
+    const bool on = playing(), now = called - press < 1000;
+    if (on && (!inst->player.playing() || (now && t.known && !t.playing && !inst->player.alone)))
+        inst->play(now);
+    else if (!on && inst->player.playing())
+        inst->stop();
+    waits = t.known && !t.playing && !inst->player.alone ? 1 : 0;
+    if (now) // taken; one that came meanwhile is the next block's
+        pressed.compare_exchange_strong(press, -1e12);
 
+    const double first = inst->seconds() - inst->waiting() / getSampleRate();
     float *left = buffer.getWritePointer(0), *right = buffer.getWritePointer(1);
     int at = 0;
     for (const auto meta : midiMessages)
@@ -598,12 +915,26 @@ void RiemannProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
         inst->process(left + at, right + at, n - at);
     midiMessages.clear();
 
+    // A host asks for a buffer about one buffer before it plays it: a note is heard that long after this call began,
+    // plus its place in the buffer (the sound card's own few ms after that no plugin can know). The window shows it
+    // then, however late it hears of it.
+    const double ahead = juce::jmax(n, getBlockSize()) / getSampleRate();
     Shown s;
     while (inst->hits.pop(s))
+    {
+        s.ms = called + 1000 * (ahead + s.at - first);
         hits.push(s);
+    }
     notes = inst->synth.notes();
-    playing = inst->player.playing() ? 1 : 0;
+    voices = inst->synth.voices();
     held = inst->player.heldCount();
+    int lit = 0;
+    for (size_t i = 0; i < buttons.size(); ++i)
+        if (sounds(i))
+            lit |= 1 << buttons[i].step;
+        else
+            buttons[i].count = 0; // something else ended it: a new groove, a panic
+    chordsDown = lit;
     tick = inst->player.tickNow();
 }
 

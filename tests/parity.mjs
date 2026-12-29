@@ -48,6 +48,17 @@ for (const [id, height] of low) {
   if (!ok) bad++;
   console.log(`${ok ? "ok  " : "FAIL"} ${`${id} at ${height}`.padEnd(16)} dry: ${dry.peak.toExponential(1)} (${dry.rel.toFixed(0)} dB) · with room: ${wet.peak.toExponential(1)} (${wet.rel.toFixed(0)} dB under the sound)`);
 }
+// played by hand: a bass held under changing chords, one note more at a time than the preset has (which one makes room)
+if (!only.length) for (const id of ["pad", "wide"]) {
+  const hz = (m) => 440 * 2 ** ((m - 69) / 12), notes = [{ t: "on", id: "bass", f: hz(36), v: 0.8, at: 0.05 }];
+  for (const [k, chord] of [[60, 63, 67, 70], [58, 62, 65, 69], [56, 60, 63, 67], [60, 63, 67, 70]].entries())
+    for (const m of chord) notes.push({ t: "on", id: `m${k}-${m}`, f: hz(m), v: 0.8, at: 0.1 + k * 0.5 }, { t: "off", id: `m${k}-${m}`, at: 0.1 + (k + 1) * 0.5 });
+  notes.push({ t: "off", id: "bass", at: 3 }); notes.sort((a, b) => a.at - b.at);
+  const file = join(tmp, "notes.txt"); writeFileSync(file, notes.map((n) => (n.t === "on" ? `on ${n.id} ${n.f} ${n.v} ${n.at}` : `off ${n.id} ${n.at}`)).join("\n") + "\n");
+  const dry = apart(await web({ preset: id, notes, seconds: 4, room: false }), own([`preset=${id}`, `notes=${file}`, "seconds=4", "room=0"])), ok = dry.top > 0.01 && dry.peak <= 1e-6;
+  if (!ok) bad++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${`${id} by hand`.padEnd(16)} dry: loudest difference ${dry.peak.toExponential(1)}${dry.note ? ` · ${dry.note}` : ""}`);
+}
 for (const { id, name } of presets) {
   const bars = 2;
   // 1. the groove's notes
@@ -70,5 +81,5 @@ for (const { id, name } of presets) {
 await close(); server.close();
 writeFileSync(join(tmp, "parity.json"), JSON.stringify(rows, null, 1));
 if (errors.length) { console.error(errors.join("\n")); bad++; }
-console.log(bad ? `\n${bad} of ${presets.length + low.length} differ.` : `\nAll ${presets.length} presets: the same notes, the same samples without the room, and within -80 dB with it.${low.length ? ` Down the line (${low.length} sounds at heights from 14 to 600): within -100 dB without the room.` : ""}`);
+console.log(bad ? `\n${bad} of ${presets.length + low.length + (only.length ? 0 : 2)} differ.` : `\nAll ${presets.length} presets: the same notes, the same samples without the room, and within -80 dB with it.${low.length ? ` Down the line (${low.length} sounds at heights from 14 to 600): within -100 dB without the room.` : ""}`);
 process.exit(bad ? 1 : 0);

@@ -1,6 +1,7 @@
 #include "Editor.h"
 
 #include "RiemannData.h"
+#include "Settings.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -20,20 +21,27 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     {
         addAndMakeVisible(web);
 #if JUCE_IOS
-        // An iOS host gives a plugin whatever room it has (an AUv3's view takes the host's size): take any size, and
-        // the page fills it (page(), below). The desktop window stays 988 wide.
+        // An iOS host gives a plugin whatever room it has (an AUv3's view takes the host's size): take any size, the page
+        // lays the face out in it. No corner to drag, nothing to remember.
         setResizable(true, false);
-        setResizeLimits(240, 200, 4096, 4096);
+        setResizeLimits(240, 160, 4096, 4096);
         trace("editor");
+        setSize(WIDE, HIGH);
+#else
+        // The size is the player's: the corner in the page (a web view lies over JUCE's own) or a host that resizes the
+        // window itself, always in one shape. The page scales the face to whatever comes out (riemann-synth.js, fit).
+        setResizable(true, false);
+        getConstrainer()->setFixedAspectRatio(double(WIDE) / HIGH);
+        setResizeLimits(juce::roundToInt(WIDE * 0.6), juce::roundToInt(HIGH * 0.6), WIDE * 2, HIGH * 2);
+        resizeTo(remembered.scale());
 #endif
-        setSize(988, height());
         web.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
         shown = synth.positions();
         riemann::Shown old;
         while (synth.hits.pop(old)) // notes from before this window opened
         {
         }
-        startTimerHz(30);
+        startTimerHz(120); // a note is told within 8 ms of being made, before it is heard at a buffer of 512 (10.7 ms at 48 kHz)
     }
     ~Face() override
     {
@@ -42,7 +50,7 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             if (auto *q = synth.params.getParameter(id))
                 q->endChangeGesture();
         // a key or chord still under a finger when the window closes would sound on with nothing to release it
-        if (!synth.hold)
+        if (!synth.holding())
         {
             for (auto &h : synth.faceHeld)
             {
@@ -55,18 +63,30 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         }
     }
 
-    /** The face is 681 high. A laptop's screen can be shorter than that (1920 by 1080 at 150% leaves 672, less the
-        host's own frame), and what hangs below the screen can't be reached: the window is then as high as the
-        shortest screen allows, and the page gives the difference up (plugin/ui/index.html). */
-    static int height()
+    /** The largest the window may be on its screen, less the host's own frame: what hangs below can't be reached, the
+        corner first of all. Before it is on a screen, the one the pointer is on, where a host is about to open it. */
+    double largest() const
     {
-        int h = 681;
-        for (auto &d : juce::Desktop::getInstance().getDisplays().displays)
-            h = juce::jmin(h, d.userArea.getHeight() - 44);
-        return juce::jmax(596, h);
+        const auto &displays = juce::Desktop::getInstance().getDisplays();
+        const auto *d = getPeer() != nullptr ? displays.getDisplayForRect(getScreenBounds()) : displays.getDisplayForPoint(juce::Desktop::getMousePosition());
+        if (d == nullptr)
+            d = displays.getPrimaryDisplay();
+        return d == nullptr ? 1.0 : juce::jlimit(0.6, 2.0, juce::jmin(d->userArea.getWidth() / double(WIDE), (d->userArea.getHeight() - 44) / double(HIGH)));
+    }
+    /** the window at this size, or as near it as its screen allows */
+    void resizeTo(double scale)
+    {
+        scale = juce::jlimit(0.6, largest(), scale);
+        const juce::ScopedValueSetter<bool> mine(resizing, true);
+        setSize(juce::roundToInt(WIDE * scale), juce::roundToInt(HIGH * scale));
     }
 
-    void resized() override { web.setBounds(getLocalBounds()); }
+    void resized() override
+    {
+        web.setBounds(getLocalBounds());
+        byHost = byHost || !resizing;
+        still = 0;
+    }
     /** a window that was hidden missed what changed meanwhile: say it all again */
     void visibilityChanged() override
     {
@@ -121,14 +141,10 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     }
 
 #if JUCE_IOS
-    /** On iOS the page fills whatever the host gives: no fixed width, and it scrolls when the host is shorter than the
-        face. It also says when its first frame is drawn, for the test host's clock (branch ios-auv3-try). */
+    /** On iOS the page also says when its first frame is drawn, for the test host's clock (ios-try/). */
     static juce::WebBrowserComponent::Resource page(const char *data, int size)
     {
         auto html = juce::String::fromUTF8(data, size);
-        html = html.replace("[data-synth] { width: 980px; }",
-                            "[data-synth] { width: 100%; max-width: 980px; margin: 0 auto; }\n"
-                            "html, body { overflow-x: hidden; overflow-y: auto; -webkit-text-size-adjust: 100%; }");
         html = html.replace("</body>", "<script>requestAnimationFrame(() => requestAnimationFrame(() => window.__JUCE__?.backend?.emitEvent(\"rs\", "
                                        "{ t: \"drawn\", w: innerWidth, h: innerHeight })));</script>\n</body>");
         const auto utf8 = html.toStdString();
@@ -148,27 +164,127 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     /** everything the face needs to look like the plugin: sent when it opens */
     void hello()
     {
+        synth.letGoOfFace(); // what is held is told below
         auto *m = new juce::DynamicObject();
         m->setProperty("t", "state");
         m->setProperty("p", synth.settings());
         m->setProperty("preset", juce::String(riemann::presets()[size_t(synth.program.load())].id));
-        juce::Array<juce::var> steps, held;
-        for (int s : synth.progression)
-            steps.add(s);
+        juce::Array<juce::var> held;
         for (auto &[id, midi, v] : synth.faceHeld)
             held.add(juce::Array<juce::var>{juce::String(id), midi, v});
-        m->setProperty("prog", steps);
+        m->setProperty("prog", chords());
         m->setProperty("held", held);
-        m->setProperty("hold", synth.hold);
-        m->setProperty("playing", synth.playing.load() != 0);
+        m->setProperty("hold", synth.holding());
+        m->setProperty("playing", synth.playing());
+        m->setProperty("waits", synth.waiting());
         m->setProperty("build", RIEMANN_BUILD);
+        m->setProperty("version", JucePlugin_VersionString);
+        m->setProperty("news", news());
         tell(m);
         shown = synth.positions();
+        saidAway = putAways;
         ready = true;
+    }
+
+    /** the chords as the plugin has them, from now on the ones the face shows */
+    juce::var chords()
+    {
+        shownChords = synth.chordSteps;
+        juce::Array<juce::var> steps;
+        for (int s : synth.progression())
+            steps.add(s);
+        return steps;
+    }
+
+    /** what the page needs to say what is new: whether to ask brumm.club, the last answer, and what the player did with each message */
+    juce::var news()
+    {
+        const auto &last = LastAnswer::inThisHost();
+        juce::Array<juce::var> gone;
+        for (auto &id : remembered.gone())
+            gone.add(id);
+        auto *m = new juce::DynamicObject();
+        m->setProperty("ask", last.old());
+        m->setProperty("text", last.text());
+        m->setProperty("gone", gone);
+        return juce::var(m);
+    }
+
+    /** what the face says about its window, not about the sound */
+    bool heardWindow(const juce::String &t, const juce::var &m)
+    {
+        if (t == "size") // the corner: grabbed, dragged to so many times the width it had, dropped; or back to normal
+        {
+            const juce::String k = m["k"].toString();
+            const double v = double(m["v"]);
+            if (k == "grab")
+                grip = getWidth() / double(WIDE);
+            else if (k == "to" && grip > 0 && std::isfinite(v))
+                resizeTo(grip * v);
+            else if (k == "normal")
+            {
+                resizeTo(1);
+                remembered.setScale(1); // also where this screen only has room for less
+                grip = 0;
+            }
+            else if (k == "drop")
+            {
+                if (grip > 0 && std::abs(getWidth() - grip * WIDE) > 0.5)
+                    remember();
+                grip = 0;
+            }
+        }
+        else if (t == "asked")
+            LastAnswer::inThisHost().keep(m["text"].toString());
+        else if (t == "gone")
+        {
+            remembered.putAway(m["id"].toString(), bool(m["seen"]));
+            ++putAways; // the other windows of this host hear of it (timerCallback)
+        }
+        else if (t == "open")
+        {
+            if (const juce::String url = m["url"].toString(); Settings::mayOpen(url))
+                juce::URL(url).launchInDefaultBrowser();
+        }
+        else
+            return false;
+        return true;
+    }
+    void remember() { remembered.setScale(getWidth() / double(WIDE)); }
+
+    /** the window has kept its size for a while */
+    void settled()
+    {
+        // a host that did not follow: rather a smaller window than one cut off at the host's edge
+        if (const auto *parent = getParentComponent())
+        {
+            const auto room = getLocalArea(parent, parent->getLocalBounds());
+            if (room.getWidth() >= 200 && (room.getWidth() < getWidth() - 2 || room.getHeight() < getHeight() - 2))
+            {
+                resizeTo(juce::jmin(room.getWidth() / double(WIDE), room.getHeight() / double(HIGH)));
+                byHost = false;
+            }
+        }
+        // the player resized it by the host's frame; what a host does while it opens the window is not his word
+        if (byHost && juce::Time::getMillisecondCounter() - opened > 2000 && std::abs(getWidth() - remembered.scale() * WIDE) > 3)
+            remember();
+        byHost = false;
+    }
+    /** a window that came to another screen, or whose screen changed, still fits it */
+    void checkScreen()
+    {
+        if (getPeer() == nullptr)
+            return;
+        const double most = largest();
+        if (std::abs(most - screen) > 0.001 && getWidth() > WIDE * most + 2)
+            resizeTo(most);
+        screen = most;
     }
 
     void heard(const juce::var &m)
     {
+        if (ready)
+            letGo();
         const juce::String t = m["t"].toString(), k = m["k"].toString();
 #if JUCE_IOS
         if (t == "hello" && !ready)
@@ -184,15 +300,17 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             a.kind = kind;
             m["id"].toString().copyToUTF8(a.id, sizeof(a.id));
             const double midi = double(m["midi"]), v = double(m["v"]);
-            a.midi = std::isfinite(midi) ? juce::jlimit(0, 127, juce::roundToInt(midi)) : 69;
+            // The face's notes come already moved by the octave switch. With a preset's octave on top, a chord button can
+            // go past MIDI's top, as Play's chords do there; none goes four octaves past either end.
+            a.midi = std::isfinite(midi) ? juce::jlimit(-48, 127 + 48, juce::roundToInt(midi)) : 69;
             a.v = std::isfinite(v) ? float(juce::jlimit(0.0, 1.0, v)) : 0.8f;
             synth.ask(a);
         };
         auto change = [&](const juce::String &id, double value) {
             if (!std::isfinite(value)) // the page never sends this; nothing that is no number goes further
                 return;
-            auto *q = synth.params.getParameter(id);
-            if (!q) // what a preset says without a knob: Follow, and the octave of Play's chords
+            auto *q = synth.params.getParameter(id == "shift" ? juce::String("octave") : id); // the octave switch, by the face's name for it
+            if (!q) // what a preset says without a knob (Follow, the octave of Play's chords)
             {
                 synth.setByName(id, value);
                 return;
@@ -204,6 +322,8 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             if (loose)
                 q->endChangeGesture();
         };
+        if (heardWindow(t, m))
+            return;
         if (t == "hello")
             hello();
         else if (t == "set")
@@ -254,12 +374,14 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             note(RiemannProcessor::Ask::allOff);
             synth.faceHeld.clear();
         }
-        else if (t == "play")
-            note(RiemannProcessor::Ask::play);
-        else if (t == "stop")
-            note(RiemannProcessor::Ask::stop);
+        else if (t == "play" || t == "stop") // the sound takes it at its next block; a saved project has it at once
+        {
+            change("play", t == "play" ? 1 : 0);
+            if (t == "play")
+                synth.playPressed();
+        }
         else if (t == "hold")
-            synth.hold = bool(m["on"]);
+            change("hold", bool(m["on"]) ? 1 : 0);
         else if (t == "prog")
         {
             std::vector<int> steps;
@@ -267,8 +389,13 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
                 for (auto &s : *list) // a chord is a step of the scale, 1 to 7, and there are at most eight
                     if ((s.isInt() || s.isInt64() || s.isDouble()) && double(s) >= 1 && double(s) <= 7 && steps.size() < 8)
                         steps.push_back(int(s));
-            if (!steps.empty())
+            if (!steps.empty() && steps != synth.progression())
+            {
                 synth.setChords(steps);
+                shownChords = synth.chordSteps;
+                // no parameter moved: the host learns here that there is something to save, and to undo
+                synth.updateHostDisplay(juce::AudioProcessorListener::ChangeDetails{}.withNonParameterStateChanged(true));
+            }
         }
         // The face already shows what it just set: only those count as shown. (Taking everything as shown here
         // swallowed what the host had moved meanwhile, and the face kept the old value.)
@@ -280,18 +407,45 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         };
         if (t == "set")
             seen(k);
+        else if (t == "hold")
+            seen("hold");
         else if (t == "groove")
             for (auto *name : {"groove", "order", "rhythm", "rate", "oct", "up"})
                 seen(name);
     }
 
-    /** thirty times a second: the notes that started, and anything the host changed */
+    /** the host let go of what the face holds (Hold turned off, another chord pressed, a panic): the face lets go too */
+    void letGo()
+    {
+        if (!synth.letGoOfFace())
+            return;
+        auto *m = new juce::DynamicObject();
+        m->setProperty("t", "letgo");
+        tell(m);
+    }
+
+    /** 120 times a second: the notes that started, and anything the host changed */
     void timerCallback() override
     {
+#if !JUCE_IOS // there the host's size is the size
+        if (++still == 70 && grip == 0) // 0.6 s
+            settled();
+        if (still % 60 == 0 && grip == 0)
+            checkScreen();
+#endif
         if (!ready)
             return;
+        letGo();
+        if (saidAway != putAways)
+        {
+            saidAway = putAways;
+            auto *m = new juce::DynamicObject();
+            m->setProperty("t", "news");
+            m->setProperty("news", news());
+            tell(m);
+        }
         const auto now = synth.positions();
-        if (now != shown)
+        if (now != shown || synth.chordSteps != shownChords) // the chords: a host's undo, or a project loaded under the open window
         {
             const juce::var all = synth.settings();
             auto *p = new juce::DynamicObject();
@@ -305,6 +459,8 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             auto *m = new juce::DynamicObject();
             m->setProperty("t", "params");
             m->setProperty("p", juce::var(p));
+            if (synth.chordSteps != shownChords)
+                m->setProperty("prog", chords());
             if (const int pr = synth.program.load(); pr != program)
             {
                 program = pr;
@@ -312,24 +468,33 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             }
             tell(m);
         }
+        // each note with the seconds until it is heard, counted from `sent`, this moment on the computer's clock: the
+        // face takes off whatever the message spent on its way (riemann-synth.js, fromPlugin)
         juce::Array<juce::var> hits;
         riemann::Shown s;
+        const double sent = juce::Time::getMillisecondCounterHiRes();
         while (synth.hits.pop(s))
-            hits.add(juce::Array<juce::var>{s.midi, s.in, s.seconds});
-        const int notes = synth.notes.load(), playing = synth.playing.load();
+            hits.add(juce::Array<juce::var>{s.midi, (s.ms - sent) / 1000, s.seconds});
+        const int notes = synth.notes.load(), playing = synth.playing() ? 1 : 0, waits = synth.waiting() ? 1 : 0, chords = synth.chordsDown.load();
         const float wheel = synth.wheelHeight.load();
         const long long tick = synth.tick.load();
-        if (hits.isEmpty() && notes == lastNotes && playing == lastPlaying && wheel == lastWheel && (!playing || tick / 12 == lastTick / 12))
+        if (hits.isEmpty() && notes == lastNotes && playing == lastPlaying && waits == lastWaits && chords == lastChords && wheel == lastWheel && (!playing || tick / 12 == lastTick / 12))
             return;
         lastNotes = notes;
         lastPlaying = playing;
+        lastWaits = waits;
+        lastChords = chords;
         lastWheel = wheel;
         lastTick = tick;
         auto *m = new juce::DynamicObject();
         m->setProperty("t", "now");
         m->setProperty("hits", hits);
+        m->setProperty("sent", sent);
         m->setProperty("notes", notes);
+        // Play on, and whether it waits: the host tells where its song is and stands still (the button reads Waiting)
         m->setProperty("playing", playing != 0);
+        m->setProperty("waits", waits != 0);
+        m->setProperty("chords", chords); // the chord buttons the host presses, a bit for each step
         m->setProperty("tick", double(tick));
         m->setProperty("wheel", wheel);
         tell(m);
@@ -337,10 +502,20 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
 
     RiemannProcessor &synth;
     juce::WebBrowserComponent web;
-    std::array<float, 21> shown{};
+    std::array<float, 23> shown{};
+    int shownChords = 0;
+    static inline int putAways = 0; // how often a message was closed or clicked, in all windows of this host
+    int saidAway = 0;
     juce::StringArray grabbed;
     bool ready = false;
-    int lastNotes = -1, lastPlaying = -1, program = -1;
+    // the window: its natural size, what the computer remembers of it, and where a resize stands
+    static constexpr int WIDE = 988, HIGH = 681;
+    Settings remembered;
+    bool resizing = false, byHost = false;
+    double grip = 0, screen = 0; // the scale when the corner was grabbed (0: it isn't); the largest this screen allows
+    int still = 0;               // ticks of the timer since the size last changed
+    const juce::uint32 opened = juce::Time::getMillisecondCounter();
+    int lastNotes = -1, lastPlaying = -1, lastWaits = -1, lastChords = -1, program = -1;
     float lastWheel = -2;
     long long lastTick = -1;
 };

@@ -7,13 +7,15 @@
 // was there.
 //
 //   cmake -S tests/stress -B build-stress -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-stress --target export-ramp
-//   build-stress/export-ramp_artefacts/Release/export-ramp      (exit 1 while the exported ramp loses the echo)
+//   build-stress/export-ramp_artefacts/Release/export-ramp      (exit 1 if a check fails)
 //
-// Why it goes wrong today: in an export (isNonRealtime) every processBlock calls roomNow(), which makes a new echo
-// whenever the tempo differs from the last one by more than 0.005 bpm (plugin/src/Processor.cpp). On a ramp that is
-// every block, and every new echo starts from silence (dsp/room.cpp: the old one is turned down, the new one has heard
-// nothing yet), so no repeat ever comes out. Played in real time, the room's thread waits for the tempo to stand still
-// and keeps the old echo meanwhile.
+// Why it went wrong (to 1 Dec): an export made a new echo whenever the tempo moved by 0.005 bpm, on a ramp every block,
+// and every new echo started from silence, so no repeat ever came out. Now (plugin/src/Processor.cpp, echoRule) a new
+// echo is made at most every 100 ms of the song and only 0.5% away from the last, the same in an export and played;
+// and it takes over what the old one has heard and the two cross-fade (dsp/room.cpp), so the repeats carry on.
+//
+// What must hold: played and exported, the echo after each chord within 2 dB of the export at one tempo; the export
+// about as costly as one at one tempo; two exports the same samples. Played runs at the speed of sound.
 #include "../../plugin/src/Processor.h"
 
 #include <juce_events/juce_events.h>
@@ -21,6 +23,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <thread>
 #include <vector>
 
 namespace
@@ -54,6 +57,7 @@ struct Result
 {
     double share[2]{}; // what follows each chord, 0.6 to 3 s after it, against the chord, in dB
     double msPerBlock = 0, songSeconds = 0;
+    std::vector<float> out;
 };
 
 const double CHORDS[2] = {0.6, 8.0}; // seconds: a short Fm7 at each
@@ -82,8 +86,11 @@ Result run(bool exporting, bool ramp)
     const int notes[] = {53, 56, 60, 63};
     double busy = 0;
     const long long total = (long long)(seconds * sr);
+    const auto start = std::chrono::steady_clock::now();
     for (long long at = 0; at < total; at += block)
     {
+        if (!exporting) // played: at the speed of sound
+            std::this_thread::sleep_until(start + std::chrono::microseconds((long long)(at / sr * 1e6)));
         midi.clear();
         for (double c : CHORDS)
             for (int edge = 0; edge < 2; ++edge)
@@ -113,6 +120,7 @@ Result run(bool exporting, bool ramp)
         r.share[k] = 20 * std::log10(std::max(rms(CHORDS[k] + 0.6, CHORDS[k] + 3.0), 1e-12) / std::max(rms(CHORDS[k], CHORDS[k] + 0.1), 1e-12));
     r.msPerBlock = busy * 1000 / double(total / block);
     r.songSeconds = busy;
+    r.out = std::move(out);
     return r;
 }
 } // namespace
@@ -120,17 +128,38 @@ Result run(bool exporting, bool ramp)
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
-    const Result fixedTempo = run(true, false), rampExport = run(true, true), rampPlayed = run(false, true);
+    const Result fixedTempo = run(true, false), rampExport = run(true, true), rampExport2 = run(true, true), rampPlayed = run(false, true);
     std::printf("      exported at 120 bpm:      what follows the chords %6.1f dB, %6.1f dB; %.2f ms a block of 512\n", fixedTempo.share[0], fixedTempo.share[1], fixedTempo.msPerBlock);
     std::printf("      played during the ramp:   what follows the chords %6.1f dB, %6.1f dB\n", rampPlayed.share[0], rampPlayed.share[1]);
     std::printf("      exported during the ramp: what follows the chords %6.1f dB, %6.1f dB; %.2f ms a block of 512\n", rampExport.share[0], rampExport.share[1], rampExport.msPerBlock);
+    // played against exported during the ramp: not the same samples (the room's thread makes each echo a little later
+    // than an export does), shown; and two exports, which must be
+    auto apart = [](const std::vector<float> &a, const std::vector<float> &b, double &rel) {
+        double d2 = 0, a2 = 0, top = 0, peak = 0;
+        for (size_t i = 0; i < std::min(a.size(), b.size()); ++i)
+        {
+            const double d = double(a[i]) - b[i];
+            d2 += d * d;
+            a2 += double(a[i]) * a[i];
+            peak = std::max(peak, std::abs(d));
+            top = std::max(top, std::abs(double(a[i])));
+        }
+        rel = d2 > 0 ? 10 * std::log10(d2 / std::max(a2, 1e-30)) : -999;
+        return peak > 0 ? 20 * std::log10(peak / top) : -999;
+    };
+    double rel = 0, rel2 = 0;
+    const double peak = apart(rampExport.out, rampPlayed.out, rel), peak2 = apart(rampExport.out, rampExport2.out, rel2);
+    std::printf("      played against exported during the ramp: %.1f dB apart at the loudest sample, %.1f dB in all\n", peak, rel);
     int failures = 0;
     auto check = [&](bool ok, const char *what) {
         failures += ok ? 0 : 1;
         std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
     };
-    check(rampPlayed.share[0] > fixedTempo.share[0] - 6 && rampPlayed.share[1] > fixedTempo.share[1] - 6, "played during a tempo ramp, the echo follows each chord");
-    check(rampExport.share[0] > fixedTempo.share[0] - 6 && rampExport.share[1] > fixedTempo.share[1] - 6, "exported during a tempo ramp, the echo follows each chord as it does at one tempo");
+    auto near = [&](const Result &r) { return std::abs(r.share[0] - fixedTempo.share[0]) <= 2 && std::abs(r.share[1] - fixedTempo.share[1]) <= 2; };
+    check(near(rampPlayed), "played during a tempo ramp, the echo follows each chord within 2 dB of the export at one tempo");
+    check(near(rampExport), "exported during a tempo ramp, the echo follows each chord within 2 dB of the export at one tempo");
     check(rampExport.msPerBlock < 3 * fixedTempo.msPerBlock + 1, "an export during a tempo ramp costs about what one at one tempo does");
+    std::printf("%s  two exports of the ramp: %s\n", peak2 <= -999 ? "ok  " : "FAIL", peak2 <= -999 ? "the same samples" : "they differ");
+    failures += peak2 <= -999 ? 0 : 1;
     return failures ? 1 : 0;
 }

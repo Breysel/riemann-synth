@@ -23,7 +23,7 @@ const BROWSERS = String(arg("browsers", "chromium,webkit")).split(",");
 // ---------- what the face may say, and what is known to be wrong ----------
 const KINDS = new Set(["hello", "set", "grab", "drop", "groove", "preset", "on", "off", "alloff", "play", "stop", "prog", "hold"]);
 const RANGE = { height: [14.134725, 6000], shape: [0, 1], bright: [200, 16000], phase: [0, 1], attack: [0.002, 2], decay: [0, 8], release: [0.03, 5], width: [0, 2], reverb: [0, 1], size: [0, 1], echo: [0, 1] };
-const CHOICE = { etime: [1, 2, 3, 4], voices: [16, 32, 64], late: [0, 1], follow: [0, 1] };
+const CHOICE = { etime: [1, 2, 3, 4], voices: [16, 32, 64], late: [0, 1], follow: [0, 1], shift: [-3, -2, -1, 0, 1, 2] };
 const KNOBS = new Set([...Object.keys(RANGE), "etime"]);
 const GROOVES = ["held", "stabs", "pulse", "arp", "one"], ORDERS = ["up", "down", "updown", "converge", "diverge", "pedal", "random"];
 const RHYTHMS = ["straight", "primes", "332", "gallop"], RATES = ["1/4", "1/8.", "1/8", "1/8T", "1/16", "1/16T"];
@@ -56,7 +56,8 @@ function malformed(m) {
     case "on":
       if (typeof m.id !== "string" || !m.id) return `on with id ${JSON.stringify(m.id)}`;
       if (bytes(m.id) > ID_BYTES) return `on id ${JSON.stringify(m.id)} is ${bytes(m.id)} bytes: the plugin keeps ${ID_BYTES}`;
-      if (!(Number.isInteger(m.midi) && m.midi >= 0 && m.midi <= 127)) return `on ${m.id} with midi ${JSON.stringify(m.midi)}`;
+      // a chord button goes where Play's chords go: a preset's octave and the octave switch can take it past MIDI's top (Editor.cpp keeps -48 to 175)
+      if (!(Number.isInteger(m.midi) && m.midi >= -48 && m.midi <= 175)) return `on ${m.id} with midi ${JSON.stringify(m.midi)}`;
       if (!(fin(m.v) && m.v > 0 && m.v <= 1)) return `on ${m.id} with v ${String(m.v)}`;
       return null;
     case "off":
@@ -88,9 +89,7 @@ function ledger(log, groove) {
 const F = {
   F1: "an unknown arp order or rhythm in 'state' throws in grooveView (label() of an unknown name): the face never links, says hello forever and tells the plugin nothing",
   F2: "a value the picture can't use stops requestAnimationFrame for good: Height as a string or null (draw: h.toFixed), an unknown rate with the arp on (arpStep: RATES.find(...)[1])",
-  F3: "a chord held by hand while the octave of Play's chords (up) changes, by a preset picked on the face or a program the host picks: the release asks for the new octave's ids, the old ones are never let go",
   F4: "'state' arriving while a key is held (the window re-shown) replaces S.held: if the plugin's list lacks the key (its hello raced ahead of the 'on'), the release sends no 'off'",
-  F5: "a typed note whose keyup never comes (the window or web view loses focus while the key is down; macOS drops keyups while Cmd is held; Option changes e.key on release) is never let go: no blur handler, and keyup is matched by e.key",
   F6: "a mouse press whose pointerup was lost: the next press with the same pointerId overwrites fingers, the first note can never be released by pointer",
   F7: "a hit whose time is not a number (a short hit array, or numbers as strings) jams the head of S.onsets for good: the picture stops following notes and S.onsets grows without bound; a far-future time does the same for one entry",
   F8: "a bad 'prog' (steps outside 1-7) or a held list with a non-array entry throws while 'state' is put on the face: it never links",
@@ -98,7 +97,6 @@ const F = {
   F10: "the screen's drag sends 'set' height without 'grab'/'drop': each move is its own gesture for the host's automation",
   F11: "two fingers on one key: the first to lift ends the note while the other still holds it (the plugin's ids are a set; nothing sticks)",
   F12: "a knob dragged while 'state' arrives (the window re-shown) keeps turning from where the drag began: the next 'set' undoes what the plugin just said",
-  F13: "a focused button keeps the keyboard: Space or Enter after a click on Play, a preset arrow or Hold is that button again (a face Play/Stop, a new preset, Hold), and a knob keeps the arrows, PageUp/Down, Home and End after a turn",
   F14: "a 'now' with a hit far in the future or an endless length keeps it: S.onsets and S.lit hold it for good, a key stays lit",
   F15: "a JSON null message (or a non-object) from the plugin throws in fromPlugin (m.t of null)",
   F16: "the host switches the groove while a key or chord is held on the face: the face drops S.held without a word, the plugin's player lets go by itself, but its faceHeld keeps the ids: the window shows them pressed when it is opened again",
@@ -107,15 +105,14 @@ const KNOWN = {
   "state-unknown-order": ["F1", "pageerror", "deaf"], "state-unknown-rhythm": ["F1", "pageerror", "deaf"],
   "state-unknown-rate": ["F2", "pageerror", "raf"], "state-numbers-as-strings": ["F2", "pageerror", "raf", "malformed"], "state-height-null": ["F2", "pageerror", "raf"],
   "params-height-null": ["F2", "pageerror", "raf"], "now-wheel-string": ["F2", "pageerror", "raf"],
-  "stuck-preset-switch-chord-held-up-changes": ["F3", "stuck"], "stuck-host-program-chord-held-up-changes": ["F3", "stuck"],
-  "stuck-state-while-key-held-race": ["F4", "stuck"], "stuck-typed-key-focus-lost": ["F5", "stuck"], "stuck-typed-key-option-release": ["F5", "stuck"], "stuck-typed-key-cmd-swallows-keyup": ["F5", "stuck"],
+  "stuck-state-while-key-held-race": ["F4", "stuck"],
   "stuck-lost-pointerup-then-press": ["F6", "stuck"],
   "now-hit-short": ["F7", "growth"], "now-hit-strings": ["F7", "growth"], "now-hit-times": ["F14", "growth"], "flood-far-future-hits": ["F14", "growth"],
   "state-bad-prog": ["F8", "pageerror", "deaf"], "state-held-not-arrays": ["F8", "pageerror", "deaf"],
   "params-out-of-range": ["F9", "malformed"], "params-not-numbers": ["F9", "malformed", "pageerror"],
   "knob-screen-drag-height": ["F10", "gesture"], "stuck-two-fingers-one-key": ["F11", "early"],
   "stuck-host-program-key-held-groove-changes": ["F16", "ghost"],
-  "knob-drag-while-state": ["F12", "override"], "keyboard-keys": ["F13", "keys"], "now-hits-not-array": ["F15", "pageerror"], "unknown-messages": ["F15", "pageerror"],
+  "knob-drag-while-state": ["F12", "override"], "now-hits-not-array": ["F15", "pageerror"], "unknown-messages": ["F15", "pageerror"],
 };
 
 // ---------- the stand-in plugin, in the page before the face's script ----------

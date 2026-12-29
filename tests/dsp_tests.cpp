@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <random>
+#include <tuple>
 
 using namespace riemann;
 
@@ -130,6 +131,36 @@ int main()
             Convolver c(h, b);
             const float worst = run(c);
             CHECK("in partitions of " + std::to_string(b) + " the fast convolution is the slow sum, with nothing arriving late", c.partition() == b && c.late() == 0 && worst < 2e-4f);
+        }
+        // a new response taking over what an old one has heard, in the middle of a partition: from the next partition on
+        // it answers as if it had listened from the start (the echo's repeats carry on through a tempo change)
+        {
+            std::vector<float> h2(silent + 2500, 0.f);
+            for (size_t i = silent; i < h2.size(); ++i)
+                h2[i] = u(rng) * std::exp(-float(i - silent) / 600);
+            for (int b : {512, 2048})
+            {
+                Convolver old(h, b), fresh(h2, b), always(h2, b);
+                std::vector<float> got(x.size()), want2(x.size());
+                const size_t at = 9333; // mid-partition, where both answer already
+                old.process(x.data(), got.data(), int(at));
+                always.process(x.data(), want2.data(), int(at));
+                fresh.takeOver(old);
+                for (size_t k = at; k < x.size(); k += 100)
+                {
+                    const int n = int(std::min<size_t>(100, x.size() - k));
+                    fresh.process(&x[k], &got[k], n);
+                    always.process(&x[k], &want2[k], n);
+                }
+                float before = 0, after = 0, top = 0;
+                const size_t edge = (at / size_t(b) + 1) * size_t(b);
+                for (size_t i = at; i < x.size(); ++i)
+                {
+                    (i < edge ? before : after) = std::max(i < edge ? before : after, std::abs(got[i] - want2[i]));
+                    top = std::max(top, std::abs(want2[i]));
+                }
+                CHECK("partitions of " + std::to_string(b) + ": a new response takes over what the old one heard, mid-partition, and from the next partition on answers as if it had listened from the start", after == 0.f && before > 1e-3f * top);
+            }
         }
         // a silent start shorter than the partition asked for: a smaller one, still on time
         std::vector<float> shorter(h.begin() + 3000, h.end());
@@ -267,6 +298,88 @@ int main()
         p.set.rateTicks = 4;
         CHECK("a count-in below zero keeps the grid", p.fires(-4) && !p.fires(-3) && p.fires(-48));
     }
+    {
+        // Played by hand, a groove follows how hard each key was hit: its own loudness (0.75, the arp 0.8) times the
+        // key's velocity against a key on the face's (0.8), at most 1. Two bars of the host's song, every note started.
+        struct Note
+        {
+            int midi;
+            double loudness;
+        };
+        auto played = [](GrooveKind g, const std::vector<std::tuple<std::string, int, double>> &keys) {
+            Player p;
+            p.set.groove = g;
+            p.set.octaves = 2;
+            std::vector<Note> out;
+            p.shown = [&](const Hit &h) { out.push_back({h.midi, h.loudness}); };
+            for (auto &[id, midi, v] : keys)
+                p.on(id, midi, v, 0);
+            if (keys.empty())
+                p.start(0);
+            p.host(0, 8, 0, 0);
+            return out;
+        };
+        const std::vector<int> chord{53, 56, 60, 63};
+        auto at = [&](double v) {
+            std::vector<std::tuple<std::string, int, double>> keys;
+            for (int m : chord)
+                keys.push_back({"m" + std::to_string(m), m, v});
+            return keys;
+        };
+        const GrooveKind kinds[] = {GrooveKind::arp, GrooveKind::stabs, GrooveKind::pulse};
+        auto own = [](GrooveKind g) { return g == GrooveKind::arp ? 0.8 : 0.75; };
+        bool face = true, faceFloat = true, half = true, top = true, play = true, buttons = true;
+        for (GrooveKind g : kinds)
+        {
+            const auto full = played(g, at(0.8)), asFloat = played(g, at(double(0.8f))), halved = played(g, at(0.4)), hard = played(g, at(1.0));
+            face = face && full.size() > 4;
+            for (auto &n : full)
+                face = face && n.loudness == own(g); // the same value as before the change, to the bit
+            for (auto &n : asFloat)
+                faceFloat = faceFloat && n.loudness == own(g);
+            half = half && halved.size() == full.size();
+            for (size_t i = 0; half && i < full.size(); ++i)
+                half = halved[i].midi == full[i].midi && halved[i].loudness == full[i].loudness / 2;
+            for (auto &n : hard)
+                top = top && n.loudness <= 1.0 && n.loudness >= own(g);
+            for (auto &n : played(g, {}))
+                play = play && n.loudness == own(g);
+            std::vector<std::tuple<std::string, int, double>> button;
+            for (int m : chord)
+                button.push_back({"c1:" + std::to_string(m), m, 0.75}); // what a chord button on the face sends
+            for (auto &n : played(g, button))
+                buttons = buttons && n.loudness == own(g);
+        }
+        CHECK("by hand at a face key's velocity, arp, stabs and pulse are as loud as before (0.8, 0.75, 0.75)", face);
+        CHECK("and so at the same velocity as a float, as the face and MIDI hand it over", faceFloat);
+        CHECK("at half that velocity, every note is half as loud", half);
+        CHECK("at velocity 127 nothing is louder than 1", top);
+        CHECK("Play's own chords keep their loudness", play);
+        CHECK("a chord button on the face plays as before", buttons);
+
+        // each note follows its own key: F at the face's velocity, Ab at half, C at a quarter, Eb at full
+        const std::vector<std::tuple<std::string, int, double>> mixed{{"m53", 53, 0.8}, {"m56", 56, 0.4}, {"m60", 60, 0.2}, {"m63", 63, 1.0}};
+        auto want = [](int midi, double own) { // the key a note comes from: its own, or its name an octave down
+            const int key = midi > 63 ? midi - 12 : midi;
+            return std::min(1.0, own * (key == 53 ? 1.0 : key == 56 ? 0.5 : key == 60 ? 0.25 : 1.25));
+        };
+        bool each = true;
+        for (GrooveKind g : kinds)
+            for (auto &n : played(g, mixed))
+                each = each && n.loudness == want(n.midi, own(g));
+        CHECK("each note follows its own key, in arp, stabs and pulse, the arp's upper octave its key below", each);
+
+        // the arp's note held twice, an octave apart: a note takes its own key first, else the nearest of its name below
+        bool nearest = true;
+        int count72 = 0, count84 = 0;
+        for (auto &n : played(GrooveKind::arp, {{"m60", 60, 1.0}, {"m72", 72, 0.2}}))
+        {
+            nearest = nearest && n.loudness == (n.midi == 60 ? 1.0 : 0.2);
+            count72 += n.midi == 72;
+            count84 += n.midi == 84;
+        }
+        CHECK("the arp's C5 is the C5 key's, not C4's an octave up, and C6 is C5's", nearest && count72 > 0 && count84 > 0);
+    }
 
     // ---------- the instrument ----------
     Patch pluck;
@@ -372,6 +485,226 @@ int main()
             fine = fine && peak > 0.01f && peak <= 1.0f;
         }
         CHECK("all 33 presets play, none over full scale", fine && presets().size() == 33);
+    }
+
+    // ---------- the pitch wheel ----------
+    {
+        // a semitone of `bend` from the note's start is the note a semitone up, also through a jump of Height, where the
+        // old voices cross-fade with the new. In the middle alone: the sides lose their bottom by the note, not by the wheel
+        auto note = [&](double midi, double bend, bool jump) {
+            Synth s(zeros, 48000);
+            s.settings.width = 0;
+            s.reset();
+            s.bend = bend;
+            Event e;
+            e.f = 440 * std::pow(2.0, (midi - 69) / 12);
+            s.post(e);
+            std::vector<float> out(Synth::block * 300), r(Synth::block);
+            for (int b = 0; b < 300; ++b)
+            {
+                if (jump && b == 100)
+                    s.settings.height = 4000;
+                s.render(out.data() + b * Synth::block, r.data());
+            }
+            return out;
+        };
+        auto apart = [](const std::vector<float> &a, const std::vector<float> &b) {
+            float most = 0;
+            for (size_t i = 0; i < a.size(); ++i)
+                most = std::max(most, std::abs(a[i] - b[i]));
+            return most;
+        };
+        CHECK("bent two semitones up a note is the note two semitones up, two down the one below", apart(note(69, 2, false), note(71, 0, false)) < 1e-4f && apart(note(69, -2, false), note(67, 0, false)) < 1e-4f && apart(note(69, 0, false), note(71, 0, false)) > 0.05f);
+        CHECK("so are the voices that fade while Height jumps", apart(note(69, 2, true), note(71, 0, true)) < 1e-4f);
+    }
+    {
+        // Moved under a held note it glides there and back: a sine near 440 Hz, counted by its crossings of zero, with no
+        // jump from sample to sample larger than the higher note's own
+        Synth s(zeros, 48000);
+        s.settings.width = 0;
+        s.settings.shape = 0;
+        s.settings.height = 6000;
+        s.settings.bright = 16000;
+        s.reset();
+        Event e;
+        e.v = 0.5;
+        s.post(e);
+        float last = 0;
+        double jump = 0, level = 0;
+        auto pitch = [&](double seconds) {
+            int up = 0, samples = 0;
+            float l[Synth::block], r[Synth::block];
+            for (; samples < seconds * 48000; samples += Synth::block)
+            {
+                s.render(l, r);
+                for (float x : l)
+                {
+                    up += last < 0 && x >= 0;
+                    jump = std::max(jump, double(std::abs(x - last)));
+                    level = std::max(level, double(std::abs(x)));
+                    last = x;
+                }
+            }
+            return up * 48000.0 / samples;
+        };
+        const double rest = pitch(1);
+        s.bend = 2;
+        pitch(0.3);
+        const double up = pitch(1);
+        s.bend = -2;
+        pitch(0.3);
+        const double down = pitch(1);
+        s.bend = 0;
+        pitch(0.3);
+        const double back = pitch(1);
+        CHECK("the wheel under a held A4: " << rest << " Hz, up " << up << ", down " << down << ", back " << back, std::abs(rest - 440) < 3 && std::abs(up - 493.88) < 3 && std::abs(down - 392) < 3 && std::abs(back - rest) < 2);
+        CHECK("and it glides: from sample to sample at most " << jump << " (a sine at 494 Hz this loud: " << level * 2 * 3.141592653589793 * 493.88 / 48000 << ")", jump < 1.05 * level * 2 * 3.141592653589793 * 493.88 / 48000);
+    }
+    // ---------- notes that end too early (audit, 23 Dec) ----------
+    const auto plain = [&](const char *id) { // a preset without the room
+        auto in = std::make_unique<Instrument>(zeros, 48000);
+        for (auto &p : presets())
+            if (std::string(p.id) == id)
+                in->patch = p.patch;
+        in->dry = true;
+        in->synth.settings = in->patch.sound;
+        in->synth.reset();
+        return in;
+    };
+    const auto level = [](Instrument &in, double seconds) {
+        float l[Synth::block], r[Synth::block];
+        double sum = 0;
+        int n = 0;
+        for (; n < seconds * 48000; n += Synth::block)
+        {
+            in.process(l, r, Synth::block);
+            for (float x : l)
+                sum += double(x) * x;
+        }
+        return 10 * std::log10(sum / n + 1e-20);
+    };
+    {
+        // a bass note held while the chord above it changes, as many notes at once as the preset has: it is still there
+        // when the chords have gone. And with only held notes, one too many still takes the oldest.
+        std::string gone;
+        int asked = 0;
+        for (auto &p : presets())
+        {
+            if (p.patch.groove.groove != GrooveKind::held || p.patch.sound.decay > 0)
+                continue;
+            ++asked;
+            auto in = plain(p.id);
+            const int cap = p.patch.sound.voices <= 16 ? 8 : p.patch.sound.voices <= 32 ? 4 : 2, over = std::min(4, cap - 1);
+            const int chords[3][4] = {{60, 63, 67, 70}, {58, 62, 65, 69}, {56, 60, 63, 67}};
+            in->noteOn("bass", 36, 0.8);
+            level(*in, 1);
+            for (int k = 0; k < 6; ++k)
+            {
+                for (int i = 0; k && i < over; ++i)
+                    in->noteOff("m" + std::to_string(chords[(k - 1) % 3][i]));
+                for (int i = 0; i < over; ++i)
+                    in->noteOn("m" + std::to_string(chords[k % 3][i]), chords[k % 3][i], 0.8);
+                level(*in, 1);
+            }
+            for (int i = 0; i < over; ++i)
+                in->noteOff("m" + std::to_string(chords[2][i]));
+            level(*in, 6 * p.patch.sound.release);
+            if (level(*in, 0.5) < -40)
+                gone += std::string(" ") + p.id;
+        }
+        CHECK("a held bass note stays under changing chords, on all " << asked << " pads" << (gone.empty() ? "" : ": not on") << gone, asked >= 5 && gone.empty());
+    }
+    {
+        // Play on a pad, the tempo up from 120 to 132 a quarter of a second into bar 1: bar 2's chord sounds to its end
+        const auto bar2 = [&](double first) {
+            auto in = plain("pad");
+            Transport t;
+            t.playing = t.known = true;
+            t.tempo = first;
+            in->at(t);
+            in->play();
+            level(*in, 0.25);
+            t.quarters = 0.25 * first / 60;
+            t.tempo = 132;
+            in->at(t);
+            level(*in, (4 - t.quarters) * 60 / 132 + 1.2);
+            return level(*in, 0.5);
+        };
+        const double turned = bar2(120), steady = bar2(132);
+        CHECK("the tempo rises in bar 1: bar 2's chord is as loud near its end as at one tempo (" << turned << " and " << steady << " dB)", steady > -40 && std::abs(turned - steady) < 1.5);
+    }
+    // ---------- Play in a host's loop ----------
+    {
+        // Every pass begins with bar 1's chord, also where the loop is not a multiple of the four bars the chords take: the
+        // tick on the loop's end is its start's. The host cuts its buffer at the loop's end and goes back to its exact start,
+        // or carries over the part of a sample it was past it, or lets the buffer run over it. The first two also without
+        // saying that they loop.
+        const auto wrong = [&](int how, double beats, double bpm, int size, bool says, int &passes) {
+            auto in = plain("pad");
+            in->patch.sound.voices = 2;
+            std::vector<std::pair<double, int>> got;
+            in->player.shown = [&](const Hit &h) { got.push_back({h.at, h.midi}); };
+            in->play();
+            const double per = bpm / 60 / 48000;
+            std::vector<double> starts{0};
+            std::vector<float> l(size_t(size), 0.f), r(size_t(size), 0.f);
+            double q = 0;
+            long long at = 0;
+            while (starts.size() < 6)
+            {
+                int n = size;
+                if (how < 2)
+                    n = std::max(1, std::min(n, int(std::ceil((beats - q) / per - 1e-6))));
+                Transport t;
+                t.tempo = bpm;
+                t.playing = t.known = true;
+                t.quarters = q;
+                if (says)
+                    t.loopTo = beats;
+                in->at(t);
+                in->process(l.data(), r.data(), n);
+                at += n;
+                q += n * per;
+                if (q >= beats - 1e-9)
+                {
+                    q = how == 0 ? 0 : q - beats;
+                    starts.push_back(double(at) / 48000 - q / per / 48000);
+                }
+            }
+            const auto &want = chordNotes(in->player.progression[0]);
+            int bad = 0;
+            for (size_t p = 0; p + 1 < starts.size(); ++p)
+            {
+                int right = 0, any = 0;
+                for (auto &[when, m] : got)
+                    if (std::abs(when - starts[p]) < 0.02)
+                    {
+                        ++any;
+                        right += int(std::count(want.begin(), want.end(), m));
+                    }
+                ++passes;
+                bad += any != int(want.size()) || right != any;
+            }
+            return bad;
+        };
+        int said = 0, saidOf = 0, guessed = 0, guessedOf = 0;
+        for (int how : {0, 1, 2})
+            for (double beats : {3.0, 4.0, 6.0, 8.0, 12.0, 16.0})
+                for (double bpm : {126.0, 133.7})
+                    for (int size : {64, 512})
+                    {
+                        said += wrong(how, beats, bpm, size, true, saidOf);
+                        if (how < 2)
+                            guessed += wrong(how, beats, bpm, size, false, guessedOf);
+                    }
+        CHECK("a host that says it loops, 3 beats to 4 bars: each of " << saidOf << " passes begins with bar 1's chord (" << said << " don't)", said == 0);
+        CHECK("one that only jumps back: each of " << guessedOf << " passes too (" << guessed << " don't)", guessed == 0);
+    }
+    // ---------- the chord buttons (what Chord 1 to 4 press: tests/plugin_tests.cpp) ----------
+    {
+        Player p;
+        p.progression = {1, 1, 4, 4, 6, 6, 7, 7};
+        CHECK("the buttons of 1 1 4 4 6 6 7 7 are 1, 4, 6 and 7, and there is no fifth", p.button(1) == 1 && p.button(2) == 4 && p.button(3) == 6 && p.button(4) == 7 && p.button(5) == 0);
     }
 
     std::cout << (failures ? "\nFAILED: " + std::to_string(failures) : std::string("\nAll passed.")) << "\n";

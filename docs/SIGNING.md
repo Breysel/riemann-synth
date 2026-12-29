@@ -1,8 +1,8 @@
 # Signing and notarising the Mac build
 
-Status: built and wired, waiting for the Apple Developer Program approval. Until the five secrets below exist, the cloud build signs ad hoc and says so in its summary; the moment they exist, the next build signs with the Developer ID, notarises the installer and staples the ticket. Nothing in the code changes.
+Status: live since 1 Dec 2026. The five secrets exist, and every build signs with the Developer ID (team BX276TC6TT), notarises the installer and staples the ticket. Build 24 was the first: Apple accepted it, Gatekeeper accepts it for install, and on Daniel's Mac it opened with no "Open Anyway" and played in Ableton as VST3 and AU. The certificates were made on the website (developer.apple.com → Certificates → **+**, uploading a request file), not in Xcode as step 1 says: Xcode refused with "only the account holder" although Daniel, enrolled as an Individual, is the Account Holder. The pair in use was made from keys created outside any keychain; it expires on 31 Dec 2027.
 
-Windows is not signed in the beta (a certificate is a separate purchase): SmartScreen warns about an unknown publisher (More info → Run anyway), and on a Windows 11 PC with Smart App Control switched on the installer may be blocked outright.
+Windows is not signed yet (a certificate is a separate purchase): SmartScreen warns about an unknown publisher (More info → Run anyway), and on a Windows 11 PC with Smart App Control switched on the installer may be blocked outright.
 
 ## What Daniel does, once (about 15 minutes, on his Mac)
 
@@ -37,4 +37,5 @@ GitHub never shows a secret again once it is saved. But anyone, person or agent,
 - *"no identity found"*: the .p12 holds a certificate without its private key. Export again from **My Certificates** with the key lines included.
 - *notary "Invalid"*: the run prints the submission id; `xcrun notarytool log <id>` with the same `--apple-id`, `--team-id` and `--password` names the file and the reason.
 - *the job stops at "Notarise" after 90 minutes*: Apple sometimes holds a new team's first submissions for hours or longer. `xcrun notarytool history` (with the same three credentials) shows them. Once Apple has accepted a team's first submissions, later ones usually take minutes; then run the build again.
+- *"never reached Apple's notary"*: the login or the network, not the plugin. The app-specific password may have been revoked (a new Apple ID password does that): make a new one and put it into `APPLE_APP_PASSWORD`. Nothing is published until it works.
 - *"agreement"* errors: a new licence agreement waits at developer.apple.com; accept it and run again.

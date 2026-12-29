@@ -6,9 +6,10 @@
 #            signed and notarised when the repository holds the Apple secrets (docs/SIGNING.md), ad hoc otherwise
 #   windows  VST3 for 64-bit Windows, the tests, pluginval, an installer
 #   release  the installers as the DRAFT release "beta-build": only people with access to the repository see a draft.
-#            It is replaced on every push, and this job refuses to touch it once someone has published it.
+#            It is replaced on every push, and this job refuses to touch it once someone has published it. On the way
+#            there the installers are a run's artifacts, which anyone logged in to GitHub can fetch: kept one day.
 #
-# On a tag v<version> (v0.1.0-beta.1, v0.1.1 ...): the same builds with that version number, and a public release
+# On a tag v<version> (v1.0.0, v1.0.1 ...): the same builds with that version number, and a public release
 # under that tag, which nothing here ever deletes. That is how a download goes out: push a tag.
 #
 # Secrets: only the two steps that sign and notarise see the Apple secrets, and they run after every downloaded tool
@@ -73,8 +74,12 @@ jobs:
 
       - name: pluginval
         run: |
-          curl -sSL -o pluginval.zip "$PLUGINVAL/pluginval_Linux.zip"
-          echo "$PLUGINVAL_SHA_LINUX  pluginval.zip" | sha256sum -c -
+          # a download sometimes arrives broken: tried again up to three times, each held to the same checksum
+          for try in 1 2 3 4; do
+            curl -sSL -o pluginval.zip "$PLUGINVAL/pluginval_Linux.zip" && echo "$PLUGINVAL_SHA_LINUX  pluginval.zip" | sha256sum -c - && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            echo "pluginval download $try did not arrive whole, trying again"; sleep 10
+          done
           unzip -q pluginval.zip
           xvfb-run -a ./pluginval --strictness-level 10 --validate "build/RiemannSynth_artefacts/Release/VST3/Riemann Synth.vst3"
 
@@ -98,11 +103,11 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # the version: a tag's (v0.1.1-beta.2 is 0.1.1), else 0.1.0; the label says which build it is
+      # the version: a tag's (v1.0.0-beta.2 is 1.0.0), else 1.0.0; the label says which build it is
       - name: Version
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; V="${V%%-*}"; LABEL="${GITHUB_REF_NAME#v}"; else V=0.1.0; LABEL="0.1.0-build.${GITHUB_RUN_NUMBER}"; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; V="${V%%-*}"; LABEL="${GITHUB_REF_NAME#v}"; else V=1.0.0; LABEL="1.0.0-build.${GITHUB_RUN_NUMBER}"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
           echo "LABEL=$LABEL" >> "$GITHUB_ENV"
 
@@ -127,8 +132,12 @@ jobs:
 
       - name: pluginval and auval
         run: |
-          curl -sSL -o pluginval.zip "$PLUGINVAL/pluginval_macOS.zip"
-          echo "$PLUGINVAL_SHA_MAC  pluginval.zip" | shasum -a 256 -c -
+          # a download sometimes arrives broken: tried again up to three times, each held to the same checksum
+          for try in 1 2 3 4; do
+            curl -sSL -o pluginval.zip "$PLUGINVAL/pluginval_macOS.zip" && echo "$PLUGINVAL_SHA_MAC  pluginval.zip" | shasum -a 256 -c - && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            echo "pluginval download $try did not arrive whole, trying again"; sleep 10
+          done
           unzip -q pluginval.zip
           PV=pluginval.app/Contents/MacOS/pluginval
           "$PV" --strictness-level 10 --skip-gui-tests --validate "$ART/VST3/$NAME.vst3"
@@ -178,6 +187,7 @@ jobs:
       - name: Sign with the Developer ID
         if: env.SIGNED == 'true'
         run: |
+          set -o pipefail # or the validator's word at the end is lost in the pipe
           for bundle in "$ART/VST3/$NAME.vst3" "$ART/AU/$NAME.component"; do
             codesign --force --timestamp --options runtime --keychain "$KEYCHAIN" --sign "$APP_ID" "$bundle"
             codesign --verify --deep --strict --verbose=2 "$bundle"
@@ -199,9 +209,10 @@ jobs:
           python3 - <<'PLIST'
           import plistlib
           with open("components.plist", "rb") as f: parts = plistlib.load(f)
-          for part in parts: part["BundleIsRelocatable"] = False
+          # and an older installer can go back over a newer version, should one have to be withdrawn
+          for part in parts: part["BundleIsRelocatable"] = part["BundleIsVersionChecked"] = False
           with open("components.plist", "wb") as f: plistlib.dump(parts, f)
-          print(len(parts), "bundles, none relocatable")
+          print(len(parts), "bundles, none relocatable, none held to its version")
           PLIST
           PKG="Riemann-Synth-$LABEL-mac.pkg"
           if [ "$SIGNED" = true ]; then
@@ -231,15 +242,21 @@ jobs:
           ID=$(grep -m1 -E "^ *id:" notary.txt | awk '{print $2}')
           if grep -q "status: Accepted" notary.txt; then
             xcrun stapler staple "$PKG"
-            spctl --assess --type install -vv "$PKG" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+            # Gatekeeper's own word on the stapled installer; its refusal fails the build (a pipe alone would hide it)
+            ( set -o pipefail; spctl --assess --type install -vv "$PKG" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" )
             echo "Mac: notarised by Apple, and the ticket is stapled to the installer." | tee -a signing.txt >> "$GITHUB_STEP_SUMMARY"
           elif grep -qE "status: (Invalid|Rejected)" notary.txt; then
             xcrun notarytool log "$ID" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" || true
             echo "::error::Apple refused the installer (the log above says which file and why)."
             exit 1
+          elif [ -z "$ID" ]; then
+            # no submission: a password that ran out, an agreement to sign, no network. Waiting would not help, and the
+            # Macs of whoever downloads it would refuse the installer.
+            echo "::error::The installer never reached Apple's notary; its answer is above (docs/SIGNING.md, 'If it fails')."
+            exit 1
           else
-            echo "::warning::Apple has not answered within 30 minutes (submission ${ID:-unknown}). The installer ships signed but without the stapled ticket."
-            echo "Mac: signed; Apple's notarisation was still running when this was built (submission ${ID:-unknown})." | tee -a signing.txt >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::Apple has not answered within 30 minutes (submission $ID). The installer ships signed but without the stapled ticket."
+            echo "Mac: signed; Apple's notarisation was still running when this was built (submission $ID)." | tee -a signing.txt >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - uses: actions/upload-artifact@v4
@@ -248,6 +265,7 @@ jobs:
           path: |
             Riemann-Synth-*.pkg
             signing.txt
+          retention-days: 1
 
   windows:
     runs-on: windows-2022
@@ -261,11 +279,11 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # the version: a tag's (v0.1.1-beta.2 is 0.1.1), else 0.1.0; the label says which build it is
+      # the version: a tag's (v1.0.0-beta.2 is 1.0.0), else 1.0.0; the label says which build it is
       - name: Version
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; V="${V%%-*}"; LABEL="${GITHUB_REF_NAME#v}"; else V=0.1.0; LABEL="0.1.0-build.${GITHUB_RUN_NUMBER}"; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; V="${V%%-*}"; LABEL="${GITHUB_REF_NAME#v}"; else V=1.0.0; LABEL="1.0.0-build.${GITHUB_RUN_NUMBER}"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
           echo "LABEL=$LABEL" >> "$GITHUB_ENV"
 
@@ -288,9 +306,13 @@ jobs:
       - name: pluginval
         shell: bash
         run: |
-          curl -sSL -o pluginval.zip "$PLUGINVAL/pluginval_Windows.zip"
-          echo "$PLUGINVAL_SHA_WINDOWS  pluginval.zip" | sha256sum -c -
-          unzip -q pluginval.zip
+          # a download sometimes arrives broken: tried again up to three times, each held to the same checksum
+          for try in 1 2 3 4; do
+            curl -sSL -o pluginval.zip "$PLUGINVAL/pluginval_Windows.zip" && echo "$PLUGINVAL_SHA_WINDOWS  pluginval.zip" | sha256sum -c - && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            echo "pluginval download $try did not arrive whole, trying again"; sleep 10
+          done
+          7z x -y pluginval.zip > /dev/null   # Git's bash there has no unzip since Dec 2026
           ./pluginval.exe --strictness-level 10 --skip-gui-tests --validate "$ART/VST3/Riemann Synth.vst3"
 
       - name: pluginval with the window (reported, not required)
@@ -308,6 +330,7 @@ jobs:
         with:
           name: windows
           path: installer/out/*.exe
+          retention-days: 1
 
   release:
     needs: [linux, mac, windows]
@@ -327,20 +350,40 @@ jobs:
           merge-multiple: true
       - name: What this build is, for whoever downloads it
         run: |
+          case "$GITHUB_REF_NAME" in v1.0.0*|main) ;; *) echo "::error::What is new below is 1.0.0's: write this version's first."; exit 1;; esac
           JUCE=$(git ls-tree HEAD libs/JUCE | awk '{print $3}')
           {
-            echo "Riemann Synth: VST3 and AU for macOS (Apple and Intel chips), VST3 for 64-bit Windows. A beta."
+            echo "Riemann Synth: VST3 and AU for macOS (Apple and Intel chips), VST3 for 64-bit Windows."
+            echo
+            echo "**New in 1.0.0.** It installs over the old version, and projects open as before, but for two things: pitch wheel movements in a clip did nothing until now, and bend; and a held bass note plays on (below)."
+            echo
+            echo "- Play follows the host: its chords stay in step with the song and stop with it. Pressed while the host stands still, it plays by itself until the song starts."
+            echo "- A click on Mika, top right, shows what is new, the version, a form to write to the maker and the way to more free synths and tools on brumm.club."
+            echo "- The − and + move everything the synth plays by octaves: the keys, the chords and the notes from the host."
+            echo "- The pitch wheel bends two semitones."
+            echo "- Play, Hold, the octave switch and the four chord buttons can be mapped to a controller and automated."
+            echo "- The host's list of parameters holds the synth's own controls, no longer two thousand MIDI entries beside them."
+            echo "- The window can be resized at its bottom right corner, and fits when Windows is set to 125% or more."
+            echo "- It takes about a quarter less of the processor."
+            echo "- With Play on, a second export no longer begins with its first chord cut short, and an automated bypass no longer silences the rest of the song."
+            echo "- With Play on, a loop of one to three bars begins every pass with the right chord."
+            echo "- On the pads, a bass note held under changing chords plays on. Until now the chords could cut it off."
+            echo "- When its window opens, it asks brumm.club whether there is a new version or news. It sends nothing about you or your music: https://brumm.club/privacy#plugin-news"
             echo
             echo "- **Mac:** open the .pkg. It installs into /Library/Audio/Plug-Ins (VST3 and Components). Needs macOS 13 or newer; on macOS 11 and 12, Safari 16 or newer (the plugin's window is drawn by the system's WebKit). $(sed 's/^Mac: //' out/signing.txt | tr '\n' ' ')"
-            echo "- **Windows:** run the .exe. It installs into Common Files\\VST3. The installer is not signed: Windows shows \"Windows protected your PC\", then More info, Run anyway (a PC with Smart App Control switched on refuses it). The window needs Microsoft's WebView2, which Windows 11 has and Windows 10 gets with Edge. It is an x64 plugin: it does not load in a native Arm64 host."
-            echo "- **Use it at 44.1 or 48 kHz** for now; at 96 kHz and above the reverb and echo get expensive."
+            echo "- **Windows:** run the .exe. It installs into Common Files\\VST3. The installer is not signed: Windows shows \"Windows protected your PC\", then More info, Run anyway (a PC with Smart App Control switched on refuses it). The window needs Microsoft's WebView2, which Windows 11 has and Windows 10 gets with Edge. It is an x64 plugin: it does not load in a native Arm64 host. In Ableton Live: Settings, Plug-Ins, switch on the VST3 system folders, then Rescan."
+            echo "- **Sample rates:** made for 44.1 to 96 kHz. At 176.4 and 192 kHz most presets are too heavy for now, and at 88.2 and 96 kHz use a buffer of 128 samples or more."
             echo "- **Removing it:** on a Mac delete \"Riemann Synth.vst3\" and \"Riemann Synth.component\" from /Library/Audio/Plug-Ins, then \`sudo pkgutil --forget club.brumm.riemann-synth\`; on Windows use Apps, Installed apps."
             echo
             echo "Free software, GPL-3.0-or-later; it contains JUCE under the AGPL-3.0 and other parts listed in THIRD_PARTY_NOTICES.md (also inside the plugin). Built from this repository at ${GITHUB_SHA} with JUCE 8.0.15 (${JUCE}) and the WebView2 SDK 1.0.2903.40. To get that source: \`git clone --recurse-submodules https://github.com/${GITHUB_REPOSITORY}\`, then \`git checkout ${GITHUB_SHA}\`."
             echo
+            echo "In a host the plugin is listed under its maker, Daniel Breyer."
+            echo
             echo "parity.txt: every preset rendered by the web version and by the plugin's sound code, compared."
+            echo "SHA256SUMS: the checksums of the two installers."
           } > notes.md
           cat notes.md
+          (cd out && sha256sum *.pkg *.exe | tee SHA256SUMS)
       - name: A tag is a public release, and stays
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -348,7 +391,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           PRE=""; case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease";; esac
-          gh release create "$GITHUB_REF_NAME" out/*.pkg out/*.exe out/parity.txt LICENSE THIRD_PARTY_NOTICES.md --verify-tag $PRE \
+          gh release create "$GITHUB_REF_NAME" out/*.pkg out/*.exe out/SHA256SUMS out/parity.txt LICENSE THIRD_PARTY_NOTICES.md --verify-tag $PRE \
             --title "Riemann Synth ${GITHUB_REF_NAME#v}" --notes-file notes.md
       - name: On main, the newest build as the draft "beta-build"
         if: github.ref == 'refs/heads/main'
@@ -361,5 +404,5 @@ jobs:
             [ "$(gh release view beta-build --json isDraft -q .isDraft)" = true ] || { echo "::error::The release beta-build has been published. This job only replaces a draft; public releases come from tags."; exit 1; }
             gh release delete beta-build --yes
           fi
-          gh release create beta-build out/*.pkg out/*.exe out/parity.txt LICENSE THIRD_PARTY_NOTICES.md --draft --target "$GITHUB_SHA" \
+          gh release create beta-build out/*.pkg out/*.exe out/SHA256SUMS out/parity.txt LICENSE THIRD_PARTY_NOTICES.md --draft --target "$GITHUB_SHA" \
             --title "Build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7}), not public" --notes-file notes.md

@@ -16,23 +16,28 @@
 //   stress memory                      memory and prepareToPlay time by sample rate, tempo and echo time
 //   stress nasty                       NaN/inf/out-of-range values from automation, a corrupted state
 //   stress bench   [seconds] [rates] [blocks] [presets]   time per processBlock, worst and typical, against its budget
+//   stress heavy   [seconds] [rates] [buffers] [presets] [grooves]  the pads with Pulse (and their own groove), Play
+//                                      running three chords: share of a core, worst callback, notes and voices, a hash
 //   stress room                        the hall's and echo's cost, idle and with a chord, by rate, tempo and echo time
-//   stress sweep                       the host automating Height (LFOs, jumps) over a held chord: time per block
+//   stress sweep                       the host automating Height (LFOs, jumps) over a held chord: time per block, a hash
 //   stress long    [minutes] [preset]  minutes of playing per preset: wrong numbers, level, drift, silence
 #include "../../plugin/src/Processor.h"
 
 #include <juce_events/juce_events.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <functional>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <new>
 #include <random>
 #include <set>
 #include <sstream>
@@ -44,6 +49,40 @@
 #include <unistd.h>
 
 using namespace riemann;
+
+// Memory taken while a callback runs (heavy counts it): every operator new on a thread that has `counting` set. Not
+// with a sanitizer, which brings its own operator new (heavy then prints -1).
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define STRESS_SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+#define STRESS_SANITIZED 1
+#endif
+#endif
+namespace
+{
+thread_local bool counting = false;
+#ifdef STRESS_SANITIZED
+std::atomic<long long> taken{-1};
+#else
+std::atomic<long long> taken{0};
+#endif
+} // namespace
+#ifndef STRESS_SANITIZED
+void *operator new(std::size_t n)
+{
+    if (counting)
+        taken.fetch_add(1, std::memory_order_relaxed);
+    if (void *p = std::malloc(n ? n : 1))
+        return p;
+    throw std::bad_alloc();
+}
+void *operator new[](std::size_t n) { return operator new(n); }
+void operator delete(void *p) noexcept { std::free(p); }
+void operator delete[](void *p) noexcept { std::free(p); }
+void operator delete(void *p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void *p, std::size_t) noexcept { std::free(p); }
+#endif
 
 namespace
 {
@@ -93,6 +132,23 @@ int presetIndex(const char *id)
             return int(i);
     return 0;
 }
+
+/** FNV-1a over the bits of the samples */
+struct Hash
+{
+    std::uint64_t h = 1469598103934665603ull;
+    void add(const float *x, int n)
+    {
+        const auto *b = reinterpret_cast<const unsigned char *>(x);
+        for (size_t i = 0; i < size_t(n) * sizeof(float); ++i)
+            h = (h ^ b[i]) * 1099511628211ull;
+    }
+};
+
+/** every sample any instance made, in order (printed at the end): a mode that plays the same each time prints the same
+    hash before and after a change to the sound's code only if every sample is the same. One for each thread: only
+    `threads` plays on several, and what it prints is the main thread's, which plays nothing. */
+thread_local Hash heard;
 
 /** what a host tells the plugin about its song */
 struct PlayHead : juce::AudioPlayHead
@@ -175,6 +231,8 @@ struct Rig
                 on.erase({m.getChannel(), m.getNoteNumber()});
         }
         p->processBlock(part, midi);
+        heard.add(part.getReadPointer(0), n);
+        heard.add(part.getReadPointer(1), n);
         for (int c = 0; c < 2; ++c)
         {
             const float *x = part.getReadPointer(c);
@@ -233,7 +291,10 @@ struct Rig
 // fuzz: random host behaviour. Every episode ends the way a host stops: note-offs for every note it started, the pedal
 // up, the face's notes and Play off. Then every note must die within its release, and the output must fall silent.
 
-/** every note the host has on, released; the face's notes off; Play stopped */
+/** the parameters that are a hand's, not the sound's: a project always opens with them off */
+const std::vector<const char *> HANDS{"hold", "chord1", "chord2", "chord3", "chord4"};
+
+/** every note the host has on, released; the face's notes off; the chord buttons, Hold and Play off */
 void letGo(Rig &r)
 {
     juce::MidiBuffer m;
@@ -243,15 +304,17 @@ void letGo(Rig &r)
     RiemannProcessor::Ask a;
     a.kind = RiemannProcessor::Ask::allOff;
     r.p->ask(a);
-    a.kind = RiemannProcessor::Ask::stop;
-    r.p->ask(a);
+    for (auto *id : HANDS)
+        r.automate(r.param(id), 0.f);
+    r.automate(r.param("play"), 0.f);
     r.run(std::max(1, r.size), m);
     r.on.clear();
 }
 
 struct EndReport
 {
-    double dieSeconds = 0, limit = 0;
+    double dieSeconds = 0, limit = 0, bpm = 0;
+    int groove = 0;
     int notesLeft = 0, heldLeft = 0;
     float tailPeak = 0;
 };
@@ -259,11 +322,14 @@ struct EndReport
 EndReport finish(Rig &r)
 {
     EndReport e;
+    e.bpm = r.head.bpm;
+    e.groove = int(std::lround(r.param("groove")->getValue() * 4));
     letGo(r);
     r.head.bpm = 124;
     r.run(r.size);
     std::this_thread::sleep_for(std::chrono::milliseconds(400)); // the room's thread makes the echo for 124 bpm
-    e.limit = 1.4 * r.releaseSeconds() + 0.5;
+    // a key struck within 10 ms before the groove changed still sounds its groove's length, a second at 22 bpm
+    e.limit = 1.4 * r.releaseSeconds() + 0.5 + 0.2 * 124 / std::max(5.0, std::min(124.0, e.bpm));
     double t = 0;
     while (r.p->notes.load() > 0 && t < 60)
     {
@@ -279,7 +345,8 @@ EndReport finish(Rig &r)
     return e;
 }
 
-int fuzz(double wallSeconds, uint64_t seed)
+/** random hosts for so long, or only the episodes with these seeds (a failed run prints them) */
+int fuzz(double wallSeconds, uint64_t seed, const std::vector<uint64_t> &only = {})
 {
     Rand rng(seed);
     Rig r;
@@ -288,9 +355,9 @@ int fuzz(double wallSeconds, uint64_t seed)
     double rendered = 0;
     long long blocks = 0;
     const int np = r.p->getParameters().size();
-    while (ms() < until)
+    while (only.empty() ? ms() < until : episodes < int(only.size()))
     {
-        const uint64_t es = rng.g();
+        const uint64_t es = only.empty() ? rng.g() : only[size_t(episodes)];
         Rand e(es);
         ++episodes;
         r.trace.clear();
@@ -389,7 +456,7 @@ int fuzz(double wallSeconds, uint64_t seed)
             if (e.chance(0.01))
             {
                 RiemannProcessor::Ask a;
-                a.kind = RiemannProcessor::Ask::Kind(e.in(0, 5));
+                a.kind = RiemannProcessor::Ask::Kind(e.in(0, 3));
                 const int m = e.in(30, 100);
                 std::snprintf(a.id, sizeof a.id, "k%d", m);
                 a.midi = m;
@@ -469,7 +536,7 @@ int fuzz(double wallSeconds, uint64_t seed)
             late += isLate;
             loud += isLoud;
             if (badEpisodes <= 8)
-                std::cout << fmt("  episode %d (seed %llu): notes left %d, held %d, died after %.2f s (limit %.2f), tail peak %.1f dB, bad samples %lld\n", episodes, (unsigned long long)es, end.notesLeft, end.heldLeft, end.dieSeconds, end.limit, db(end.tailPeak), badBefore)
+                std::cout << fmt("  episode %d (seed %llu): notes left %d, held %d, died after %.2f s (limit %.2f; %.1f bpm, groove %d), tail peak %.1f dB, bad samples %lld\n", episodes, (unsigned long long)es, end.notesLeft, end.heldLeft, end.dieSeconds, end.limit, end.bpm, end.groove, db(end.tailPeak), badBefore)
                           << "    last host actions:\n"
                           << r.dump();
         }
@@ -478,7 +545,7 @@ int fuzz(double wallSeconds, uint64_t seed)
     std::cout << fmt("fuzz: %d episodes, %.0f s of sound in %lld blocks\n", episodes, rendered, blocks);
     check(fmt("no wrong numbers and nothing over full scale (peak %.3f)", r.peak), badEpisodes == 0 || (stuck + late + loud) == badEpisodes);
     check(fmt("no stuck notes: every note dies after the host lets go (%d episodes with notes left)", stuck), stuck == 0);
-    check(fmt("every note dies within 1.4 x its release + 0.5 s (%d episodes late)", late), late == 0);
+    check(fmt("every note dies within its groove's length + 1.4 x its release + 0.5 s (%d episodes late)", late), late == 0);
     check(fmt("silence after the tail: under -80 dB 16 s after the last note (%d episodes louder)", loud), loud == 0);
     return failures;
 }
@@ -641,9 +708,13 @@ int state(int rounds, uint64_t seed)
         if (e.chance(0.5))
             a.p->setByName("up", e.in(-2, 3));
         if (e.chance(0.5))
+            a.p->setByName("shift", e.in(-3, 2));
+        if (e.chance(0.5))
             a.p->setChords({e.in(1, 7), e.in(1, 7), e.in(1, 7), e.in(1, 7)});
         juce::MemoryBlock saved;
         a.p->getStateInformation(saved);
+        for (auto *id : HANDS)
+            a.automate(a.param(id), 0.f);
         Rig b;
         b.p->setCurrentProgram(e.in(0, b.p->getNumPrograms() - 1)); // the new instance was somewhere else before
         b.p->setStateInformation(saved.getData(), int(saved.getSize()));
@@ -658,7 +729,7 @@ int state(int rounds, uint64_t seed)
                     firstDiff = a.p->getParameters()[i]->getName(32).toStdString();
             }
         sameParams += params;
-        sameExtras += a.p->follow.load() == b.p->follow.load() && a.p->up.load() == b.p->up.load() && a.p->progression == b.p->progression && a.p->getCurrentProgram() == b.p->getCurrentProgram();
+        sameExtras += a.p->follow.load() == b.p->follow.load() && a.p->up.load() == b.p->up.load() && a.p->shift() == b.p->shift() && a.p->progression() == b.p->progression() && a.p->getCurrentProgram() == b.p->getCurrentProgram();
         a.prepare(48000, 512);
         b.prepare(48000, 512);
         a.head.playing = b.head.playing = true;
@@ -670,7 +741,7 @@ int state(int rounds, uint64_t seed)
         sameSound += d == 0;
     }
     check(fmt("%d random settings saved and reopened: every parameter the same in %d%s", rounds, sameParams, firstDiff.empty() ? "" : (" (first difference: " + firstDiff + ")").c_str()), sameParams == rounds);
-    check(fmt("program, follow, chord octave and Play's chords the same in %d of %d", sameExtras, rounds), sameExtras == rounds);
+    check(fmt("program, follow, chord octave, octave switch and Play's chords the same in %d of %d", sameExtras, rounds), sameExtras == rounds);
     check(fmt("the same samples from the reopened instance in %d of %d (worst difference %.2g)", sameSound, rounds, worst), sameSound == rounds);
 
     // the program number after a hand-made change: a host's "reload preset" (setCurrentProgram to the same index)
@@ -817,7 +888,8 @@ int playhead()
         check(fmt("jumps of 1,000 beats ahead and back every 40 blocks: %zu notes in 4 s, %d less than 20 ms apart", t.size(), burst), burst == 0 && std::abs(int(t.size()) - 32) <= 3);
     }
     {
-        // the transport stops and starts again: the arp follows the bar again
+        // the transport stops and starts again, a chord held by hand: the arp follows the bar again, and in between it
+        // runs on the plugin's own clock (what is played by hand sounds with the host stopped)
         auto r = fresh(512);
         std::vector<double> t;
         int k = 0;
@@ -831,7 +903,52 @@ int playhead()
                 x.head.ppq = 16;
             }
         }, &t);
-        check(fmt("transport stopped and started again: %zu arp notes in 6 s, the arp keeps running in between", t.size()), t.size() >= 40);
+        check(fmt("a chord held by hand, transport stopped and started again: %zu arp notes in 6 s, the arp keeps running in between", t.size()), t.size() >= 40);
+    }
+    {
+        // Play on, nothing held (5 Dec): its chords sound only while the transport runs. Stopped after 100 blocks, the
+        // arp is silent from the next block on; started again on bar 5, it plays that bar's sixteenths from there
+        auto r = std::make_unique<Rig>();
+        r->p->setCurrentProgram(trance);
+        r->prepare(48000, 512);
+        r->head.playing = true;
+        r->head.bpm = 120;
+        r->p->setByName("play", 1); // Play on the face
+        const int first = countHits(*r, 1, [](Rig &) {});
+        std::vector<double> t; // when each note sounds: the synth's own second, the song's samples here from prepareToPlay on
+        double stopAt = 0, startAt = 0;
+        for (int k = 1; k <= int(6 * r->sr / r->size); ++k)
+        {
+            r->run(r->size);
+            Shown s;
+            while (r->p->hits.pop(s))
+                t.push_back(s.at);
+            if (k == 100)
+            {
+                r->head.playing = false;
+                stopAt = double(r->head.samples) / r->sr;
+            }
+            if (k == 200)
+            {
+                r->head.playing = true;
+                r->head.ppq = 16;
+                startAt = double(r->head.samples) / r->sr;
+            }
+        }
+        int between = 0, after = 0, off = 0;
+        for (double x : t)
+            if (x >= stopAt - 1e-9 && x < startAt - 1e-9)
+                ++between;
+            else if (x >= startAt - 1e-9)
+            {
+                ++after;
+                const double q = 16 + (x - startAt) * 120 / 60, late = (q - std::floor(q * 4 + 1e-4) / 4) * 60 / 120;
+                off += late < -1 / r->sr || late > 128 / r->sr + 1e-9; // a step sounds at the synth's first block on or after it
+            }
+        const double end = 16 + (r->head.samples / r->sr - startAt) * 120 / 60;
+        const int expected = int(std::floor(end * 4 - 1e-9) - 16 * 4 + 1);
+        check(fmt("Play on, transport stopped and started again on bar 5: %d arp notes in the first second, %d while stopped, %d after (the song's sixteenths: %d), %d off its grid; Play stays on", first, between, after, expected, off),
+              first >= 7 && between == 0 && std::abs(after - expected) <= 1 && off == 0 && r->p->playing());
     }
     return failures;
 }
@@ -1066,7 +1183,8 @@ int bounce()
         const double d = compare(played, exported, at);
         check(fmt("a project saved at 90 bpm, restored %s prepareToPlay, played 200 ms later at 90 bpm with a note on the very first sample, against the same exported: %.1f dB apart%s", prepareFirst ? "after" : "before", d, at >= 0 ? fmt(" from %.2f s on", at).c_str() : ""), d < -90);
     }
-    // a project saved before the tempo was in the state loads as before: every setting, and the tempo the instance knew
+    // a project saved before the tempo was in the state loads as before: every setting, and no tempo taken from it (the
+    // instance saves none until it has heard one, as a new one)
     {
         auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), int(saved.getSize()));
         const bool had = xml && std::abs(xml->getDoubleAttribute("tempo") - 90) < 1e-3;
@@ -1091,7 +1209,7 @@ int bounce()
         m.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(110)), 0);
         s.run(512, m);
         const float peak = s.render(1);
-        check(fmt("a project saved without the tempo: every setting back, the tempo the instance knew kept (%.0f bpm), and it plays (peak %.2f)", knew, peak), had && same && std::abs(knew - 124) < 1e-3 && peak > 0.01f && s.bad == 0);
+        check(fmt("a project saved without the tempo: every setting back, no tempo taken from it (%s), and it plays (peak %.2f)", knew < 0 ? "none saved again" : "one saved again", peak), had && same && knew < 0 && peak > 0.01f && s.bad == 0);
     }
     return failures;
 }
@@ -1494,6 +1612,7 @@ int nasty()
                     c->setAttribute("value", sp);
             xml->setAttribute("program", sp);
             xml->setAttribute("up", sp);
+            xml->setAttribute("shift", sp);
             xml->setAttribute("chords", juce::String(sp) + ",99,-3");
             juce::MemoryBlock spoiltState;
             juce::AudioProcessor::copyXmlToBinary(*xml, spoiltState);
@@ -1507,7 +1626,7 @@ int nasty()
             return s2.bad == 0 && s2.over == 0 && s2.peak > 0.01f;
         });
         (void)peak;
-        check(fmt("a saved state with \"%s\" for Height, Brightness, program and chords: %s", spoilt, verdict(r).c_str()), r == 0);
+        check(fmt("a saved state with \"%s\" for Height, Brightness, program, chords, chord octave and octave switch: %s", spoilt, verdict(r).c_str()), r == 0);
     }
     // garbage bytes, an empty state, a state from another plugin
     {
@@ -1543,6 +1662,7 @@ struct Times
 {
     double mean = 0, p999 = 0, worst = 0;          // wall clock: what a deadline sees, other processes included
     double cpuMean = 0, cpuP999 = 0, cpuWorst = 0; // the thread's own CPU time: the work itself, not the machine's noise
+    std::uint64_t hash = 0;                        // every sample made: the same before and after a change, the same sound
 };
 
 
@@ -1559,6 +1679,7 @@ Times timeIt(int program, double rate, int block, double seconds)
     std::vector<double> t, cpu;
     const long long warm = (long long)(1.5 * rate), total = warm + (long long)(seconds * rate);
     int chord = -1, mel = -1;
+    Hash hash;
     for (long long at = 0; at < total; at += block)
     {
         juce::MidiBuffer m;
@@ -1589,8 +1710,11 @@ Times timeIt(int program, double rate, int block, double seconds)
             cpu.push_back(cpuMs() - c0);
             t.push_back(ms() - t0);
         }
+        hash.add(r.buf.getReadPointer(0), block);
+        hash.add(r.buf.getReadPointer(1), block);
     }
     Times out;
+    out.hash = hash.h;
     auto stats = [](std::vector<double> &v, double &mean, double &p999, double &worst) {
         std::sort(v.begin(), v.end());
         mean = 0;
@@ -1607,15 +1731,83 @@ Times timeIt(int program, double rate, int block, double seconds)
 
 int bench(double seconds, std::vector<double> rates, std::vector<int> blocks, std::vector<int> which)
 {
-    std::cout << "preset,rate,block,budget_ms,mean_ms,p999_ms,worst_ms,mean_load,worst_load,cpu_mean_ms,cpu_p999_ms,cpu_worst_ms,cpu_worst_load\n";
+    std::cout << "preset,rate,block,budget_ms,mean_ms,p999_ms,worst_ms,mean_load,worst_load,cpu_mean_ms,cpu_p999_ms,cpu_worst_ms,cpu_worst_load,hash\n";
     for (int pr : which)
         for (double rate : rates)
             for (int block : blocks)
             {
                 const Times t = timeIt(pr, rate, block, seconds);
                 const double budget = block / rate * 1000;
-                std::cout << fmt("%s,%.0f,%d,%.3f,%.4f,%.4f,%.4f,%.3f,%.3f,%.4f,%.4f,%.4f,%.3f\n", presets()[size_t(pr)].id, rate, block, budget, t.mean, t.p999, t.worst, t.mean / budget, t.worst / budget, t.cpuMean, t.cpuP999, t.cpuWorst, t.cpuWorst / budget) << std::flush;
+                std::cout << fmt("%s,%.0f,%d,%.3f,%.4f,%.4f,%.4f,%.3f,%.3f,%.4f,%.4f,%.4f,%.3f,%016llx\n", presets()[size_t(pr)].id, rate, block, budget, t.mean, t.p999, t.worst, t.mean / budget, t.worst / budget, t.cpuMean, t.cpuP999, t.cpuWorst, t.cpuWorst / budget, (unsigned long long)t.hash) << std::flush;
             }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// heavy: the case a tester measured at almost 50% on Live's meter (a 2014 laptop, i7-4980HQ, Windows): a pad switched
+// to Pulse, Play running three chords, the song running. Every pad, with Pulse and with its own groove, by rate and
+// host buffer: the processing thread's share of one core on average, in its busiest 0.1% and in its busiest callback
+// (CPU time, and wall clock for the worst), the most notes and voices sounding at once and their mean, how often it
+// took memory while playing (operator new inside a callback, after the first two seconds), and a hash of every sample
+// it made: the same hash before and after a change means the same sound, bit for bit.
+
+int heavy(double seconds, std::vector<double> rates, std::vector<int> blocks, std::vector<int> which, std::vector<std::string> grooves)
+{
+    std::cout << "preset,groove,rate,buffer,budget_ms,cpu_mean_load,cpu_p999_load,cpu_worst_load,wall_worst_load,notes_max,notes_mean,voices_max,voices_mean,allocations,hash\n";
+    for (int pr : which)
+        for (const auto &g : grooves)
+            for (double rate : rates)
+                for (int block : blocks)
+                {
+                    Rig r;
+                    r.p->setCurrentProgram(pr);
+                    if (g == "pulse")
+                        r.p->setByName("groove", int(GrooveKind::pulse));
+                    r.p->setChords({1, 6, 3});
+                    r.prepare(rate, block);
+                    r.head.playing = true;
+                    r.head.bpm = 124;
+                    r.p->setByName("play", 1);
+                    juce::AudioBuffer<float> part(r.buf.getArrayOfWritePointers(), 2, block);
+                    std::vector<double> cpu;
+                    double wallWorst = 0, notes = 0, voices = 0;
+                    int notesMax = 0, voicesMax = 0;
+                    Hash hash;
+                    const long long warm = (long long)(2 * rate), total = warm + (long long)(seconds * rate);
+#ifndef STRESS_SANITIZED
+                    taken = 0;
+#endif
+                    for (long long at = 0; at < total; at += block)
+                    {
+                        juce::MidiBuffer none;
+                        counting = at >= warm;
+                        const double t0 = ms(), c0 = cpuMs();
+                        r.p->processBlock(part, none);
+                        const double took = cpuMs() - c0, wall = ms() - t0;
+                        counting = false;
+                        r.head.advance(block, rate);
+                        hash.add(part.getReadPointer(0), block);
+                        hash.add(part.getReadPointer(1), block);
+                        if (at < warm)
+                            continue;
+                        cpu.push_back(took);
+                        wallWorst = std::max(wallWorst, wall);
+                        const int n = r.p->notes.load(), v = r.p->voices.load();
+                        notesMax = std::max(notesMax, n);
+                        voicesMax = std::max(voicesMax, v);
+                        notes += n;
+                        voices += v;
+                    }
+                    double sum = 0;
+                    for (double x : cpu)
+                        sum += x;
+                    const double mean = sum / double(cpu.size()), budget = block / rate * 1000;
+                    std::sort(cpu.begin(), cpu.end());
+                    const double p999 = cpu[std::min(cpu.size() - 1, size_t(double(cpu.size()) * 0.999))];
+                    std::cout << fmt("%s,%s,%.0f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.1f,%d,%.0f,%lld,%016llx\n", presets()[size_t(pr)].id, g.c_str(), rate, block, budget, mean / budget, p999 / budget, cpu.back() / budget,
+                                     wallWorst / budget, notesMax, notes / double(cpu.size()), voicesMax, voices / double(cpu.size()), taken.load(), (unsigned long long)hash.h)
+                              << std::flush;
+                }
     return 0;
 }
 
@@ -1669,7 +1861,7 @@ int room()
 
 int sweep()
 {
-    std::cout << "preset,motion,rate,block,mean_load,worst_load\n";
+    std::cout << "preset,motion,rate,block,mean_load,worst_load,hash\n";
     for (const char *id : {"pad", "bloom", "dark", "primes"})
         for (int motion = 0; motion < 3; ++motion)
             for (int block : {64, 512})
@@ -1704,7 +1896,7 @@ int sweep()
                     }
                 }
                 const double budget = block / 48.0;
-                std::cout << fmt("%s,%s,48000,%d,%.3f,%.3f\n", id, motion == 0 ? "lfo 0.5 Hz" : motion == 1 ? "lfo 8 Hz" : "jumps", block, sum / double(count) / budget, worst / budget) << std::flush;
+                std::cout << fmt("%s,%s,48000,%d,%.3f,%.3f,%016llx\n", id, motion == 0 ? "lfo 0.5 Hz" : motion == 1 ? "lfo 8 Hz" : "jumps", block, sum / double(count) / budget, worst / budget, (unsigned long long)heard.h) << std::flush;
             }
     return 0;
 }
@@ -1797,9 +1989,12 @@ int longRun(double minutes, std::vector<int> which)
         letGo(r);
         r.render(20);
         const float rest = r.render(10);
+        // A groove's step sounds with the block of 128 samples that begins at or after it (dsp/instrument.h), so it may be
+        // up to one block late by design; a fifth of a millisecond more for the rounding of a note's time to a float.
+        const double offLimit = Synth::block / rate + 0.0002;
         const bool steady = std::abs(db(lastRms) - db(firstRms)) < 1.0 && std::abs(double(lastHits - firstHits)) <= std::max(4.0, 0.02 * double(firstHits));
         check(fmt("%-22s %.0f min: peak %.3f, level per minute (dB)%s, notes in the first/last minute %lld/%lld, groove off the grid by %.3f ms at most, DC %.0f dB at most, after the end %.0f dB", presets()[size_t(pr)].name, minutes, peak, perMin.c_str(), firstHits, lastHits, worstOff * 1000, db(worstDc), db(rest)),
-              r.bad == 0 && r.over == 0 && fine && steady && worstOff < 0.0005 && rest < 1e-5f);
+              r.bad == 0 && r.over == 0 && fine && steady && worstOff < offLimit && rest < 1e-5f);
     }
     return failures;
 }
@@ -1824,6 +2019,13 @@ int main(int argc, char **argv)
     int r = 0;
     if (mode == "fuzz")
         r = fuzz(arg(2, 60), uint64_t(arg(3, 1)));
+    else if (mode == "episode")
+    {
+        std::vector<uint64_t> seeds;
+        for (int i = 2; i < argc; ++i)
+            seeds.push_back(std::strtoull(argv[i], nullptr, 10));
+        r = seeds.empty() ? 1 : fuzz(0, 1, seeds);
+    }
     else if (mode == "threads")
         r = threads(arg(2, 30), uint64_t(arg(3, 1)), argc > 4 && std::string(argv[4]) == "rude");
     else if (mode == "state")
@@ -1857,6 +2059,17 @@ int main(int argc, char **argv)
         auto which = argc > 5 ? list(argv[5], [](const std::string &x) { return presetIndex(x.c_str()); }) : all;
         r = bench(arg(2, 8), rates, blocks, which);
     }
+    else if (mode == "heavy")
+    {
+        auto rates = argc > 3 ? list(argv[3], [](const std::string &x) { return std::atof(x.c_str()); }) : std::vector<double>{44100, 48000};
+        auto blocks = argc > 4 ? list(argv[4], [](const std::string &x) { return std::atoi(x.c_str()); }) : std::vector<int>{128, 256, 512};
+        std::vector<int> pads;
+        for (const char *id : {"pad", "trackpad", "wide", "sinepad", "dark", "ppad"})
+            pads.push_back(presetIndex(id));
+        auto which = argc > 5 ? list(argv[5], [](const std::string &x) { return presetIndex(x.c_str()); }) : pads;
+        auto grooves = argc > 6 ? list(argv[6], [](const std::string &x) { return x; }) : std::vector<std::string>{"pulse", "own"};
+        r = heavy(arg(2, 60), rates, blocks, which, grooves);
+    }
     else if (mode == "long")
     {
         std::vector<int> which = all;
@@ -1866,10 +2079,13 @@ int main(int argc, char **argv)
     }
     else
     {
-        std::cout << "modes: fuzz threads state notes playhead bounce insert clicks tail cap memory nasty room sweep bench long (see the top of tests/stress/host.cpp)\n";
+        std::cout << "modes: fuzz threads state notes playhead bounce insert clicks tail cap memory nasty room sweep bench heavy long (see the top of tests/stress/host.cpp)\n";
         return 2;
     }
-    if (mode != "bench" && mode != "sweep" && mode != "room")
+    if (mode != "bench" && mode != "heavy" && mode != "sweep" && mode != "room")
+    {
+        std::cout << fmt("sound %016llx (every sample played, hashed)\n", (unsigned long long)heard.h);
         std::cout << (failures ? "\nFAILED: " + std::to_string(failures) : std::string("\nAll passed.")) << std::endl;
+    }
     return r ? 1 : 0;
 }

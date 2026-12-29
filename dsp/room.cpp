@@ -170,6 +170,8 @@ Convolver::Convolver(const std::vector<float> &response, int wanted) : B(fit(res
     Hi.assign(size_t(K) * (B + 1), 0.f);
     Xr.assign(size_t(K) * (B + 1), 0.f);
     Xi.assign(size_t(K) * (B + 1), 0.f);
+    hZero.assign(size_t(K), 0);
+    xZero.assign(size_t(K), 1);
     accR.assign(B + 1, 0.f);
     accI.assign(B + 1, 0.f);
     last.assign(B, 0.f);
@@ -190,14 +192,44 @@ Convolver::Convolver(const std::vector<float> &response, int wanted) : B(fit(res
         fft->forward(re.data(), im.data());
         std::memcpy(&Hr[size_t(k) * (B + 1)], re.data(), sizeof(float) * (B + 1));
         std::memcpy(&Hi[size_t(k) * (B + 1)], im.data(), sizeof(float) * (B + 1));
+        hZero[size_t(k)] = zero(&Hr[size_t(k) * (B + 1)], &Hi[size_t(k) * (B + 1)], B + 1);
     }
     done = K;
 }
 
+bool Convolver::zero(const float *r, const float *i, int count)
+{
+    for (int b = 0; b < count; ++b)
+        if (r[b] != 0.f || i[b] != 0.f)
+            return false;
+    return true;
+}
+
+void Convolver::takeOver(const Convolver &from)
+{
+    const int bins = B + 1, n = std::min(K, from.K);
+    p = from.p;
+    std::copy(from.last.begin(), from.last.end(), last.begin());
+    std::copy(from.next.begin(), from.next.end(), next.begin());
+    std::copy(from.outBuf.begin(), from.outBuf.end(), outBuf.begin());
+    // its input spectra, newest first (a longer response than `from`'s misses only what `from` no longer kept)
+    head = 0;
+    for (int j = 0; j < n; ++j)
+    {
+        const size_t to = size_t((K - j) % K) * size_t(bins), at = size_t(((from.head - j) % from.K + from.K) % from.K) * size_t(bins);
+        std::memcpy(&Xr[to], &from.Xr[at], sizeof(float) * size_t(bins));
+        std::memcpy(&Xi[to], &from.Xi[at], sizeof(float) * size_t(bins));
+        xZero[to / size_t(bins)] = from.xZero[at / size_t(bins)];
+    }
+    // the next answer is gathered again with this response, from the first partition on
+    std::fill(accR.begin(), accR.end(), 0.f);
+    std::fill(accI.begin(), accI.end(), 0.f);
+    done = 1;
+}
+
 void Convolver::clear()
 {
-    std::fill(Xr.begin(), Xr.end(), 0.f);
-    std::fill(Xi.begin(), Xi.end(), 0.f);
+    std::fill(xZero.begin(), xZero.end(), 1); // a partition marked silent is never read, so what is in it may stay
     std::fill(accR.begin(), accR.end(), 0.f);
     std::fill(accI.begin(), accI.end(), 0.f);
     std::fill(last.begin(), last.end(), 0.f);
@@ -214,6 +246,8 @@ void Convolver::accumulate(int upTo)
     for (; done < upTo; ++done)
     {
         const int at = (head - (done - 1) + K) % K;
+        if (hZero[size_t(done)] || xZero[size_t(at)])
+            continue;
         const float *xr = &Xr[size_t(at) * bins], *xi = &Xi[size_t(at) * bins], *hr = &Hr[size_t(done) * bins], *hi = &Hi[size_t(done) * bins];
         float *ar = accR.data(), *ai = accI.data();
         for (int b = 0; b < bins; ++b)
@@ -236,6 +270,7 @@ void Convolver::boundary()
     float *xr = &Xr[size_t(head) * bins], *xi = &Xi[size_t(head) * bins];
     std::memcpy(xr, re.data(), sizeof(float) * bins);
     std::memcpy(xi, im.data(), sizeof(float) * bins);
+    xZero[size_t(head)] = zero(xr, xi, bins);
     // the newest partition against the response's first, on top of what was gathered
     const float *hr = Hr.data(), *hi = Hi.data();
     for (int b = 0; b < bins; ++b)
@@ -284,10 +319,8 @@ void Convolver::process(const float *in, float *out, int count)
 
 Room::Room(double sampleRate) : sr(sampleRate), part(partitionFor(sampleRate))
 {
-    el.resize(CHUNK);
-    er.resize(CHUNK);
-    hl.resize(CHUNK);
-    hr.resize(CHUNK);
+    for (auto *v : {&el, &er, &hl, &hr, &fl, &fr})
+        v->resize(CHUNK);
 }
 
 Room::~Room()
@@ -301,9 +334,7 @@ void Room::hand(std::atomic<Stereo *> &slot, Stereo *s) { delete slot.exchange(s
 void Room::setHall(double seconds)
 {
     delete hallOld.exchange(nullptr);
-    const int id = ++made;
-    hand(hallNext, new Stereo(hallSound(seconds, sr), part, id));
-    lastHall = id;
+    hand(hallNext, new Stereo(hallSound(seconds, sr), part, ++made));
 }
 
 void Room::setEcho(double sixteenths, double secondsPerSixteenth)
@@ -316,6 +347,8 @@ void Room::setEcho(double sixteenths, double secondsPerSixteenth)
 
 void Room::clear()
 {
+    if (echoFading) // a cross-fade in progress ends: the new echo alone
+        delete echoOld.exchange(echoFading.release());
     if (hall)
     {
         hall->l.clear();
@@ -355,15 +388,34 @@ void Room::process(float *left, float *right, int count, bool smooth)
     while (count > 0)
     {
         const int n = std::min(count, CHUNK);
-        const bool echoDown = take(echoNext, echoes, echoOld, echoDuck, smooth), hallDown = take(hallNext, hall, hallOld, hallDuck, smooth);
         const double echoTo = ECHO * echo, hallTo = HALL * reverb;
-        // one held silent (`hold`) neither sounds nor listens until the next is taken, which then fades in from nothing
-        int eh = echoHeld.load(), hh = hallHeld.load();
+        // A held echo (`hold`) neither sounds nor listens until the next is taken, which then fades in from nothing. A
+        // new echo while one plays and listens takes over what it has heard, and the two cross-fade; while a cross-fade
+        // runs, a newer one waits. Otherwise the old is turned down, swapped, and the new turned up.
+        int eh = echoHeld.load();
+        bool echoDown = false;
+        if (Stereo *s = echoNext.load(std::memory_order_acquire))
+        {
+            const bool held = eh && echoes && echoes->id == eh;
+            if (smooth && echoes && !held && !echoIdle && s->l.partition() == echoes->l.partition() && s->r.partition() == echoes->r.partition())
+            {
+                if (!echoFading && (s = echoNext.exchange(nullptr)) != nullptr)
+                {
+                    s->l.takeOver(echoes->l);
+                    s->r.takeOver(echoes->r);
+                    echoFading = std::move(echoes);
+                    echoes.reset(s);
+                    fadeAt = 0;
+                    fadeLength = s->l.partition() + 256;
+                }
+            }
+            else if (!echoFading)
+                echoDown = take(echoNext, echoes, echoOld, echoDuck, smooth);
+        }
+        const bool hallDown = take(hallNext, hall, hallOld, hallDuck, smooth);
         if (eh && echoes && echoes->id != eh && echoHeld.compare_exchange_strong(eh, 0))
             eh = 0;
-        if (hh && hall && hall->id != hh && hallHeld.compare_exchange_strong(hh, 0))
-            hh = 0;
-        const bool echoWait = eh != 0, hallWait = hh != 0;
+        const bool echoWait = eh != 0;
 
         // the echo: skipped while its level is at nothing, and then it starts from silence
         const bool echoOn = echoes && !echoWait && (echoTo > 0 || echoLevel > 1e-5);
@@ -376,7 +428,20 @@ void Room::process(float *left, float *right, int count, bool smooth)
             }
             echoes->l.process(left, el.data(), n);
             echoes->r.process(right, er.data(), n);
+            if (echoFading)
+            {
+                echoFading->l.process(left, fl.data(), n);
+                echoFading->r.process(right, fr.data(), n);
+                for (int i = 0; i < n; ++i)
+                {
+                    const float w = std::min(1.f, float(fadeAt + i + 1) / float(fadeLength));
+                    el[size_t(i)] = fl[size_t(i)] + w * (el[size_t(i)] - fl[size_t(i)]);
+                    er[size_t(i)] = fr[size_t(i)] + w * (er[size_t(i)] - fr[size_t(i)]);
+                }
+            }
         }
+        if (echoFading && (!echoOn || (fadeAt += n) >= fadeLength))
+            delete echoOld.exchange(echoFading.release()); // nearly always nothing to delete: collected by the next set
         echoIdle = !echoOn;
         for (int i = 0; i < n; ++i)
         {
@@ -388,7 +453,7 @@ void Room::process(float *left, float *right, int count, bool smooth)
             hl[size_t(i)] = left[i] + el[size_t(i)]; // the echoes ring in the hall too
             hr[size_t(i)] = right[i] + er[size_t(i)];
         }
-        const bool hallOn = hall && !hallWait && (hallTo > 0 || hallLevel > 1e-5);
+        const bool hallOn = hall && (hallTo > 0 || hallLevel > 1e-5);
         if (hallOn)
         {
             if (hallIdle)
@@ -403,7 +468,7 @@ void Room::process(float *left, float *right, int count, bool smooth)
         for (int i = 0; i < n; ++i)
         {
             hallLevel += a * (hallTo - hallLevel);
-            hallDuck = hallWait ? 0.f : std::clamp(hallDuck + (hallDown ? -fade : fade), 0.f, 1.f);
+            hallDuck = std::clamp(hallDuck + (hallDown ? -fade : fade), 0.f, 1.f);
             const float g = hallOn ? float(hallLevel) * hallDuck : 0.f;
             double l = left[i] + el[size_t(i)] + (hallOn ? hl[size_t(i)] * g : 0.f), r = right[i] + er[size_t(i)] + (hallOn ? hr[size_t(i)] * g : 0.f);
             // the soft ceiling at the very end

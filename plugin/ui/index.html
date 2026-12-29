@@ -7,27 +7,56 @@
 <style>
 @font-face { font-family: "Bricolage Grotesque"; font-style: normal; font-weight: 200 800; src: url(fonts/bricolage-grotesque-latin.woff2) format("woff2"); }
 @font-face { font-family: Figtree; font-style: normal; font-weight: 300 900; src: url(fonts/figtree-latin.woff2) format("woff2"); }
-html, body { margin: 0; height: 100%; background: #0b0e0c; overflow: hidden; -webkit-user-select: none; user-select: none; cursor: default; }
-[data-synth] { width: 980px; }
+/* The face is 988 by 681 and scaled to the viewport (riemann-synth.js, fit). It sits in a box that is always the viewport
+   and can't be scrolled, not even by focus; what is position: fixed in the face (the presets' list) is held by the face. */
+html, body { margin: 0; height: 100%; background: #0b0e0c; overflow: hidden; overscroll-behavior: none; touch-action: pan-x pan-y; -webkit-user-select: none; user-select: none; cursor: default; }
+.window { position: fixed; inset: 0; overflow: hidden; overflow: clip; }
+[data-synth] { position: absolute; left: 0; top: 0; width: 988px; height: 681px; contain: layout; transform-origin: 0 0; }
 </style>
 <link rel="stylesheet" href="riemann-synth.css">
 <style>
 /* the letters on the keys are the web page's computer keyboard: in a host that keyboard is the host's */
 html .rs .wk .lt { display: none; }
-/* A window shorter than the face (plugin/src/Editor.cpp, a small laptop screen): the screen gives up height first,
-   then the rows move closer. Nothing is left out. */
-@media (max-height: 680px) { html .rs .screen canvas { height: clamp(140px, calc(100vh - 501px), 180px); } }
-@media (max-height: 640px) {
-  html .rs .screen canvas { height: clamp(132px, calc(100vh - 461px), 180px); }
-  html .rs .face { gap: 6px; }
-  html .rs .pd { padding: 8px 12px; gap: 6px; }
-  html .rs .keys { height: 38px; }
-  html .rs .knobs { padding: 14px 10px 6px; }
-}
+/* Play reads Waiting while the host stands still (riemann-synth.js, playView): one width for Play, Stop and Waiting */
+html .rs .play { min-width: 152px; }
+/* The ? opens the explanation just under the screen, lying over what plays (the picture and its numbers stay in view);
+   it scrolls in its own box if it must, and closing it gives everything back. Heights are the face's, not the viewport's. */
+html .rs .screen { overflow: visible; }
+html .rs .screen canvas { border-radius: 11px 11px 0 0; }
+html .rs .explain { position: absolute; top: calc(100% + 3px); left: -3px; right: -3px; z-index: 5; max-height: 272px; overflow-y: auto; overscroll-behavior: contain; border: 3px solid var(--ink); border-radius: 0 0 14px 14px; box-shadow: 5px 5px 0 var(--ink); }
+html .rs .sheet { box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .55); }
+html .rs .sheet > div { max-height: 545px; overscroll-behavior: contain; }
+/* where the web page has its MIDI and WAV buttons, between the presets and Mika: a line to Daniel and the version, or
+   what Mika has to say. As wide as it takes for the presets to sit in the middle of the window. */
+html .rs .tools { position: relative; width: 165px; height: 46px; justify-content: flex-end; align-items: center; }
+html .rs .mika button { position: absolute; inset: -14px -4px -4px; z-index: 3; background: none; border: 0; border-radius: 22px; cursor: pointer; }
+/* the number he wears: messages closed three times, until he is clicked */
+html .rs .mika button[data-n]::after { content: attr(data-n); position: absolute; box-sizing: border-box; right: -5px; top: 7px; min-width: max(19px, 14px / var(--scale, 1)); height: max(19px, 14px / var(--scale, 1)); padding: 0 3px; display: grid; place-items: center; background: var(--coral); color: var(--ink); border: 2px solid var(--ink); border-radius: 99px; font: 800 max(11px, 8.5px / var(--scale, 1))/1 var(--f-disp); font-variant-numeric: tabular-nums; }
+/* a bubble taller than the name row (a small window) hangs down over the screen's edge, never up out of the window */
+html .rs .says { position: absolute; right: 2px; top: -12px; min-height: 70px; width: max-content; max-width: 222px; display: grid; align-items: center; z-index: 6; }
+html .rs .says > div { background: var(--paper); color: var(--ink); border: 2px solid var(--ink); border-radius: 10px; box-shadow: 3px 3px 0 #000; padding: 6px 8px 7px 10px; }
+html .rs .says::after { content: ""; position: absolute; right: -7px; top: 29px; width: 10px; height: 10px; background: var(--paper); border: solid var(--ink); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+/* in a small window its words stay at 8.5 pixels, and the version at 9.5 */
+html .rs .says p { margin: 0; overflow-wrap: anywhere; font: 600 max(12.5px, 8.5px / var(--scale, 1))/1.25 var(--f-body); }
+html .rs .says .link { background: none; border: 0; padding: 0; font: 800 max(12.5px, 8.5px / var(--scale, 1))/1.25 var(--f-disp); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 2px; white-space: nowrap; }
+html .rs .says.long p, html .rs .says.long .link { font-size: max(12px, 8.5px / var(--scale, 1)); line-height: 1.18; }
+html .rs .says.long > div { padding: 4px 8px 5px 9px; }
+/* clicked, he says all there is: a line each */
+html .rs .says.all p + p { margin-top: 6px; padding-top: 6px; border-top: 1.5px solid #cdd3bf; }
+html .rs .says span { float: right; margin-top: 2px; font: 600 max(11px, 9.5px / var(--scale, 1))/1.2 var(--f-body); color: #56604f; font-variant-numeric: tabular-nums; }
+html .rs .says .x { float: right; width: max(18px, 13px / var(--scale, 1)); height: max(18px, 13px / var(--scale, 1)); margin: -1px -3px 0 5px; padding: 4px; background: none; border: 0; border-radius: 5px; }
+html .rs .says .x:hover { background: #d3d8c7; }
+html .rs .says .x svg { display: block; width: 100%; height: 100%; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; fill: none; }
+/* the plugin's own line in the ? panel, and its link: a button, as a web view must not follow it itself */
+html .rs .explain p button { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: var(--pear); text-decoration: underline; text-underline-offset: 2px; }
+/* the corner that resizes the window, in the cabinet's shadow; it can be caught at every size */
+.grip { position: absolute; right: 0; bottom: 0; width: max(20px, 16px / var(--scale, 1)); height: max(20px, 16px / var(--scale, 1)); cursor: nwse-resize; touch-action: none; z-index: 40; }
+.grip svg { position: absolute; right: 2px; bottom: 2px; width: 11px; height: 11px; stroke: #7f8d7b; stroke-width: 1.6; stroke-linecap: round; fill: none; }
+.grip:hover svg { stroke: #d8f697; }
 </style>
 </head>
 <body>
-<div data-synth></div>
+<div class="window"><div data-synth></div></div>
 <script src="riemann-synth.js" charset="utf-8" data-base="./"></script>
 </body>
 </html>

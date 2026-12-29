@@ -71,7 +71,12 @@ class RiemannSynth extends AudioWorkletProcessor {
     for (const name of ["M", "S", "nm", "ns", "om", "os"]) this[name] = new Float32Array(128);
     this.lp = [0, 0, 0, 0];
     this.tick = 0;
-    this.port.onmessage = (e) => { const m = e.data; if (m.at === undefined || m.at <= currentTime) this.on(m); else this.queue.push(m); };
+    this.port.onmessage = (e) => {
+      const m = e.data;
+      // a note that starts again before its end was due (the tempo rose): the end still lined up is the old one's
+      if (m.t === "on" && m.at !== undefined) this.queue = this.queue.filter((q) => q.t !== "off" || q.id !== m.id || q.at <= m.at);
+      if (m.at === undefined || m.at <= currentTime) this.on(m); else this.queue.push(m);
+    };
   }
   rand() { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 4294967296; }
   on(m) {
@@ -79,7 +84,10 @@ class RiemannSynth extends AudioWorkletProcessor {
       const cap = this.p.voices <= 16 ? 8 : this.p.voices <= 32 ? 4 : 2;        // the wider the stack, the fewer notes at once
       const live = this.notes.filter((n) => !n.gone);
       for (const old of live.filter((n) => n.id === m.id)) { old.id = null; old.held = false; }
-      if (live.filter((n) => n.held || n.env > 0.05).length >= cap) { const old = live[0]; old.gone = true; old.held = false; }
+      // one too many: the oldest that is let go makes room, and only if all are held the oldest of those (a bass note held
+      // under changing chords was cut by the second chord, for the tail of the first)
+      const loud = live.filter((n) => n.held || n.env > 0.05);
+      if (loud.length >= cap) { const old = loud.find((n) => !n.held) ?? live[0]; old.gone = true; old.held = false; }
       // And never more than three times that many in all, quiet tails counted: fast notes on a slow attack never grow
       // loud enough to count above, and would pile up without end (35 at once on a pad, and the sound stalls).
       const all = this.notes.filter((n) => !n.gone);

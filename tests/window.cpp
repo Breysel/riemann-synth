@@ -2,6 +2,7 @@
 // sound card, its editor sits in a window. For looking at (scripts/window-check.sh takes pictures under a virtual
 // screen and clicks Play), on Linux, where the cloud can open a web view.
 #include "../plugin/src/Processor.h"
+#include "../plugin/src/Settings.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -58,6 +59,8 @@ class App : public juce::JUCEApplication, private juce::Timer
     const juce::String getApplicationVersion() override { return "0"; }
     void initialise(const juce::String &args) override
     {
+        // an answer of brumm.club's, so the window doesn't ask the real one: the script's (ANSWER), or that nothing is new
+        LastAnswer::inThisHost().keep(juce::SystemStats::getEnvironmentVariable("ANSWER", R"({"latest":{"version":"0.0.1"}})"));
         synth = std::make_unique<RiemannProcessor>();
         sound = std::make_unique<Sound>(*synth);
         window = std::make_unique<Window>(synth->createEditor());

@@ -11,6 +11,7 @@
 AppId={{8E0C3A52-6C4B-4B0E-9E55-52C1D3A1B7F4}
 AppName=Riemann Synth
 AppVersion={#Label}
+VersionInfoVersion={#Version}
 AppPublisher=Daniel Breyer
 AppPublisherURL=https://brumm.club
 DefaultDirName={commoncf64}\VST3
