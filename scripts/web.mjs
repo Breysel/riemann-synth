@@ -25,16 +25,33 @@ export async function serve(dir = join(ROOT, "web"), byName = []) {
   return { url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() };
 }
 
-/** the page, open: { page, close }. Playwright from the project if it is there, else the machine's. */
-export async function open(url, { width = 1280, height = 800, scale = 1, init = null } = {}) {
+/** The plugin's page as an iPad or iPhone gets it: the edits plugin/src/Editor.cpp makes there (its function page),
+ *  read from that file and made here. { html, missed }: missed lists the edits that found nothing to replace. */
+export async function iosPage() {
+  const cpp = await readFile(join(ROOT, "plugin/src/Editor.cpp"), "utf8"), lit = String.raw`((?:"(?:[^"\\]|\\.)*"\s*)+)`;
+  const text = (s) => [...s.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1]}"`)).join("");
+  let html = await readFile(join(ROOT, "plugin/ui/index.html"), "utf8"); const missed = [];
+  for (const m of cpp.matchAll(new RegExp(String.raw`html = html\.replace\(${lit},\s*${lit}\);`, "g"))) {
+    const from = text(m[1]), to = text(m[2]);
+    if (!html.includes(from)) missed.push(from);
+    html = html.replaceAll(from, to);
+  }
+  return { html, missed };
+}
+
+/** the page, open: { page, errors, requests, close }. Playwright from the project if it is there, else the machine's.
+ *  `touch`: a screen for fingers. `ios`: the plugin's page as an iPad or iPhone gets it (iosPage). */
+export async function open(url, { width = 1280, height = 800, scale = 1, init = null, touch = false, ios = false } = {}) {
   const require = createRequire(import.meta.url);
   let playwright; try { playwright = require("playwright"); } catch { playwright = createRequire("/usr/lib/node_modules/")("playwright"); }
   const own = process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync(`${process.env.PLAYWRIGHT_BROWSERS_PATH}/chromium`) ? `${process.env.PLAYWRIGHT_BROWSERS_PATH}/chromium` : undefined;
   let browser; try { browser = await playwright.chromium.launch(); } catch { browser = await playwright.chromium.launch({ executablePath: own }); }
-  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale });
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale, hasTouch: touch });
   if (init) await page.addInitScript(init);
+  if (ios) { const { html } = await iosPage(); await page.route("**/plugin/ui/index.html", (r) => r.fulfill({ contentType: "text/html; charset=utf-8", body: html })); }
   const errors = []; page.on("pageerror", (e) => errors.push(String(e)));
+  const requests = []; page.on("request", (r) => requests.push(r.url()));      // every address the page asked for, from its first
   await page.goto(url);
   await page.waitForFunction(() => document.querySelector("[data-synth]")?.synth);
-  return { page, errors, close: () => browser.close() };
+  return { page, errors, requests, close: () => browser.close() };
 }

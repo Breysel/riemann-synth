@@ -54,6 +54,169 @@ html .rs .explain p button { background: none; border: 0; padding: 0; font: inhe
 .grip svg { position: absolute; right: 2px; bottom: 2px; width: 11px; height: 11px; stroke: #7f8d7b; stroke-width: 1.6; stroke-linecap: round; fill: none; }
 .grip:hover svg { stroke: #d8f697; }
 </style>
+<style>
+/* ---------- iPad and iPhone: the plugin puts data-ios on the html element (plugin/src/Editor.cpp, page). A host there gives the
+   window whatever room it has, so the face is not one picture scaled but laid out in that room, in one of six
+   arrangements (riemann-synth.js, fitIOS, which sets data-form and the sizes that depend on the room). Everything is in
+   the face's own pixels; a finger gets 40 of them or more. Nothing here holds on a computer. ---------- */
+html[data-ios] { --sa-t: env(safe-area-inset-top, 0px); --sa-r: env(safe-area-inset-right, 0px); --sa-b: env(safe-area-inset-bottom, 0px); --sa-l: env(safe-area-inset-left, 0px); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; -webkit-touch-callout: none; }
+html[data-ios] .window { inset: var(--sa-t) var(--sa-r) var(--sa-b) var(--sa-l); }
+html[data-ios] .rs .syn { max-width: none; width: calc(100% - 8px); height: calc(100% - 8px); }
+html[data-ios] .rs .face { height: 100%; }
+/* the screen takes the height that is left */
+html[data-ios] .rs .screen { align-self: stretch; grid-template-rows: minmax(0, 1fr) auto; }
+html[data-ios] .rs .screen canvas { height: 100%; min-height: 0; touch-action: none; }
+html[data-ios] .rs .explain { max-height: var(--why-max, 272px); }
+/* what a finger must hit */
+html[data-ios] .rs .why { position: relative; }
+html[data-ios] .rs .why::before { content: ""; position: absolute; inset: -7px; }
+html[data-ios] .rs .pbar { height: max(40px, 40px / var(--scale, 1) + 4px); grid-template-columns: 40px minmax(0, 1fr) 40px; }
+html[data-ios] .rs .dial::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; }
+html[data-ios] .rs .seg button, html[data-ios] .rs .chip, html[data-ios] .rs .tabs button { min-height: 40px; }
+html[data-ios] .rs .kb { grid-template-columns: 40px minmax(0, 1fr) 40px; }
+html[data-ios] .rs .keys { height: var(--keys-h, 44px); }
+html[data-ios] .rs .chip small, html[data-ios] .rs .pair > span, html[data-ios] .rs .wk { font-size: 10px; }
+/* parts only some arrangements have */
+html[data-ios] .rs .pd-rest { display: contents; }
+html[data-ios] .rs .tabs :is([data-tab="screen"], [data-tab="keys"], [data-tab="groove"]) { display: none; }
+/* the presets: as many columns as fit */
+html[data-ios] .rs .sheet > div { width: min(100% - 12px, 900px); max-height: calc(100% - 10px); padding: 12px 14px 16px; }
+html[data-ios] .rs .sheet ul { grid-template-columns: repeat(auto-fill, minmax(164px, 1fr)); }
+/* what Mika says: larger, and each link a finger's size */
+html[data-ios] .rs .says { max-width: min(268px, var(--says-wide, 268px)); }
+html[data-ios] .rs:is([data-form="strip"], [data-form="mini"], [data-form="wide"]) .says { max-width: min(340px, var(--says-wide, 340px)); }
+html[data-ios] .rs .says::after { top: var(--tail, 29px); }
+/* a low room: all he says at once still fits under him */
+html[data-ios] .rs:is([data-form="strip"], [data-form="mini"]) .says.all p { font-size: 13px; line-height: 1.24; }
+html[data-ios] .rs:is([data-form="strip"], [data-form="mini"]) .says.all .link, html[data-ios] .rs:is([data-form="strip"], [data-form="mini"]) .says.all .foot button { font-size: 13px; line-height: 1.24; }
+html[data-ios] .rs:is([data-form="strip"], [data-form="mini"]) .says.all p + p { margin-top: 7px; padding-top: 7px; }
+html[data-ios] .rs:is([data-form="strip"], [data-form="mini"]) .says.all > div { padding: 8px 10px 11px 12px; }
+html[data-ios] .rs:is([data-form="strip"], [data-form="mini"]) .says.all .choice { margin-top: 6px; }
+html[data-ios] .rs:is([data-form="strip"], [data-form="mini"]) .says.all .choice button { min-height: 40px; }
+html[data-ios] .rs .says > div { max-height: var(--says-max, 400px); overflow-y: auto; overscroll-behavior: contain; padding: 8px 10px 11px 12px; }
+html[data-ios] .rs .says p, html[data-ios] .rs .says.long p { font-size: 14px; line-height: 1.3; }
+html[data-ios] .rs .says .link, html[data-ios] .rs .says.long .link, html[data-ios] .rs .says .foot button { position: relative; font: 800 14px/1.3 var(--f-disp); color: var(--ink); background: none; border: 0; padding: 0; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 2px; white-space: nowrap; }
+html[data-ios] .rs .says .link::before, html[data-ios] .rs .says .foot button::before { content: ""; position: absolute; inset: -13px -8px -11px; }
+html[data-ios] .rs .says.all p + p { margin-top: 9px; padding-top: 9px; }
+html[data-ios] .rs .says .choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+html[data-ios] .rs .says .choice button { position: relative; z-index: 1; min-height: 42px; padding: 0 6px; background: var(--paper); color: var(--ink); border: 2px solid var(--ink); border-radius: 10px; box-shadow: 2px 2px 0 var(--ink); font: 800 13.5px/1.1 var(--f-disp); }
+html[data-ios] .rs .says .choice button:active { transform: translate(2px, 2px); box-shadow: none; }
+html[data-ios] .rs .says .foot { display: flex; gap: 18px; align-items: baseline; }
+html[data-ios] .rs .says .foot span { margin: 0 0 0 auto; font-size: 12px; }
+html[data-ios] .rs .says span { font-size: 12px; margin-top: 3px; }
+
+/* ---------- full: a large iPad. The computer's picture; more height goes to the screen and the keys ---------- */
+html[data-ios] .rs[data-form="full"] .face { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+html[data-ios] .rs[data-form="full"] .tools { width: clamp(0px, 36.5cqi - 187px, 165px); }
+html[data-ios] .rs[data-form="full"] .kname { font-size: max(clamp(9px, 1.25cqi, 10.5px), 9.6px / var(--scale, 1)); }
+
+/* ---------- wide: lower than that. The screen beside what plays, the knobs under both ---------- */
+html[data-ios] .rs[data-form="wide"] .face { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto auto; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "plate pbar pbar tools mika" "screen screen pd pd pd" "knobs knobs knobs knobs knobs"; }
+html[data-ios] .rs[data-form="wide"] .pd { align-self: stretch; padding: 10px; gap: 8px; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto auto minmax(44px, 1fr); grid-template-areas: "top" "groove" "arp" "chords" "kb"; }
+html[data-ios] .rs[data-form="wide"] .play { flex: 1; }
+html[data-ios] .rs[data-form="wide"] .pd-chords { grid-column: auto; grid-template-columns: minmax(0, 1fr) auto; }
+html[data-ios] .rs[data-form="wide"] .keys { --nw: 8; height: 100%; }
+html[data-ios] .rs[data-form="wide"] :is(.wk, .bk)[data-hi] { display: none; }
+
+/* ---------- stack: narrow and high. The web page's phone layout, everything in view ---------- */
+html[data-ios] .rs[data-form="stack"] .face { grid-template-rows: auto minmax(0, 1fr) auto auto auto; }
+html[data-ios] .rs[data-form="stack"][data-pbar] .face { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+html[data-ios] .rs[data-form="stack"] .tools { width: 0; }
+html[data-ios] .rs[data-form="stack"] .mika { display: block; }
+html[data-ios] .rs[data-form="stack"][data-narrow] #rs-change { width: 72px; padding: 0 3px; white-space: normal; text-align: center; font-size: 11px; line-height: 1.12; }
+html[data-ios] .rs[data-narrow] .tabs { gap: 3px; }
+html[data-ios] .rs[data-narrow][data-compact] .tabs button { padding: 0 2px; font-size: 10px; letter-spacing: 0; }
+html[data-ios] .rs[data-form="stack"] .grp { min-height: 128px; padding: 6px; }
+html[data-ios] .rs[data-form="stack"] :is(.pd, .knobs) { padding: 7px; gap: 7px; }
+/* the arp's row is always there, dim until Arp is the groove: nothing jumps when the groove changes */
+html[data-ios] .rs:is([data-form="stack"], [data-form="wide"], [data-compact]) .arp[hidden] { display: grid !important; }
+
+/* ---------- phone, strip, mini: Play and the presets in one row; keys, groove and knobs are panels of one deck, behind
+   tabs. No container: the web page's phone rules hold at any width. ---------- */
+html[data-ios] .rs[data-compact] .syn { container-type: normal; width: 100%; height: 100%; padding: 6px; border-radius: 18px; box-shadow: none; }
+html[data-ios] .rs[data-compact] .face { gap: 8px; grid-template-columns: auto minmax(0, 1fr) auto; }
+html[data-ios] .rs[data-compact] .plate { font-size: 19px; margin: 0 0 0 4px; }
+html[data-ios] .rs[data-compact] .tools { grid-area: mika; justify-self: start; width: 0; height: 44px; }
+html[data-ios] .rs[data-compact] .mika { width: 32px; height: 32px; margin: 12px 5px 0 5px; }
+html[data-ios] .rs[data-compact] .mika img { border-width: 2.5px; box-shadow: 2px 2px 0 #000; }
+html[data-ios] .rs[data-compact] .screen { border-radius: 12px; box-shadow: inset 0 0 0 1px #1f2a22, 4px 4px 0 var(--ink); }
+html[data-ios] .rs[data-compact] .screen canvas { border-radius: 9px 9px 0 0; }
+html[data-ios] .rs[data-compact] .status { font-size: 12.5px; line-height: 1.3; height: calc(2.6em + 12px); }
+html[data-ios] .rs[data-compact] .pd { display: contents; }
+html[data-ios] .rs[data-compact] .pd-top { grid-area: play; display: block; }
+html[data-ios] .rs[data-compact] .play { width: 112px; min-width: 0; height: 44px; min-height: 0; padding: 0 6px; gap: 7px; font-size: 16px; box-shadow: 3px 3px 0 var(--coral); }
+html[data-ios] .rs[data-compact] .play[aria-pressed="true"] { box-shadow: 3px 3px 0 var(--pear); }
+html[data-ios] .rs[data-compact] .play.invite:not(:active, :focus-visible), html[data-ios] .rs[data-compact] .play.invite:not(:active)::before { box-shadow: 3px 3px 0 var(--coral), inset 0 0 0 1px var(--ink), inset 0 0 0 3px var(--pear); }
+html[data-ios] .rs[data-compact] .play.invite:not(:active)::before { box-shadow: 3px 3px 0 var(--coral); }
+html[data-ios] .rs[data-compact] .pbar { grid-area: pbar; height: 44px; max-width: none; justify-self: stretch; grid-template-columns: 40px minmax(0, 1fr) 40px; }
+html[data-ios] .rs[data-compact] .pname { position: relative; padding: 0 4px; }
+html[data-ios] .rs[data-compact] .pname .mod { position: absolute; right: 3px; top: 4px; width: 6px; height: 6px; }
+html[data-ios] .rs[data-compact] .pname b { font-size: 14px; line-height: 1.12; max-height: 2.24em; white-space: normal; text-align: center; text-wrap: balance; }
+html[data-ios] .rs[data-compact] .knobs { grid-area: knobs; align-self: stretch; padding: 6px; gap: 6px; border-radius: 14px; box-shadow: 4px 4px 0 var(--ink); grid-template-rows: auto minmax(0, 1fr); }
+html[data-ios] .rs[data-compact] .tabs { display: flex; gap: 4px; }
+html[data-ios] .rs[data-compact] .tabs button { flex: 1 1 auto; padding: 0 5px; font-size: 11px; letter-spacing: .04em; }
+html[data-ios] .rs[data-compact] .tabs [data-tab="keys"], html[data-ios] .rs[data-keys="split"] .tabs [data-tab="groove"], html[data-ios] .rs[data-form="mini"] .tabs [data-tab="screen"] { display: block; }
+html[data-ios] .rs[data-compact] :is(.grp, .pd-rest) { min-height: 0; padding: 0 2px; border: 0; background: none; }
+html[data-ios] .rs[data-compact] .pd-rest { display: none; grid-area: panel; gap: 6px; grid-template-columns: minmax(0, 1fr); grid-template-rows: 44px 44px 44px minmax(44px, 1fr); }
+html[data-ios] .rs[data-compact] .pd-rest.on { display: grid; }
+html[data-ios] .rs[data-compact] :is(.groove, .arp, .pd-chords, .kb) { grid-area: auto; min-height: 0; }
+html[data-ios] .rs[data-compact] .seg button { min-height: 0; }
+html[data-ios] .rs[data-compact] .chip { min-height: 0; }
+/* Groove a tab of its own where the panel is too low for four rows: then Keys is the chords and tall keys */
+html[data-ios] .rs[data-keys="split"] .pd-rest { grid-template-rows: 44px minmax(44px, 1fr); }
+html[data-ios] .rs[data-keys="split"][data-tab="keys"] :is(.groove, .arp) { display: none !important; }
+html[data-ios] .rs[data-keys="split"][data-tab="groove"] :is(.pd-chords, .kb) { display: none; }
+html[data-ios] .rs[data-keys="split"][data-tab="groove"] .pd-rest { grid-template-rows: 46px 46px; gap: 10px; align-content: center; }
+html[data-ios] .rs[data-compact] .pd-chords { grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px; }
+html[data-ios] .rs[data-compact] .chords { gap: 5px; }
+html[data-ios] .rs[data-compact] .chord { min-height: 0; height: 100%; padding: 0; font-size: 11.5px; box-shadow: 2px 2px 0 #000; }
+html[data-ios] .rs[data-compact] #rs-change { width: 60px; min-height: 0; padding: 0 3px; white-space: normal; text-align: center; font-size: 10.5px; line-height: 1.12; box-shadow: 2px 2px 0 var(--ink); }
+html[data-ios] .rs[data-compact] .tog { min-width: 50px; min-height: 0; padding: 0 6px; font-size: 12px; box-shadow: 2px 2px 0 #000; }
+html[data-ios] .rs[data-compact] .keys { height: 100%; }
+/* + over − beside the keys where they are high enough: the keys get the width */
+html[data-ios] .rs[data-oct] .kb { grid-template-columns: 40px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+html[data-ios] .rs[data-oct] #rs-octUp { grid-area: 1 / 1; }
+html[data-ios] .rs[data-oct] #rs-octDn { grid-area: 2 / 1; }
+html[data-ios] .rs[data-oct] .keys { grid-area: 1 / 2 / 3 / 3; }
+html[data-ios] .rs[data-compact] .space-row > .knob, html[data-ios] .rs[data-compact] .pair { padding-top: 14px; }
+/* the knobs grow with the panel's height (--knob, fitIOS), and stay together in a wide one */
+html[data-ios] .rs[data-compact] :is(.knob, .zk) { --d: var(--knob, 46px); }
+html[data-ios] .rs[data-compact] .knob.big { --d: calc(var(--knob, 46px) * 1.4); }
+html[data-ios] .rs[data-compact] .space-row .knob { --d: calc(var(--knob, 46px) * .87); }
+html[data-ios] .rs[data-compact] .grp > :is(.row, .space-row) { width: min(100%, var(--knob, 46px) * 9.5); justify-self: center; }
+
+/* phone: the name and Mika, the screen, Play and the presets, the deck */
+html[data-ios] .rs[data-form="phone"] .face { grid-template-rows: auto minmax(0, 1fr) 44px auto; grid-template-areas: "plate plate mika" "screen screen screen" "play pbar pbar" "knobs knobs knobs"; }
+html[data-ios] .rs[data-form="phone"][data-head] .mika { width: 36px; height: 36px; margin: 9px 5px 0 5px; }
+html[data-ios] .rs[data-form="phone"]:not([data-head]) .face { grid-template-rows: minmax(0, 1fr) 44px auto; grid-template-areas: "screen screen screen" "play pbar mika" "knobs knobs knobs"; }
+html[data-ios] .rs[data-form="phone"]:not([data-head]) .plate, html[data-ios] .rs:is([data-form="mini"], [data-form="strip"]:not([data-plate])) .plate { display: none; }
+html[data-ios] .rs[data-form="phone"] :is(.grp, .pd-rest) { height: var(--panel); }
+/* with the name's row there is room for a third line of what the preset says */
+html[data-ios] .rs[data-form="phone"][data-head] .status { height: calc(3.9em + 12px); }
+html[data-ios] .rs[data-form="phone"][data-head] .status span { -webkit-line-clamp: 3; }
+
+/* strip: Play, the presets and the screen on the left, the deck on the right, as high as the room */
+html[data-ios] .rs[data-form="strip"] .face { grid-template-columns: auto minmax(0, 1fr) auto calc(50% - 4px); grid-template-rows: 44px minmax(0, 1fr); grid-template-areas: "play pbar mika knobs" "screen screen screen knobs"; }
+html[data-ios] .rs[data-form="strip"][data-plate] .face { grid-template-columns: auto auto minmax(0, 1fr) auto calc(50% - 4px); grid-template-areas: "plate play pbar mika knobs" "screen screen screen screen knobs"; }
+html[data-ios] .rs[data-form="strip"][data-plate] .plate { width: min-content; white-space: normal; font-size: 14.5px; line-height: .95; margin: 0 2px 0 4px; }
+
+/* mini: Play and the presets, the tabs, and under them one of: the screen, a panel. With the screen the deck is only
+   its tabs, and the screen closes it at the bottom: one box either way. */
+html[data-ios] .rs[data-form="mini"] .syn { padding: 5px; }
+html[data-ios] .rs[data-form="mini"] .face { gap: 5px; grid-template-rows: 44px auto minmax(0, 1fr); grid-template-areas: "play pbar mika" "knobs knobs knobs" "screen screen screen"; }
+html[data-ios] .rs[data-form="mini"] .knobs { padding: 5px; gap: 5px; }
+html[data-ios] .rs[data-form="mini"] .tabs { gap: 3px; }
+html[data-ios] .rs[data-form="mini"] .tabs button { padding: 0 2px; font-size: 10.5px; letter-spacing: .02em; min-width: 0; }
+html[data-ios] .rs[data-form="mini"] .sline { display: none; }
+html[data-ios] .rs[data-form="mini"][data-tab="screen"] .knobs { gap: 0; border-bottom: 0; border-radius: 14px 14px 0 0; box-shadow: 4px 0 0 var(--ink); }
+html[data-ios] .rs[data-form="mini"] .screen { margin-top: -5px; border-top: 0; border-radius: 0 0 14px 14px; box-shadow: inset 0 0 0 1px #1f2a22, 4px 4px 0 var(--ink), 4px 0 0 var(--ink); }
+html[data-ios] .rs[data-form="mini"] .screen canvas { border-radius: 0 0 11px 11px; }
+html[data-ios] .rs[data-form="mini"]:not([data-tab="screen"]) .screen { display: none; }
+html[data-ios] .rs[data-form="mini"]:not([data-tab="screen"]) .knobs { grid-row: 2 / 4; }
+
+/* the ? panel beside the screen, over what is there, where nothing is under it */
+html[data-ios] .rs[data-why] .explain { top: -3px; left: calc(100% + 11px); right: auto; width: var(--why-wide); border-radius: 14px; }
+</style>
 </head>
 <body>
 <div class="window"><div data-synth></div></div>

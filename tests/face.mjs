@@ -5,7 +5,7 @@
 //   node tests/face.mjs
 import { join } from "node:path";
 import { mkdirSync } from "node:fs";
-import { ROOT, serve, open } from "../scripts/web.mjs";
+import { ROOT, serve, open, iosPage } from "../scripts/web.mjs";
 
 let bad = 0;
 const check = (what, ok, more = "") => { if (!ok) bad++; console.log(`${ok ? "ok   " : "FAIL "} ${what}${ok || !more ? "" : ` (${more})`}`); };
@@ -185,14 +185,15 @@ const server = await serve(ROOT, [join(ROOT, "web"), join(ROOT, "web/fonts")]);
 // The face is laid out once, 988 by 681, and scaled to the viewport. 790 by 545 at 1.5625 is what a tester's window was
 // in Reaper on Windows at 125% (Dec 2026): the right size with a page zoomed once more, cut off at the left and bottom.
 /** the plugin's window with a stand-in that records what the face says; `news` is the state's, and brumm.club answers
- *  `answer`; `agent` is the web view it takes itself for, `moving` leaves the animations on */
-const plugin = async ({ width = 988, height = 681, scale = 1, state = {}, answer = null, agent = "", moving = false } = {}) => {
+ *  `answer`; `agent` is the web view it takes itself for, `moving` leaves the animations on; `ios`: the page as an iPad
+ *  or iPhone gets it, `touch`: with fingers; `extra`: more script before the page's own */
+const plugin = async ({ width = 988, height = 681, scale = 1, state = {}, answer = null, agent = "", moving = false, ios = false, touch = false, extra = "" } = {}) => {
   const init = () => {
     const listeners = []; window.__told = [];
     window.__say = (m) => { for (const f of listeners) f(m); };
     window.__JUCE__ = { backend: { emitEvent: (id, m) => window.__told.push(m), addEventListener: (id, f) => { listeners.push(f); return [id, listeners.length]; }, removeEventListener() {} } };
   };
-  const { page, errors, close } = await open(`${server.url}plugin/ui/index.html`, { width, height, scale, init: `(${init})();${agent && `Object.defineProperty(navigator, "userAgent", { get: () => ${JSON.stringify(agent)} });`}` });
+  const { page, errors, requests, close } = await open(`${server.url}plugin/ui/index.html`, { width, height, scale, ios, touch, init: `(${init})();${extra}${agent && `Object.defineProperty(navigator, "userAgent", { get: () => ${JSON.stringify(agent)} });`}` });
   const asked = [];
   await page.route((url) => url.hostname !== "127.0.0.1", async (route) => { asked.push({ url: route.request().url(), headers: await route.request().allHeaders() }); if (answer) await answer(route); else await route.abort(); });
   if (!moving) await page.emulateMedia({ reducedMotion: "reduce" });
@@ -200,7 +201,7 @@ const plugin = async ({ width = 988, height = 681, scale = 1, state = {}, answer
   await page.evaluate((m) => window.__say(m), { t: "state", p: { shift: 0 }, preset: "pcascade", prog: [1, 6, 3, 7], held: [], hold: false, playing: false, waits: false, version: "0.1.1", ...state });
   const told = () => page.evaluate(() => window.__told.splice(0).filter((m) => m.t !== "hello"));
   await told();
-  return { page, errors, close, asked, told, say: (m) => page.evaluate((m) => window.__say(m), m) };
+  return { page, errors, close, asked, told, say: (m) => page.evaluate((m) => window.__say(m), m), away: () => requests.filter((u) => !u.startsWith(server.url)) };
 };
 for (const [width, height, scale] of [[988, 681, 1], [790, 545, 1.5625], [593, 409, 1], [593, 409, 2], [1976, 1362, 1], [900, 500, 1], [500, 900, 1]]) {
   const { page, errors, close, told } = await plugin({ width, height, scale }), s = Math.min(width / 988, height / 681), what = `at ${width} by ${height}${scale === 1 ? "" : `, ${scale} pixels each`}`;
@@ -1216,6 +1217,314 @@ const say = (r) => Object.entries(r).map(([k, v]) => `${k}s ${v.made} of ${v.due
   await page.waitForTimeout(900);
   check("with reduced motion he keeps still", await page.evaluate(() => window.__T.moves.length === 0 && document.querySelector("#rs-mika").getAnimations({ subtree: true }).length === 0));
   check("no script error", errors.length === 0, errors.join(" | "));
+  await close();
+}
+
+// ---------- on an iPad or iPhone: the face laid out in whatever room a host gives it (riemann-synth.js, fitIOS) ----------
+// The plugin puts data-ios on <html> (plugin/src/Editor.cpp, page); the page here gets the very edits that function makes.
+// Every room below: the face whole inside it, nothing scrolling, nothing on top of something else, no word cut (with
+// the longest preset name, chords and settings there are), every control there behind at most a tab and a finger's size:
+// 40 points, measured as the room around its middle where a touch lands on it. The keys are the exception: a white key
+// is at least 34 points wide (30 in the two lowest arrangements, where − and + stand left and right of the keys; 27 in
+// a room 320 wide), a black one 20 (17). No letter is under 9.5 points, the screen's included, and nothing is asked
+// of brumm.club.
+{
+  const { missed } = await iosPage();
+  check("the edits the plugin makes to its page on an iPad or iPhone each find their place in plugin/ui/index.html", missed.length === 0, missed.join(" | "));
+}
+/** what is wrong with the face as it stands: { out, over, lost, small, tiny, cut } (names), and what is there */
+const look = () => {
+  const root = document.querySelector("[data-synth]"), s = +getComputedStyle(root).getPropertyValue("--scale") || 1, form = root.dataset.form;
+  const box = root.parentElement.getBoundingClientRect(), bad = { out: [], over: [], lost: [], small: [], tiny: [], cut: [] }, there = [];
+  const name = (el) => el.id?.replace("rs-", "") || el.closest("[data-k]")?.dataset.k || el.dataset.tab || el.dataset.groove || (el.dataset.key !== undefined ? `key${el.dataset.key}` : "") || (el.dataset.chord ? `chord${el.dataset.chord}` : "") || el.dataset.pick || `${el.tagName.toLowerCase()}.${String(el.className.baseVal ?? el.className).split(" ")[0]}`;
+  const seen = (el) => { if (!el.getClientRects().length) return false; for (let e = el; e && e !== root.parentElement; e = e.parentElement) { const c = getComputedStyle(e); if (c.visibility === "hidden" || +c.opacity === 0) return false; } return true; };
+  const all = [...root.querySelectorAll("*")].filter(seen);
+  if (document.scrollingElement.scrollWidth > innerWidth || document.scrollingElement.scrollHeight > innerHeight || scrollX || scrollY) bad.out.push("the page scrolls");
+  for (const el of all) {
+    if (el.closest(".explain") && !el.matches(".explain")) continue;      // the ? panel scrolls in its own box
+    if (el.closest(".sheet > div") && !el.matches(".sheet > div")) continue;      // as does the list of presets
+    if (el.closest(".says > div") && !el.matches(".says > div")) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width && r.height && (r.left < box.left - 0.6 || r.top < box.top - 0.6 || r.right > box.right + 0.6 || r.bottom > box.bottom + 0.6)) bad.out.push(name(el));
+  }
+  // what a finger must hit: the room around its middle where a touch lands on it, in points
+  const at = (x, y) => { const t = document.elementFromPoint(x, y); return t; };
+  const hit = (el, fy = 0.5) => {
+    const r = el.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height * fy, is = (x, y) => { const t = at(x, y); return !!t && (t === el || el.contains(t)); };
+    if (!is(cx, cy)) return null;
+    let l = cx, rt = cx, t = cy, b = cy;
+    while (l > 0 && is(l - 1, cy)) l--; while (rt < innerWidth && is(rt + 1, cy)) rt++; while (t > 0 && is(cx, t - 1)) t--; while (b < innerHeight && is(cx, b + 1)) b++;
+    return { w: rt - l + 1, h: b - t + 1 };
+  };
+  const list = !root.querySelector(".sheet").hidden, open = list || !!root.querySelector(".says");
+  const inList = (el) => { const b = el.closest(".sheet > div"); if (!b || b === el) return true; const r = el.getBoundingClientRect(), q = b.getBoundingClientRect(); return r.top >= q.top - 1 && r.bottom <= q.bottom + 1; };
+  const keys = { white: 1e9, black: 1e9, high: 1e9 };
+  for (const el of all.filter((e) => e.matches("button, .dial, canvas"))) {
+    if (list ? !el.closest(".sheet") || !inList(el) : open && !el.closest(".says")) continue;      // under the list or the bubble (whose tail lies on Mika's edge), or further down the list
+    const n = name(el), white = el.matches(".wk"), h = hit(el, white ? 0.8 : el.matches(".bk") ? 0.4 : 0.5);
+    if (!h) { bad.lost.push(n); continue; }
+    there.push(n);
+    if (el.matches("canvas")) continue;
+    if (white) { keys.white = Math.min(keys.white, h.w); keys.high = Math.min(keys.high, el.getBoundingClientRect().height); continue; }
+    if (el.matches(".bk")) { keys.black = Math.min(keys.black, h.w); continue; }
+    if (Math.min(h.w, h.h) < 39.5) bad.small.push(`${n} ${h.w.toFixed(0)}x${h.h.toFixed(0)}`);
+  }
+  if (keys.white < 1e9 && (keys.white < (innerWidth < 360 ? 27 : "compact" in root.dataset && !("oct" in root.dataset) ? 30 : 34) || keys.black < (innerWidth < 360 ? 17 : 20) || keys.high < 40)) bad.small.push(`keys ${keys.white.toFixed(0)} wide, black ${keys.black.toFixed(0)}, ${keys.high.toFixed(0)} high`);
+  // nothing lies on something else
+  const parts = all.filter((e) => e.matches("button, .dial, canvas, .status, .plate, .kname, .kval, .ksub, .mika img, .pair > span, h3") && !e.closest(".sheet, .says") && !(open && !e.closest(".mika")));
+  const rects = parts.map((e) => [e, e.getBoundingClientRect()]);
+  for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
+    const [a, x] = rects[i], [b, y] = rects[j];
+    if (a.contains(b) || b.contains(a) || (a.dataset.key !== undefined && b.dataset.key !== undefined) || (a.closest(".mika") && b.closest(".mika")) || (a.closest(".knob, .zk") && a.closest(".knob, .zk") === b.closest(".knob, .zk") && !a.matches(".dial") && !b.matches(".dial"))) continue;
+    if (Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 1) bad.over.push(`${name(a)}/${name(b)}`);
+  }
+  // letters
+  let least = 1e9;
+  for (const el of all) {
+    if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+    const px = parseFloat(getComputedStyle(el).fontSize) * s; least = Math.min(least, px);
+    if (px < 9.5) bad.tiny.push(`${name(el)} ${px.toFixed(1)}`);
+  }
+  for (const el of all.filter((e) => e.matches(".chord, .tabs button, .pname b, .play, .chip, .seg button, .lbtn, .tog, .plate, .sheet li button")))
+    if (!el.matches(".play.invite") && (el.scrollWidth > el.clientWidth + 1 || (el.matches(".pname b") && el.scrollHeight > el.clientHeight + 1))) bad.cut.push(name(el));      // (Play calling has a ring around it)
+  const cv = root.querySelector("canvas");
+  return { bad, there, form, s, least, keys, drawn: (window.__letters ?? 1e9) * s, screen: seen(cv) ? [cv.clientWidth, cv.clientHeight] : null, tab: root.dataset.tab, flags: Object.keys(root.dataset).filter((k) => !["synth", "form", "tab"].includes(k)).map((k) => `${k}${root.dataset[k] ? `=${root.dataset[k]}` : ""}`).join(" ") };
+};
+const EVERY = ["play", "prev", "pname", "next", "hold", "change", "octDn", "octUp", "zeros", "aOrder", "aRhythm", "aRate", "aOct", "hey", "scr", "held", "stabs", "pulse", "arp", "one", "chord1", "chord6", "chord3", "chord7",
+  ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((k) => `key${k}`), "height", "shape", "bright", "phase", "attack", "decay", "release", "width", "reverb", "size", "echo", "etime"];
+/** the smallest letters the screen is drawn with are noted (the face's own pixels) */
+const LETTERS = `{ const d = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, "font"); Object.defineProperty(CanvasRenderingContext2D.prototype, "font", { get() { return d.get.call(this); }, set(v) { const px = parseFloat(/([\\d.]+)px/.exec(v)?.[1]); if (px) window.__letters = Math.min(window.__letters ?? 1e9, px); d.set.call(this, v); } }); }`;
+const ios = (o = {}) => plugin({ ios: true, touch: true, extra: LETTERS, ...o });
+/** fingers on the glass: several at once, each with its own number */
+const hands = async (page) => {
+  // each call names the one finger that changes (as Puppeteer's touch handles do); the others stay as they are
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type, id, p) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: [{ id, x: p.x, y: p.y }] }), at = new Map();
+  const mid = async (sel, fy = 0.5) => { const b = await page.locator(sel).first().boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height * fy }; };
+  const down = async (id, p) => { at.set(id, p); await send("touchStart", id, p); }, move = async (id, p) => { at.set(id, p); await send("touchMove", id, p); }, up = async (id) => { const p = at.get(id); at.delete(id); await send("touchEnd", id, p); };
+  return { mid, down, move, up, tap: async (sel, fy) => { await down(9, await mid(sel, fy)); await up(9); } };
+};
+/** the face looked at in every tab it has; what is wrong, and every control that was there in one of them */
+const walk = async (page) => {
+  const wrong = [], there = new Set(); let first = null;
+  const tabs = await page.evaluate(() => [...document.querySelectorAll("[data-synth] .tabs [data-tab]")].filter((b) => b.getClientRects().length).map((b) => b.dataset.tab));
+  for (const tab of tabs.length ? tabs : [""]) {
+    if (tab) await page.tap(`.tabs [data-tab="${tab}"]`);
+    await page.waitForTimeout(60);
+    const l = await page.evaluate(look); first ??= l;
+    for (const [k, v] of Object.entries(l.bad)) if (v.length) wrong.push(`${tab || "face"}: ${k} ${[...new Set(v)].slice(0, 6).join(", ")}`);
+    if (tab && l.tab !== tab) wrong.push(`${tab}: the tab did not come`);
+    for (const n of l.there) there.add(n);
+  }
+  if (tabs.length) await page.tap(`.tabs [data-tab="${first.tab}"]`);
+  return { wrong, there, first, tabs };
+};
+const IOS_ROOMS = [
+  // [what, width, height, the arrangement]
+  ["an iPad's whole screen, on its side", 1180, 820, "full"], ["an iPad's whole screen, upright", 820, 1180, "full"], ["a 13-inch iPad upright", 1024, 1366, "full"], ["a 13-inch iPad on its side", 1366, 1024, "full"], ["an older iPad on its side", 1024, 768, "full"], ["an iPad mini upright", 744, 1133, "full"],
+  ["two thirds of an iPad in Split View", 795, 820, "full"], ["half an iPad in Split View", 590, 820, "stack"], ["half an iPad upright", 507, 1024, "stack"], ["Slide Over", 375, 1024, "stack"], ["a narrow Slide Over", 320, 1024, "stack"], ["half an iPad, lower", 590, 760, "phone"],
+  ["a strip along an iPad's bottom, 300 high", 1024, 300, "strip"], ["a strip, 350 high", 1100, 350, "strip"], ["a strip, 400 high", 1180, 400, "strip"], ["a low iPad window", 1180, 500, "strip"], ["a lower half of an iPad", 1180, 600, "wide"], ["an older iPad's lower part", 1024, 600, "wide"],
+  ["an iPhone upright, 600 high", 390, 600, "phone"], ["an iPhone upright, 680 high", 390, 680, "phone"], ["an iPhone upright, 760 high", 390, 760, "phone"], ["a small iPhone upright", 375, 600, "phone"], ["a large iPhone, the app of its own", 430, 839, "phone"], ["Slide Over, lower", 375, 900, "stack"], ["an iPhone upright, 480 high", 390, 480, "phone"],
+  ["an iPhone on its side, 260 high", 750, 260, "strip"], ["an iPhone on its side, 340 high", 800, 340, "strip"], ["an iPhone on its side, 390 high", 850, 390, "strip"], ["a small iPhone on its side", 667, 375, "mini"],
+  ["a phone's strip, 250 high", 390, 250, "mini"], ["a small phone's strip", 375, 250, "mini"], ["a phone's strip, 400 high", 390, 400, "mini"],
+];
+for (const [what, width, height, form] of IOS_ROOMS) {
+  const { page, errors, close, told, say, asked, away } = await ios({ width, height, state: { news: { ask: true, text: JSON.stringify({ latest: { version: "9.9.9", say: "New.", url: "https://brumm.club/plugin" } }), gone: [] } } }), at = `${what} (${width} by ${height})`;
+  await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(250);
+  // the longest words there are: a long preset's name, three long chords, the arp's longest settings, Play waiting
+  await page.evaluate(() => document.querySelector("[data-synth]").synth.preset("primes", false));
+  await say({ t: "params", p: { groove: "arp", order: "converge", rhythm: "straight", rate: "1/16T", oct: 3 } });
+  await say({ t: "now", hits: [], notes: 0, playing: true, waits: true, tick: 0, wheel: -1 });
+  await told();
+  const w = await walk(page), f = w.first;
+  check(`${at}: the ${form} arrangement, ${f.s.toFixed(2)} times as drawn${f.flags ? ` (${f.flags})` : ""}; whole in its room in every tab, nothing scrolls, nothing lies on something else, no word cut, every control a finger's size, no letter under 9.5 points (the least ${Math.min(f.least, f.drawn).toFixed(1)})`,
+    f.form === form && w.wrong.length === 0 && f.drawn >= 9.5 && f.s >= 1, JSON.stringify({ form: f.form, s: f.s, wrong: w.wrong, drawn: f.drawn }));
+  const missing = EVERY.filter((n) => !w.there.has(n)), noWhy = form === "mini";
+  check(`${at}: every control can be reached${w.tabs.length ? `, behind the tabs ${w.tabs.join(", ")}` : ", all at once"}${noWhy ? " (but the ? and the status line, which the lowest arrangement leaves out)" : ", the ? too"}; no corner to drag, no letters on the keys`,
+    missing.length === 0 && w.there.has("why") === !noWhy && await page.evaluate(() => !document.querySelector(".grip") && [...document.querySelectorAll(".wk .lt")].every((e) => !e.getClientRects().length)), `missing ${missing.join(", ")}`);
+  // fingers: Play, the next preset, a key, a chord, and a note that stays while another finger turns Height
+  const h = await hands(page), show = async (tab) => { if (w.tabs.includes(tab)) { await h.tap(`.tabs [data-tab="${tab}"]`); await page.waitForTimeout(40); } };
+  await say({ t: "now", hits: [], notes: 0, playing: false, waits: false, tick: 0, wheel: -1 }); await told();
+  await h.tap("#rs-play"); const t1 = await told();
+  await h.tap("#rs-next"); const t2 = await told();
+  await show("groove"); await h.tap('[data-groove="held"]'); const t3 = await told();
+  await show("keys");
+  await h.down(1, await h.mid('[data-key="0"]', 0.8)); const t4 = await told();
+  // with the note down: the screen dragged sideways moves Height (where the screen is in view), then the knob itself
+  let t5 = [], dragged = true;
+  if (await page.locator("#rs-scr").isVisible()) { const p = await h.mid("#rs-scr", 0.6); await h.down(2, p); for (const dx of [8, 20, 40]) await h.move(2, { x: p.x + dx, y: p.y }); await h.up(2); t5 = await told(); dragged = t5.some((m) => m.t === "set" && m.k === "height"); }
+  await show("zeros");
+  const k = await h.mid('.knob[data-k="height"] .dial'); await h.down(2, k); for (const dx of [-10, -25, -45]) await h.move(2, { x: k.x + dx, y: k.y }); await h.up(2);
+  const t6 = await told(), still = await page.evaluate(() => [...document.querySelector("[data-synth]").synth.state.held.keys()]);
+  await h.up(1); const t7 = await told();
+  await show("keys"); await h.tap('[data-chord="6"]'); const t8 = await told();
+  check(`${at}: by finger: Play, the next preset, a groove, a key; with the key held a second finger drags the screen and turns Height, and the note stays until its own finger lifts; a chord`,
+    t1.some((m) => m.t === "play") && t2.some((m) => m.t === "preset" && m.id === "glass") && t3.some((m) => m.t === "groove" && m.groove === "held") && t4.length === 1 && t4[0].t === "on" && t4[0].id === "k60" && dragged && !t5.some((m) => m.t === "off" || m.t === "alloff")
+    && t6.some((m) => m.t === "grab" && m.k === "height") && t6.some((m) => m.t === "set" && m.k === "height") && t6.some((m) => m.t === "drop") && !t6.some((m) => m.t === "off" || m.t === "alloff") && still.join() === "k60" && t7.length === 1 && t7[0].t === "off" && t7[0].id === "k60"
+    && t8.filter((m) => m.t === "on").length >= 4 && t8.filter((m) => m.t === "off").length === t8.filter((m) => m.t === "on").length,
+    JSON.stringify({ t1: t1.map((m) => m.t), t2: t2.slice(-1), t3: t3.map((m) => m.t), t4, t5: t5.map((m) => m.t), t6: t6.map((m) => m.t), still, t7, t8: t8.map((m) => m.t) }));
+  // the list of presets, and Mika
+  await page.tap("#rs-pname"); await page.waitForTimeout(60);
+  const list = await page.evaluate(look);
+  await page.tap('[data-pick="dark"]'); const t9 = await told();
+  await page.tap("#rs-hey"); await page.waitForTimeout(60);
+  const mika = await page.evaluate(look), says = await page.evaluate(() => document.querySelector(".says")?.innerText.replace(/\s+/g, " ").trim());
+  await page.tap("#rs-hey");
+  check(`${at}: the list of presets and what Mika says are whole in the room too, a finger's size; a preset picked from the list; inside a host he says how to write to Daniel and the version, nothing else`,
+    Object.values(list.bad).every((v) => !v.length) && t9.some((m) => m.t === "preset" && m.id === "dark") && Object.values(mika.bad).every((v) => !v.length) && says === "Something broken, or something you like? Write to Daniel 0.1.1", JSON.stringify({ list: list.bad, mika: mika.bad, says }));
+  check(`${at}: nothing was asked of brumm.club, though the plugin said to ask; no message popped up; no script error`, asked.length === 0 && away().length === 0 && !(await told()).some((m) => m.t === "asked") && await page.evaluate(() => !document.querySelector(".says") && !document.querySelector("#rs-hey").dataset.n) && errors.length === 0, JSON.stringify({ asked: asked.map((a) => a.url), errors }));
+  await close();
+}
+
+// ---------- the device turned, and the room changed, while it runs ----------
+{
+  const { page, errors, close, told, say } = await ios({ width: 390, height: 680 });
+  await page.evaluate(() => document.fonts.ready);
+  const h = await hands(page);
+  // a chord latched with Hold, Play on: both must come through every turn
+  await h.tap('.tabs [data-tab="keys"]'); await h.tap("#rs-hold"); await h.tap('[data-chord="6"]'); await h.tap("#rs-play"); await told();
+  const held = () => page.evaluate(() => document.querySelector("[data-synth]").synth.state.held.size);
+  const n = await held(), wrong = [], forms = [];
+  for (const [w, hh, form] of [[750, 260, "strip"], [390, 680, "phone"], [390, 250, "mini"], [820, 1180, "full"], [1180, 820, "full"], [1180, 350, "strip"], [590, 820, "stack"], [1180, 600, "wide"], [390, 250, "mini"], [1180, 820, "full"], [390, 680, "phone"]]) {
+    await page.setViewportSize({ width: w, height: hh }); await page.waitForTimeout(150);
+    const r = await walk(page); forms.push(r.first.form);
+    if (r.first.form !== form) wrong.push(`${w}x${hh}: ${r.first.form}, not ${form}`);
+    for (const x of r.wrong) wrong.push(`${w}x${hh}: ${x}`);
+    const missing = EVERY.filter((k) => !r.there.has(k)); if (missing.length) wrong.push(`${w}x${hh}: missing ${missing.join(", ")}`);
+    if ((await held()) !== n) wrong.push(`${w}x${hh}: the chord was let go`);
+  }
+  const t = await told();
+  check(`a phone turned on its side and back, a strip, an iPad turned, Split View, and back (${forms.join(", ")}): each time the arrangement of that room, whole, with every control; the chord Hold keeps and Play stay on, and the plugin hears nothing of it`,
+    wrong.length === 0 && n >= 4 && t.length === 0 && await page.evaluate(() => document.querySelector("#rs-play").getAttribute("aria-pressed") === "true" && document.querySelector("#rs-hold").getAttribute("aria-pressed") === "true"), JSON.stringify({ wrong: wrong.slice(0, 8), n, t: t.slice(0, 4) }));
+  // a finger on a key while the phone turns: the note ends when the finger lifts, wherever the key is by then
+  await h.tap("#rs-hold"); await h.tap("#rs-play"); await h.tap('.tabs [data-tab="keys"]'); await told();
+  await h.down(1, await h.mid('[data-key="4"]', 0.8));
+  await page.setViewportSize({ width: 750, height: 260 }); await page.waitForTimeout(150);
+  const mid = await told(); await h.up(1); const end = await told();
+  check("a key held while the phone turns sounds on, and ends when its finger lifts", mid.filter((m) => m.t === "on").length === 1 && !mid.some((m) => m.t === "off" || m.t === "alloff") && end.length === 1 && end[0].t === "off" && end[0].id === "k64", JSON.stringify({ mid, end }));
+  // the tab a turn opens with: one the new arrangement has
+  await page.setViewportSize({ width: 390, height: 250 }); await page.waitForTimeout(150);
+  const mini = await page.evaluate(() => document.querySelector("[data-synth]").dataset.tab);
+  await page.tap('.tabs [data-tab="groove"]');
+  await page.setViewportSize({ width: 1180, height: 500 }); await page.waitForTimeout(150);
+  const whole = await page.evaluate(() => ({ tab: document.querySelector("[data-synth]").dataset.tab, keys: document.querySelector("[data-synth]").dataset.keys, on: [...document.querySelectorAll("[data-panel].on")].length, sel: [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].map((b) => b.dataset.tab).join() }));
+  check("the lowest arrangement opens on the screen; a room with no Groove tab (the groove is with the keys there) shows Keys for it: always one tab chosen, one panel open", mini === "screen" && whole.tab === "keys" && whole.keys === "whole" && whole.on === 1 && whole.sel === "keys", JSON.stringify({ mini, whole }));
+  check("turning: no script error", errors.length === 0, errors.join(" | "));
+  await close();
+}
+
+// ---------- the app of its own on a phone with a notch and a home bar: the face keeps inside the safe areas ----------
+for (const [what, width, height, sa] of [["upright", 393, 852, [59, 0, 34, 0]], ["on its side", 852, 393, [0, 59, 21, 59]]]) {
+  const { page, errors, close } = await ios({ width, height });
+  // a headless browser has no notch: the same four lengths the page reads from env(safe-area-inset-*), set by hand
+  await page.evaluate(([t, r, b, l]) => { const s = document.documentElement.style; s.setProperty("--sa-t", `${t}px`); s.setProperty("--sa-r", `${r}px`); s.setProperty("--sa-b", `${b}px`); s.setProperty("--sa-l", `${l}px`); }, sa);
+  await page.evaluate(() => window.__say({ t: "now", hits: [], notes: 0, playing: true, waits: true, tick: 0, wheel: -1 }));
+  await page.waitForTimeout(200);
+  const r = await walk(page), box = await page.evaluate(() => { const b = document.querySelector(".syn").getBoundingClientRect(); return [b.top, innerWidth - b.right, innerHeight - b.bottom, b.left]; });
+  check(`a phone with a notch ${what}: the page uses the whole screen (viewport-fit=cover) and its own rules read the safe areas; the cabinet stays ${sa.join(", ")} points clear of top, right, bottom and left, whole, with every control (${r.first.form})`,
+    r.wrong.length === 0 && box.every((v, i) => v >= sa[i] - 0.6 && v < sa[i] + 12) && EVERY.every((k) => r.there.has(k)) && await page.evaluate(() => /viewport-fit=cover/.test(document.querySelector('meta[name="viewport"]').content) && getComputedStyle(document.documentElement).getPropertyValue("--sa-t") !== "" ) && errors.length === 0, JSON.stringify({ wrong: r.wrong, box }));
+  await close();
+}
+{
+  const html = (await iosPage()).html;
+  check("the safe areas are the device's own: env(safe-area-inset-*), each with 0 where there is none", ["top", "right", "bottom", "left"].every((s) => html.includes(`env(safe-area-inset-${s}, 0px)`)));
+}
+
+// ---------- Mika on an iPad or iPhone ----------
+// Inside a host (an extension) his window may carry no promotion (Apple's terms): how to write to Daniel, the version.
+const PROMO = /brumm\.club|free|news|notif|new version|instrument|synths and tools|more on the page|why it's wide|why the primes|privacy|licen/i;
+const words = () => { const r = document.querySelector("[data-synth]"); return [r.innerText, ...[...r.querySelectorAll("*")].flatMap((e) => [e.getAttribute("aria-label"), e.getAttribute("title"), e.dataset.help])].filter(Boolean).join(" \n "); };
+{
+  const { page, errors, close, told, asked, away } = await ios({ width: 1180, height: 820, state: { version: "1.0.0", push: "ask" } });      // no word of `app`: inside a host
+  await page.tap("#rs-why"); await page.tap("#rs-hey");
+  const all = await page.evaluate(words), hit = PROMO.exec(all);
+  check("inside a host: with the ? panel and Mika's bubble open, no word on the face, in a label or in a help text speaks of brumm.club, news, notifications, other instruments, privacy or licences", !hit, hit ? all.slice(Math.max(0, hit.index - 60), hit.index + 60) : "");
+  check("inside a host Mika says: Something broken, or something you like? Write to Daniel, and the version", await page.evaluate(() => document.querySelector(".says").innerText.replace(/\s+/g, " ").trim() === "Something broken, or something you like? Write to Daniel 1.0.0" && document.querySelectorAll(".says button").length === 1));
+  await told(); await page.tap(".says .link");
+  const t = await told();
+  check("Write to Daniel is opened by the plugin, in the browser; the bubble closes", t.length === 1 && t[0].t === "open" && t[0].url === "https://brumm.club/learn/riemann-synth#write" && await page.evaluate(() => !document.querySelector(".says")), JSON.stringify(t));
+  // played, then quiet: he asks nothing there
+  await page.evaluate(() => { window.__say({ t: "now", hits: [[60, 0, 0.2]], notes: 1, playing: false, waits: false, tick: 0, wheel: -1 }); setTimeout(() => window.__say({ t: "now", hits: [], notes: 0, playing: false, waits: false, tick: 0, wheel: -1 }), 600); });
+  await page.waitForTimeout(4300);
+  check("inside a host he never asks about notifications, also after something was played and it is quiet", await page.evaluate(() => !document.querySelector(".says")) && !(await told()).some((m) => m.t === "push") && asked.length === 0 && away().length === 0 && errors.length === 0);
+  await close();
+}
+// In the app of its own he may say all of it, and notifications are agreed to there: asked once, two answers of one
+// weight, the answer kept by the app, a line with the state and the way to change it, Privacy and Licences.
+{
+  const Q = "Want to hear when there is a new version or another free instrument? I'll send you a note. brumm.club";
+  const { page, errors, close, told, say, asked, away } = await ios({ width: 390, height: 760, state: { version: "1.0.0", app: true, push: "ask" } });
+  const says = () => page.evaluate(() => { const s = document.querySelector(".says"); return s ? { text: s.innerText.replace(/\s+/g, " ").trim(), buttons: [...s.querySelectorAll("button")].map((b) => b.textContent) } : null; });
+  await page.waitForTimeout(4300);
+  check("the app of its own, just opened and nothing played: he asks nothing yet", (await says()) === null);
+  await page.evaluate(() => window.__say({ t: "now", hits: [[60, 0, 0.2]], notes: 1, playing: false, waits: false, tick: 0, wheel: -1 }));
+  await page.waitForTimeout(4300);
+  check("nor over the sound: while a note sounds he waits", (await says()) === null);
+  await page.evaluate(() => window.__say({ t: "now", hits: [], notes: 0, playing: false, waits: false, tick: 0, wheel: -1 }));
+  await page.waitForTimeout(1500);
+  const soon = await says();
+  await page.waitForTimeout(2800);
+  let s = await says();
+  const sizes = await page.evaluate(() => [...document.querySelectorAll(".says .choice button")].map((b) => { const r = b.getBoundingClientRect(), c = getComputedStyle(b); return `${r.width.toFixed(0)}x${r.height.toFixed(0)} ${c.backgroundColor} ${c.color} ${c.fontSize} ${c.fontWeight}`; }));
+  check("something was played and it has been quiet for three seconds: he asks, who sends what, with two answers of the same size and look", soon === null && s?.text === `${Q} Yes, tell me No thanks` && s.buttons.join("|") === "Yes, tell me|No thanks" && sizes.length === 2 && sizes[0] === sizes[1], JSON.stringify({ soon, s, sizes }));
+  const l1 = await page.evaluate(look);
+  check("the question is whole in the room, its answers a finger's size", l1.bad.out.length === 0 && l1.bad.small.length === 0 && l1.bad.tiny.length === 0, JSON.stringify(l1.bad));
+  // put aside without an answer: not asked again this visit, but there on a tap on him
+  await page.tap("#rs-pname"); await page.tap("#rs-sheetClose");
+  await page.evaluate(() => { window.__say({ t: "now", hits: [[60, 0, 0.2]], notes: 1, playing: false, waits: false, tick: 0, wheel: -1 }); setTimeout(() => window.__say({ t: "now", hits: [], notes: 0, playing: false, waits: false, tick: 0, wheel: -1 }), 600); });
+  await page.waitForTimeout(4300);
+  check("a tap somewhere else puts the question aside, and he does not ask a second time by himself; nothing was told the app for it", (await says()) === null && !(await told()).some((m) => m.t === "push"));
+  await page.tap("#rs-hey");
+  s = await says();
+  check("a tap on him: Write to Daniel, where more is, the question again, Privacy, Licences and the version", s?.text === `Something broken, or something you like? Write to Daniel Find more free synths and tools at brumm.club ${Q} Yes, tell me No thanks Privacy Licences 1.0.0`, JSON.stringify(s));
+  const l2 = await page.evaluate(look);
+  check("all he says is whole in the room, each link a finger's size", l2.bad.out.length === 0 && l2.bad.small.length === 0 && l2.bad.tiny.length === 0 && l2.bad.lost.length === 0, JSON.stringify(l2.bad));
+  for (const [w, h] of [[750, 260], [390, 250], [1180, 820], [390, 760]]) {
+    await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(200);
+    const l = await page.evaluate(look), fits = await page.evaluate(() => { const b = document.querySelector(".says > div"); return b.scrollHeight <= b.clientHeight + 1; });
+    check(`the same in a room of ${w} by ${h}: all of it at once, nothing of it to scroll to`, fits && Object.values(l.bad).every((v) => !v.length), JSON.stringify({ fits, bad: l.bad }));
+  }
+  await told(); await page.tap('.says .choice button:has-text("Yes, tell me")');
+  let t = await told();
+  check("Yes, tell me: the app hears it (it asks the system then)", t.length === 1 && t[0].t === "push" && t[0].on === true, JSON.stringify(t));
+  await say({ t: "push", push: "on" });
+  s = await says();
+  check("the app says they are on: he shows it, and the way to turn them off", s?.text === "Something broken, or something you like? Write to Daniel Find more free synths and tools at brumm.club Notifications: on. Turn off Privacy Licences 1.0.0", JSON.stringify(s));
+  await page.tap('.says .link:has-text("Turn off")'); t = await told();
+  await say({ t: "push", push: "off" }); s = await says();
+  check("Turn off: the app hears it, and he shows them off with the way to turn them on", t.length === 1 && t[0].t === "push" && t[0].on === false && /Notifications: off\. Turn on/.test(s?.text ?? ""), JSON.stringify({ t, s }));
+  await page.tap('.says .link:has-text("Turn on")'); t = await told();
+  await say({ t: "push", push: "blocked" }); s = await says();
+  check("Turn on, but the device's settings block them: he says so, with nothing to press for it", t.length === 1 && t[0].on === true && /Notifications are off in the iPad's settings\. Privacy/.test(s?.text ?? "") && !s.buttons.some((b) => /Turn/.test(b)), JSON.stringify({ t, s }));
+  await page.tap('.says .foot button:has-text("Licences")'); t = await told();
+  check("Licences: the app is asked for its licence page", t.length === 1 && t[0].t === "licences", JSON.stringify(t));
+  await page.tap('.says .foot button:has-text("Privacy")'); t = await told();
+  check("Privacy opens brumm.club's privacy page", t.length === 1 && t[0].t === "open" && t[0].url === "https://brumm.club/privacy", JSON.stringify(t));
+  await page.tap("#rs-hey"); if (await says()) await page.tap("#rs-hey");
+  await page.tap("#rs-why");
+  check("in the app the ? panel has its ways to the page on brumm.club", await page.evaluate(() => /More on the page/.test(document.querySelector("#rs-explain").innerText) && /Why the primes/.test(document.querySelector("#rs-explain").innerText)));
+  check("the app of its own: nothing asked of brumm.club, no script error", asked.length === 0 && away().length === 0 && errors.length === 0, JSON.stringify({ asked: asked.map((a) => a.url), errors }));
+  await close();
+}
+{
+  // answered before: never asked again, on an iPhone the words name it
+  const { page, errors, close, say, told } = await ios({ width: 390, height: 760, state: { version: "1.0.0", app: true, push: "off" }, agent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148" });
+  await page.evaluate(() => { window.__say({ t: "now", hits: [[60, 0, 0.2]], notes: 1, playing: false, waits: false, tick: 0, wheel: -1 }); setTimeout(() => window.__say({ t: "now", hits: [], notes: 0, playing: false, waits: false, tick: 0, wheel: -1 }), 600); });
+  await page.waitForTimeout(4300);
+  const quiet = await page.evaluate(() => !document.querySelector(".says"));
+  await say({ t: "push", push: "blocked" }); await page.tap("#rs-hey");
+  check("after an answer he never asks again; blocked on an iPhone, he names the iPhone's settings", quiet && await page.evaluate(() => /Notifications are off in the iPhone's settings\./.test(document.querySelector(".says").innerText)) && !(await told()).some((m) => m.t === "push") && errors.length === 0);
+  await close();
+}
+{
+  // asked on a tap, before anything was played; No thanks
+  const { page, errors, close, told } = await ios({ width: 750, height: 260, state: { version: "1.0.0", app: true, push: "ask" } });
+  await page.tap("#rs-hey");
+  const l = await page.evaluate(look), has = await page.evaluate(() => /Want to hear when there is a new version/.test(document.querySelector(".says").innerText));
+  await told(); await page.tap('.says .choice button:has-text("No thanks")');
+  const t = await told();
+  await page.tap("#rs-hey");
+  check("tapped before anything was played, he asks then, whole in a phone's low room; No thanks: the app hears it, the bubble closes, and from then on he shows them off with the way to turn them on", has && l.bad.out.length === 0 && l.bad.small.length === 0 && t.length === 1 && t[0].t === "push" && t[0].on === false && await page.evaluate(() => /Notifications: off\. Turn on/.test(document.querySelector(".says").innerText) && !/Want to hear/.test(document.querySelector(".says").innerText)) && errors.length === 0, JSON.stringify({ has, bad: l.bad, t }));
   await close();
 }
 

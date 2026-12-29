@@ -106,6 +106,9 @@
   // inside the plugin: one channel to it, "rs". Nothing is told before the plugin has said how it is set (linked),
   // nor while its word is being put on the face (applying).
   const NATIVE = window.__JUCE__?.backend ?? null;
+  // IOS: the plugin on an iPad or iPhone (it puts data-ios on <html>, plugin/src/Editor.cpp). A host there gives the window
+  // whatever room it has, and fingers play it: the face is laid out for that room (fitIOS), nothing is asked of brumm.club.
+  const IOS = !!NATIVE && document.documentElement.hasAttribute("data-ios");
   let linked = false, applying = false;
   // A button that comes up over another window, or while this one is hidden, is not heard of: whatever is dragged or held
   // by hand ends at the first move without a button (a finger's end is always told), or when the page goes out of sight.
@@ -366,7 +369,7 @@
   }
   root.addEventListener("pointerover", (e) => { if (e.pointerType !== "mouse") return; const h = helpOf(e.target); if (h) status(h, "help"); else if (elStatus.classList.contains("help")) unhelp(); });
   $("#syn").addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") unhelp(); });
-  const touchy = () => !matchMedia("(hover:hover) and (pointer:fine)").matches;
+  const touchy = () => IOS || !matchMedia("(hover:hover) and (pointer:fine)").matches;
   let helpT = 0;
   const tapHelp = (text) => { if (!text || !touchy()) return; status(text, "help"); clearTimeout(helpT); helpT = setTimeout(unhelp, 3500); };
 
@@ -885,6 +888,14 @@
     tell({ t: "set", k: "shift", v: n });
   }
   const cycle = (arr, cur) => arr[(arr.findIndex((x) => x[0] === cur) + 1) % arr.length][0];
+  /** a tab shows its panel (IOS: one panel can belong to two tabs, and the face's rules read the tab from the root) */
+  function showTab(tab) {
+    S.tab = tab;
+    for (const t of root.querySelectorAll("[data-tab]")) t.setAttribute("aria-selected", String(t.dataset.tab === tab));
+    for (const p of root.querySelectorAll("[data-panel]")) p.classList.toggle("on", p.dataset.panel.split(" ").includes(tab));
+    if (IOS) { root.dataset.tab = tab; resize(); }
+    dirty = true;
+  }
 
   syn.addEventListener("click", (e) => {
     if (ctx && ctx.state !== "running") ctx.resume();
@@ -893,7 +904,7 @@
       if (b.dataset.groove !== S.groove) { allOff(); S.groove = b.dataset.groove; S.arpI = 0; S.preset = ""; presetView(); grooveView(); if (S.playing) restart(); }
       tapHelp(b.dataset.help); return;
     }
-    if (b.dataset.tab) { S.tab = b.dataset.tab; for (const t of root.querySelectorAll("[data-tab]")) t.setAttribute("aria-selected", String(t === b)); for (const p of root.querySelectorAll("[data-panel]")) p.classList.toggle("on", p.dataset.panel === S.tab); dirty = true; return; }
+    if (b.dataset.tab) { showTab(b.dataset.tab); return; }
     switch (b.id.slice(3)) {
       case "play": if (S.playing) stop(); else play(); break;
       case "change": {
@@ -996,6 +1007,8 @@
   const cv = $("#scr"), g = cv.getContext("2d");
   let W = 0, H = 0, lay = null, ruler = null, cur = null, curKey = "";
   let scale = 1, ratio = 1;                               // how large the plugin's window shows the face (NATIVE, fit); 1 on the web page
+  let FZ = 1;                                             // IOS: the screen's letters are never under about 10 points (fitIOS)
+  const fz = (px) => px * FZ;
   const css = getComputedStyle(root), col = (n) => css.getPropertyValue(n).trim();
   const C = { pear: col("--pear"), ice: col("--ice"), coral: col("--coral"), fg: col("--fg"), sub: col("--sub"), mute: col("--mute"), line: col("--line"), auto: col("--auto"), glass: col("--glass") };
   const FD = "'Bricolage Grotesque', system-ui, sans-serif";
@@ -1006,6 +1019,8 @@
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const pad = 12, rB = 44, zT = 54, zH = Math.round((H - zT) * 0.48), tT = zT + zH + 12;
     lay = { pad, rT: 8, rB, zT, zB: zT + zH, tT, tB: H - 8 };
+    // IOS: a screen lower than any the web page or a computer's window has: less air, the note's half no smaller than the voices'
+    if (IOS && H < 160) { const z = Math.max(0, Math.round((H - 47 - 13) * 0.5)); lay = { pad, rT: 5, rB: 41, zT: 47, zB: 47 + z, tT: 47 + z + 8, tB: H - 5 }; }
     ruler = null; dirty = true;
   }
   const rx = (h) => lay.pad + ((Math.log(h) - Math.log(H_MIN)) / (Math.log(H_MAX) - Math.log(H_MIN))) * (W - 2 * lay.pad);
@@ -1017,10 +1032,11 @@
     for (const z of zeros.zeta) { if (z > H_MAX) break; bins[Math.round(rx(z))]++; }
     return bins;
   }
+  const KNOBS = ["zeros", "env", "space"];                // the tabs that are a group of knobs: the screen lights their part
   function rr(x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
   const sounding = () => S.notes > 0 || S.held.size > 0 || (S.playing && !S.waits);
   function draw() {
-    const { pad, rT, rB, zT, zB, tT, tB } = lay, focus = getComputedStyle($(".tabs")).display === "none" ? "" : S.tab;
+    const { pad, rT, rB, zT, zB, tT, tB } = lay, focus = getComputedStyle($(".tabs")).display === "none" || !KNOBS.includes(S.tab) ? "" : S.tab;
     const dimLine = focus && focus !== "zeros" ? 0.55 : 1, dimVoices = focus && focus !== "zeros" ? 0.6 : 1, dimNote = focus === "zeros" ? 0.6 : 1;
     g.globalAlpha = 1; g.fillStyle = C.glass; g.fillRect(0, 0, W, H);
     const h = S.height, mx = rx(h);
@@ -1040,7 +1056,7 @@
     const names = ZONES.map((z) => z[2].toUpperCase()), GAP = 10;
     let ws;
     for (const px of [9.5, 8.5]) {
-      g.font = `800 ${px}px ${FD}`; ws = names.map((n) => g.measureText(n).width);
+      g.font = `800 ${fz(px)}px ${FD}`; ws = names.map((n) => g.measureText(n).width);
       if (ws.reduce((a, b) => a + b, 0) + GAP * (names.length - 1) <= W - 2 * pad) break;
     }
     g.textBaseline = "alphabetic"; g.textAlign = "center";
@@ -1057,7 +1073,7 @@
     g.fillStyle = "#000"; rr(mx - 5, rT - 3, 13, 30, 4); g.fill();
     g.fillStyle = auto ? C.auto : C.pear; g.strokeStyle = "#0b0e0c"; g.lineWidth = 2; rr(mx - 7, rT - 5, 13, 30, 4); g.fill(); g.stroke();
     g.fillStyle = "#0b0e0c"; for (const dy of [5, 10, 15]) g.fillRect(mx - 3, rT - 5 + dy + 2, 5, 1.5);
-    g.font = `800 11px ${FD}`; g.fillStyle = auto ? C.auto : C.pear; g.textAlign = mx > W - 80 ? "right" : "left";
+    g.font = `800 ${fz(11)}px ${FD}`; g.fillStyle = auto ? C.auto : C.pear; g.textAlign = mx > W - 80 ? "right" : "left";
     g.fillText(fmt(Math.round(h)), mx > W - 80 ? mx - 12 : mx + 12, rT + 16);
 
     // the voices of one note
@@ -1065,7 +1081,7 @@
     g.globalAlpha = dimVoices;
     g.fillStyle = "#18211a";
     for (const c of [1, 10, 100, 1200]) for (const s of [-1, 1]) g.fillRect(Math.round(cx(s * c)), zT + 12, 1, zB - zT - 12);
-    g.font = `700 9px ${FD}`; g.fillStyle = C.mute; g.textAlign = "center";
+    g.font = `700 ${fz(9)}px ${FD}`; g.fillStyle = C.mute; g.textAlign = "center";
     for (const [c, l] of [[10, "10 c"], [100, "100 c"], [1200, "1 oct"]]) g.fillText(l, cx(c), zT + 8);
     g.fillStyle = "#223026"; g.fillRect(pad, Math.round(y0), W - 2 * pad, 1);
     const showF = hz(S.show.midi), tau = nowA() - S.show.at, live = sounding() && tau >= 0 && tau < 30;
@@ -1087,8 +1103,8 @@
       bar(st.side, C.ice, -1, 257, P.late > 0.5 ? 1 - P.phase : 1);
     }
     g.fillStyle = C.fg; g.fillRect(Math.round(W / 2), zT + 10, 1.5, zB - zT - 10);
-    g.font = `800 9.5px ${FD}`; g.textAlign = "left"; g.fillStyle = C.pear; g.fillText("MIDDLE", pad, zT + 22);
-    g.fillStyle = C.ice; g.fillText("SIDES", pad, zB - 2);
+    g.font = `800 ${fz(9.5)}px ${FD}`; g.textAlign = "left";
+    if (zB - zT >= 36) { g.fillStyle = C.pear; g.fillText("MIDDLE", pad, zT + 22); g.fillStyle = C.ice; g.fillText("SIDES", pad, zB - 2); }      // IOS: on the lowest screen the two would lie on each other
 
     // the note as it plays: left above, right below, the room behind it
     const ty = (tT + tB) / 2, tA = (tB - tT) / 2 - 1, mode = showing(), win = mode.win;
@@ -1116,7 +1132,7 @@
       g.closePath(); g.fillStyle = C.pear; g.globalAlpha = dimNote * 0.5; g.fill(); g.globalAlpha = dimNote;
       g.strokeStyle = C.pear; g.lineWidth = 1.2; g.lineJoin = "round"; g.stroke();
       if (P.phase > 0.85) {
-        g.font = `800 10px ${FD}`; g.textAlign = "center";
+        g.font = `800 ${fz(10)}px ${FD}`; g.textAlign = "center";
         for (const n of [2, 3, 4, 5, 7]) {
           const t = (heightFor(h, showF) * Math.log(n)) / (TAU * showF); if (t >= win * 0.97 || tx(t) - tx(0) < 10) continue;
           const i = Math.round(t / dt); let l = 0, r = 0;
@@ -1135,7 +1151,7 @@
       if (live && tau < win) { g.fillStyle = C.fg; g.fillRect(Math.round(tx(tau)), tT - 2, 1.5, tB - tT + 4); }
     }
     g.globalAlpha = 1;
-    g.font = `800 9.5px ${FD}`; g.textAlign = "right";
+    g.font = `800 ${fz(9.5)}px ${FD}`; g.textAlign = "right";
     const lab = `${noteName(S.show.midi)} AS IT PLAYS`, cw = g.measureText(lab).width;
     g.fillStyle = "rgba(7,10,8,.85)"; g.fillRect(W - pad - cw - 5, tT - 1, cw + 9, 13);
     g.fillStyle = C.sub; g.fillText(lab, W - pad, tT + 9);
@@ -1247,6 +1263,83 @@
     root.style.setProperty("--scale", scale);
     resize();
   }
+  // ---------- IOS: the face in whatever room a host gives it ----------
+  // On an iPad or iPhone the room is the host's: a whole screen, half of one, a strip along the bottom, a phone upright or
+  // on its side. One picture scaled would be whole and far too small, so the face has six arrangements of the same parts
+  // (plugin/ui/index.html has their rules, by data-form on the root), each laid out in the room it gets and no smaller
+  // than fingers need. `s` is how much larger than drawn it is shown: at least 1, unless the room is smaller than any.
+  //   full    a large iPad: the computer's picture; more height goes to the screen and the keys
+  //   wide    lower than that: the screen beside what plays, the knobs under both
+  //   stack   narrow and high (Split View, Slide Over): the web page's phone layout, everything in view
+  //   phone   a phone upright: the name, the screen, Play and the presets; keys, groove and knobs behind tabs
+  //   strip   wide and low (a phone on its side, a host's strip): Play, the presets and the screen left, the tabs right
+  //   mini    the lowest (a phone's strip): Play and the presets, and the screen is a tab too
+  const ROOMS = [
+    // [form, least width, least height, largest s, the s it likes (of w, h), widest it is drawn]
+    ["full", 700, 681, 1.4, null, Infinity],
+    ["wide", 900, 540, 1.3, null, Infinity],
+    ["stack", 542, 782, 1.3, null, 622],                  // from 520 inside, the presets sit in the name's row
+    ["stack", 320, 870, 1.3, (w) => w / 390, 541],        // its keys high enough for + over − beside them
+    ["phone", 320, 540, 1.3, (w) => w / 390, 600],
+    ["phone", 375, 445, 1.3, (w) => w / 390, 600],        // too low for the name's row
+    ["strip", 720, 250, 1.3, (w, h) => h / 300, Infinity],
+    ["mini", 375, 250, 1.3, (w) => w / 390, Infinity],
+  ];
+  function room(w, h) {
+    // a room much wider than high is a strip's, whatever else would fit
+    const order = w >= 1.6 * h ? [...ROOMS].sort((a, b) => (b[0] === "strip") - (a[0] === "strip") || ROOMS.indexOf(a) - ROOMS.indexOf(b)) : ROOMS;
+    for (const [form, w0, h0, most, likes, widest] of order) {
+      if (form === "strip" && order !== ROOMS && Math.min(w / 700, h / 540) >= 1) continue;      // high enough for more than a strip
+      const top = Math.min(w / w0, h / h0, most); if (top < 1) continue;
+      const s = clamp(likes ? likes(w, h) : top, 1, top);
+      if (w / s <= widest + 0.5) return { form, s };
+    }
+    return { form: "mini", s: Math.min(w / 375, h / 250) };      // smaller than any arrangement: the lowest one, whole and small
+  }
+  const TABS = { stack: ["zeros", "env", "space"], phone: ["keys", "groove", "zeros", "env", "space"], strip: ["keys", "groove", "zeros", "env", "space"], mini: ["screen", "keys", "groove", "zeros", "env", "space"] };
+  let shown = "";
+  function fitIOS() {
+    const frame = root.parentElement, w = frame.clientWidth, h = frame.clientHeight; if (!w || !h) return;
+    const { form, s } = room(w, h), bw = w / s, bh = h / s, compact = form === "phone" || form === "strip" || form === "mini";
+    scale = s; FZ = clamp(10 / (8.5 * s), 1, 1.18);
+    root.style.width = `${bw}px`; root.style.height = `${bh}px`; root.style.transform = s === 1 ? "" : `scale(${s})`;
+    root.style.setProperty("--scale", s);
+    // the parts that are somewhere else in the small arrangements: Change chords by the chords, and what plays (but Play)
+    // a panel among the knobs' panels
+    const rest = $(".pd-rest"), change = $("#change");
+    if (compact && rest.parentElement !== $(".knobs")) { $(".knobs").insertBefore(rest, $(".grp")); $(".pd-chords").insertBefore(change, $("#hold")); }
+    if (!compact && rest.parentElement !== $(".pd")) { $(".pd").append(rest); $(".pd-top").append(change); }
+    // how the height is shared out (all in the face's own pixels)
+    const set = (k, v) => { if (v === null) delete root.dataset[k]; else root.dataset[k] = v; };
+    let whole = false, keys = 44, panel = 0;
+    if (form === "full") keys = clamp(44 + 0.3 * (bh - 681), 44, 132);
+    if (form === "stack") keys = bw >= 542 ? clamp(44 + 0.3 * (bh - 782), 44, 120) : clamp(84 + 0.3 * (bh - 870), 84, 120);
+    const head = form === "phone" && bh >= 540;
+    if (form === "phone") panel = clamp(0.44 * (bh - (head ? 263 : 195)), 110, 220);      // the screen's picture and the panel share what is left
+    if (form === "strip") { panel = bh - 82; whole = panel >= 256; }
+    if (form === "mini") panel = bh - 127;
+    set("form", form); set("compact", compact ? "" : null); set("head", head ? "" : null);
+    set("keys", compact ? (whole ? "whole" : "split") : null);
+    set("oct", (compact ? panel - (whole ? 150 : 50) >= 84 : form === "stack" && bw < 542) ? "stack" : null);      // room for + over − beside the keys
+    set("pbar", form === "stack" && bw >= 542 ? "head" : null);
+    set("plate", form === "strip" && bw >= 1000 ? "" : null);
+    set("narrow", bw < 360 ? "" : null);
+    root.style.setProperty("--keys-h", `${keys.toFixed(1)}px`); root.style.setProperty("--panel", `${panel.toFixed(1)}px`);
+    root.style.setProperty("--knob", `${clamp(0.42 * (panel - 70), 46, 72).toFixed(1)}px`);
+    // the tab: one this arrangement has, and when the arrangement changes, the one it opens with
+    const tabs = (TABS[form] ?? TABS.stack).filter((t) => t !== "groove" || !whole);
+    const tab = tabs.includes(S.tab) && (shown === form || form !== "mini") ? S.tab : tabs[0];
+    shown = form;
+    if (tab !== S.tab || root.dataset.tab !== tab) showTab(tab);
+    // where the ? panel may unfold: under the screen as far as the cabinet goes, or beside it over what is there
+    const scr = $("#screen"), beside = form === "strip" || form === "wide";
+    set("why", beside ? "beside" : null);
+    const over = beside ? (form === "strip" ? $(".knobs") : $(".pd")) : null;
+    root.style.setProperty("--why-max", `${Math.max(60, beside ? scr.offsetHeight : $("#syn").offsetHeight - scr.offsetTop - scr.offsetHeight - 22)}px`);
+    root.style.setProperty("--why-wide", `${over ? over.offsetWidth : 0}px`);
+    root.style.setProperty("--box-h", `${bh}px`);
+    resize(); placeSays();
+  }
   /** the corner that resizes the window: it tells the plugin how many times as wide as when it was grabbed, and double-clicked, back to normal */
   function gripCorner() {
     const grip = document.createElement("div"); let from = null, by = 1, frame = 0;
@@ -1300,14 +1393,14 @@
   const waiting = () => allIn(known).filter((m) => times(m) === OFTEN);
   /** the player closed a message once more, or (seen) clicked its link or looked it up: the plugin keeps that */
   function put(m, seen = false) {
-    if (m === ME || m === MORE || times(m) === SEEN) return;
+    if (m.id[0] === "@" || times(m) === SEEN) return;       // his own lines are no messages
     closed.set(m.id, seen ? SEEN : Math.min(times(m) + 1, OFTEN)); hush = true; tell({ t: "gone", id: m.id, seen }); count();
   }
   /** the number Mika wears */
   function count() {
     const n = waiting().length, hey = $("#hey"); if (!hey) return;
     if (n) hey.dataset.n = n; else delete hey.dataset.n;
-    hey.setAttribute("aria-label", `${n ? `${n} new. ` : ""}News, Write to Daniel, and the version`);
+    hey.setAttribute("aria-label", IOS ? (app ? "Write to Daniel, brumm.club, notifications, and the version" : "Write to Daniel, and the version") : `${n ? `${n} new. ` : ""}News, Write to Daniel, and the version`);
   }
   async function askClub() {
     const stop = new AbortController(), t = setTimeout(() => stop.abort(), 4000);
@@ -1326,9 +1419,22 @@
   const ME = { id: "@me", say: "Something broken, or something you like?", link: "Write to Daniel", url: `${HOME}#write` };
   const MORE = { id: "@more", say: "Find more free synths and tools at", link: "brumm.club", url: "https://brumm.club/" };
   let clicked = false, latest = null;
+  // IOS: nothing is asked of brumm.club (the App Store brings a new version). Inside a host his window may carry no
+  // promotion (Apple's terms for extensions): there he says how to write to Daniel, and the version. In the app of its
+  // own (the plugin says `app`) also where more is, and there notifications are agreed to: he asks once, when something
+  // has been played and it is quiet, or when he is tapped; an answer is kept by the app (`push`: ask, on, off, or blocked
+  // by the device's settings), and a tap on him shows it and the way to change it, Privacy and Licences.
+  let app = false, push = "", pushSaid = false;
+  const DEVICE = /iPhone|iPod/.test(navigator.userAgent) ? "iPhone" : "iPad";
+  const pushTo = (on) => { tell({ t: "push", on }); if (!on) { push = "off"; clicked = false; report(null); } else { latest = null; clicked = true; answer(true); } };
+  const pushLine = () => (push === "ask" ? { id: "@push:ask", say: "Want to hear when there is a new version or another free instrument? I'll send you a note. brumm.club", choice: [["Yes, tell me", () => pushTo(true)], ["No thanks", () => pushTo(false)]] }
+    : push === "on" ? { id: "@push:on", say: "Notifications: on.", link: "Turn off", act: () => tell({ t: "push", on: false }) }
+    : push === "off" ? { id: "@push:off", say: "Notifications: off.", link: "Turn on", act: () => tell({ t: "push", on: true }) }
+    : push === "blocked" ? { id: "@push:blocked", say: `Notifications are off in the ${DEVICE}'s settings.` } : null);
+  const lines = () => (IOS ? (app ? [ME, MORE, pushLine()].filter(Boolean) : [ME]) : [...allIn(known), ME, MORE]);
   const answer = (on) => {
     if (on && !clicked) { if (latest) put(latest); latest = null; for (const m of waiting()) put(m, true); }
-    clicked = on; bubble(on ? [...allIn(known), ME, MORE] : latest ? [latest] : []);
+    clicked = on; bubble(on ? lines() : latest ? [latest] : []);
   };
   const report = (m) => { latest = m; answer(clicked); };
   /** one message, or all he has to say when clicked, the version at the end */
@@ -1338,21 +1444,39 @@
     saying = words;
     root.querySelector(".says")?.remove();
     if (!all.length) return;
-    const says = make("div", { className: clicked ? "says all" : all[0].say.length + all[0].link.length > 66 ? "says long" : "says" }), box = make("div");
+    const says = make("div", { className: clicked ? "says all" : all[0].say.length + (all[0].link ?? "").length > 66 ? "says long" : "says" }), box = make("div");
     says.setAttribute("role", "status");
     for (const m of all) {
-      const p = make("p"), link = make("button", { type: "button", className: "link", textContent: m.link });
-      link.addEventListener("click", () => { tell({ t: "open", url: m.url }); put(m, true); clicked = false; report(null); });
-      if (m === all[0]) {
+      const p = make("p"), link = make("button", { type: "button", className: "link", textContent: m.link ?? "" });
+      link.addEventListener("click", () => { if (m.act) { m.act(); return; } tell({ t: "open", url: m.url }); put(m, true); clicked = false; report(null); });
+      if (m === all[0] && !IOS) {                             // IOS: a tap beside it closes it
         const x = make("button", { type: "button", className: "x", innerHTML: `<svg viewBox="0 0 10 10" aria-hidden="true"><path d="m1.5 1.5 7 7m0-7-7 7"/></svg>` });
         x.setAttribute("aria-label", "Close"); x.addEventListener("click", () => { if (!clicked) { put(m); latest = null; } answer(false); }); p.append(x);
       }
-      p.append(m.say, " ", link); box.append(p);
+      p.append(m.say); if (m.link) p.append(" ", link);
+      if (m.choice) {                                         // a question with two answers of the same weight
+        const row = make("div", { className: "choice" });
+        for (const [text, act] of m.choice) { const b = make("button", { type: "button", textContent: text }); b.addEventListener("click", act); row.append(b); }
+        p.append(row);
+      }
+      box.append(p);
     }
+    if (clicked && IOS && app) { const foot = make("p", { className: "foot" }); foot.append(opens("Privacy", "https://brumm.club/privacy"), make("button", { type: "button", textContent: "Licences", onclick: () => tell({ t: "licences" }) })); box.append(foot); }
     if (clicked) box.lastChild.append(make("span", { id: "rs-version", textContent: version }));
     says.append(box); $(".tools").append(says);
+    if (IOS) placeSays();
+  }
+  /** IOS: what he says stays inside the cabinet: as wide as there is room to his left, not above its top (the tail stays
+   *  at his mouth), not below its bottom; again when the room changes */
+  function placeSays() {
+    const says = root.querySelector(".says"); if (!says) return;
+    const t = $(".tools").getBoundingClientRect(), r = root.getBoundingClientRect(), up = clamp((t.top - r.top) / scale - 4, 0, 12);
+    says.style.setProperty("--says-wide", `${Math.max(150, (t.right - r.left) / scale - 8)}px`);
+    says.style.top = `${-up}px`; says.style.setProperty("--tail", `${17 + up}px`);
+    says.style.setProperty("--says-max", `${Math.max(120, root.offsetHeight - (says.getBoundingClientRect().top - r.top) / scale - 8)}px`);
   }
   async function heardNews({ ask, text, gone }, opened) {
+    if (IOS) return;
     const was = latest && times(latest);
     for (const s of Array.isArray(gone) ? gone : []) { const [, id, n] = /^([\w.-]{1,60})(?::([123]))?$/.exec(s) ?? []; if (id) closed.set(id, Math.max(closed.get(id) ?? 0, n ? +n : SEEN)); }
     if (text) known = text;
@@ -1367,20 +1491,51 @@
   const opens = (text, url) => { const b = Object.assign(document.createElement("button"), { type: "button", textContent: text }); b.addEventListener("click", () => tell({ t: "open", url })); return b; };
   function windowUp() {
     const hey = Object.assign(document.createElement("button"), { type: "button", id: "rs-hey" });
-    hey.dataset.help = "Click Mika for what is new, to write to Daniel, and for more free synths and tools.";
+    if (!IOS) hey.dataset.help = "Click Mika for what is new, to write to Daniel, and for more free synths and tools.";
     hey.addEventListener("click", () => answer(!clicked));
     hey.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") hop(); });
-    window.addEventListener("pointerdown", (e) => { if (clicked && !e.target.closest?.(".says, #rs-hey")) answer(false); }, true);
+    window.addEventListener("pointerdown", (e) => { if (e.target.closest?.(".says, #rs-hey")) return; if (clicked) answer(false); else if (IOS && latest) report(null); }, true);
     mika.removeAttribute("aria-hidden"); mika.append(hey); count();
     const asks = document.createElement("p");
-    asks.append("When its window opens, the plugin asks brumm.club whether there is a new version or news. It sends nothing about you or your music. ", opens("Privacy", "https://brumm.club/privacy#plugin-news"), ". Something broken, or something you like? ", opens("Write to Daniel", ME.url)); $("#explain").append(asks);
-    gripCorner();
+    if (IOS) asks.append("Something broken, or something you like? ", opens("Write to Daniel", ME.url));
+    else asks.append("When its window opens, the plugin asks brumm.club whether there is a new version or news. It sends nothing about you or your music. ", opens("Privacy", "https://brumm.club/privacy#plugin-news"), ". Something broken, or something you like? ", opens("Write to Daniel", ME.url));
+    $("#explain").append(asks);
     setTimeout(uninvite, 10000);                            // whoever plays a clip never presses Play: it does not call for good (fromPlugin ends it sooner)
-    fit(); window.addEventListener("resize", fit);
+    if (IOS) {
+      // the host owns the size: no corner. The room is the window's box inside the safe areas, also when only those move.
+      fitIOS(); window.addEventListener("resize", fitIOS); new ResizeObserver(fitIOS).observe(root.parentElement);
+      if (document.fonts) document.fonts.ready.then(fitIOS);
+      // A browser makes no click of a tap while another finger is down, so with a key held nothing else would answer:
+      // the face makes that click (Play, a tab, an arrow, + and −), and should the browser make one after all, drops it.
+      const down = new Map(); let made = null, madeAt = 0;
+      window.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch") down.set(e.pointerId, { b: e.target.closest?.("button"), x: e.clientX, y: e.clientY, alone: !down.size }); }, true);
+      const up = (e) => {
+        const d = down.get(e.pointerId); if (!d) return;
+        down.delete(e.pointerId);
+        if (e.type !== "pointerup" || !d.b || (d.alone && !down.size) || d.b.disabled || d.b.matches("[data-key], [data-chord]") || !root.contains(d.b)) return;
+        if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) return;
+        made = d.b; madeAt = performance.now(); d.b.click();
+      };
+      window.addEventListener("pointerup", up, true); window.addEventListener("pointercancel", up, true);
+      window.addEventListener("click", (e) => { if (e.isTrusted && made && performance.now() - madeAt < 600 && made.contains(e.target)) { e.stopPropagation(); e.preventDefault(); } }, true);
+      // he asks about notifications once a visit: something was played, and nothing sounds or is touched for a while
+      let played = false, quiet = 0;
+      window.addEventListener("pointerdown", () => { quiet = performance.now(); }, true);
+      setInterval(() => {
+        if (sounding()) { played = true; quiet = performance.now(); }
+        if (app && push === "ask" && !pushSaid && played && !clicked && performance.now() - quiet > 3000) { pushSaid = true; report(pushLine()); }
+      }, 250);
+    } else { gripCorner(); fit(); window.addEventListener("resize", fit); }
     // focus, keys and wheels find nothing to scroll (plugin/ui/index.html); whatever still does is put back
     window.addEventListener("scroll", (e) => { const el = e.target === document ? document.scrollingElement : e.target; if (el && !el.matches(".explain, .sheet > div") && (el.scrollLeft || el.scrollTop)) el.scrollTo(0, 0); }, true);
     NATIVE.addEventListener("rs", (m) => {
       if (m.t === "state") version = String(m.version ?? "");
+      if (IOS && (m.t === "state" || m.t === "push")) {
+        if (m.t === "state") { app = m.app === true; for (const [p, el] of onThePage) { if (app) p.append(el); else el.remove(); } }
+        push = app && ["ask", "on", "off", "blocked"].includes(m.push) ? m.push : "";
+        if (latest?.id === "@push:ask" && push !== "ask") latest = null;
+        count(); answer(clicked);
+      }
       if (m.news) heardNews(m.news, m.t === "state");
     });
   }
@@ -1412,7 +1567,7 @@
     const lit = new Set(S.lit.filter((x) => x.on <= now).map((x) => x.midi));
     for (const b of root.querySelectorAll("[data-key]")) { const on = lit.has(S.octave + +b.dataset.key); if (b.classList.contains("auto") !== on) b.classList.toggle("auto", on); }
     if (S.auto && performance.now() > S.auto) { S.auto = 0; knobView("height"); dirty = true; }
-    if (lay && (dirty || sounding())) { draw(); dirty = false; }
+    if (lay && W && (dirty || sounding())) { draw(); dirty = false; }      // W is 0 while the screen is behind a tab (IOS)
     requestAnimationFrame(frame);
   }
 
@@ -1509,9 +1664,18 @@
   preset(PRESETS[0].id, false);
   status("Press Play, or flip through the presets.", "", true);
   // the ? panel links into the page around the synth on brumm.club; away from it, and in the plugin, they lead there
+  const onThePage = [];                                   // IOS: these lead to brumm.club, so inside a host they are not there (windowUp)
   for (const a of root.querySelectorAll('a[href^="#"]')) {
-    if (NATIVE) a.replaceWith(opens(a.textContent, HOME + a.getAttribute("href")));
+    if (IOS) { const more = document.createElement("span"); more.append(" ", opens(a.textContent, HOME + a.getAttribute("href"))); onThePage.push([a.parentElement, more]); a.remove(); }
+    else if (NATIVE) a.replaceWith(opens(a.textContent, HOME + a.getAttribute("href")));
     else if (!document.getElementById(a.getAttribute("href").slice(1))) { a.href = HOME + a.getAttribute("href"); a.target = "_blank"; a.rel = "noopener"; }
+  }
+  if (IOS) {
+    // what plays, but Play itself, is one part that the small arrangements show as a panel behind the tabs Keys and Groove;
+    // and on the lowest the screen is a tab too (fitIOS)
+    const rest = Object.assign(document.createElement("div"), { className: "pd-rest" });
+    rest.dataset.panel = "keys groove"; rest.append($("#groove"), $("#arp"), $(".pd-chords"), $(".kb")); $(".pd").append(rest);
+    $(".tabs").insertAdjacentHTML("afterbegin", `<button type="button" role="tab" data-tab="screen" aria-selected="false">Screen</button><button type="button" role="tab" data-tab="keys" aria-selected="false">Keys</button><button type="button" role="tab" data-tab="groove" aria-selected="false">Groove</button>`);
   }
   if (NATIVE) {
     // no MIDI or WAV button: the host has both
