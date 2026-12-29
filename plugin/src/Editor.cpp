@@ -6,6 +6,8 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 
 #if JUCE_IOS
+ #include "../ios/Ios.h"
+
  #include <os/log.h>
 #endif
 
@@ -27,6 +29,8 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         setResizeLimits(240, 160, 4096, 4096);
         trace("editor");
         setSize(WIDE, HIGH);
+        if (Push::inApp != nullptr)
+            Push::inApp->told = [this] { tellPush(); };
 #else
         // The size is the player's: the corner in the page (a web view lies over JUCE's own) or a host that resizes the
         // window itself, always in one shape. The page scales the face to whatever comes out (riemann-synth.js, fit).
@@ -46,6 +50,10 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
     ~Face() override
     {
         stopTimer();
+#if JUCE_IOS
+        if (Push::inApp != nullptr)
+            Push::inApp->told = nullptr;
+#endif
         for (auto &id : grabbed)
             if (auto *q = synth.params.getParameter(id))
                 q->endChangeGesture();
@@ -157,6 +165,18 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
 
     /** moments the test host reads back from the system log */
     static void trace(const juce::String &what) { os_log(OS_LOG_DEFAULT, "RIEMANN-AUV3 %{public}s", what.toRawUTF8()); }
+
+    /** where the player stands with news by notification (plugin/ios/Ios.h); in a host there is none */
+    static juce::String push() { return Push::inApp != nullptr ? Push::inApp->now() : "off"; }
+    void tellPush()
+    {
+        if (!ready)
+            return;
+        auto *m = new juce::DynamicObject();
+        m->setProperty("t", "push");
+        m->setProperty("push", push());
+        tell(m);
+    }
 #endif
 
     void tell(juce::DynamicObject *m) { web.emitEventIfBrowserIsVisible("rs", juce::var(m)); }
@@ -180,6 +200,11 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         m->setProperty("build", RIEMANN_BUILD);
         m->setProperty("version", JucePlugin_VersionString);
         m->setProperty("news", news());
+#if JUCE_IOS
+        m->setProperty("app", Push::inApp != nullptr); // the app of its own, or a plugin in a host
+        m->setProperty("push", push());
+        trace("state app " + juce::String(Push::inApp != nullptr ? "true" : "false") + " push " + push());
+#endif
         tell(m);
         shown = synth.positions();
         saidAway = putAways;
@@ -204,7 +229,11 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         for (auto &id : remembered.gone())
             gone.add(id);
         auto *m = new juce::DynamicObject();
+#if JUCE_IOS
+        m->setProperty("ask", false); // Apple allows a plugin no news in its window, and the app has its own way (Push)
+#else
         m->setProperty("ask", last.old());
+#endif
         m->setProperty("text", last.text());
         m->setProperty("gone", gone);
         return juce::var(m);
@@ -246,6 +275,15 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
             if (const juce::String url = m["url"].toString(); Settings::mayOpen(url))
                 juce::URL(url).launchInDefaultBrowser();
         }
+#if JUCE_IOS
+        else if (t == "push")
+        {
+            if (Push::inApp != nullptr)
+                Push::inApp->want(bool(m["on"]));
+        }
+        else if (t == "licences")
+            showLicences(*this);
+#endif
         else
             return false;
         return true;

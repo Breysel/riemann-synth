@@ -78,6 +78,8 @@ final class PlayTests: XCTestCase {
             meter each second after: \(levels.joined(separator: " | "))
 
             """)
+        let heard = levels.compactMap { Double($0.components(separatedBy: " ").dropFirst().first ?? "") }.max() ?? -120
+        XCTAssertGreaterThan(heard, -40, "no sound after a tap on Play")
     }
 
     func test2Sideways() throws {

@@ -8,9 +8,11 @@ cmake_minimum_required(VERSION 3.22)
 
 # The window is the system's WebKit drawing a page that needs Safari 16 (CSS container queries): macOS 13 has it, macOS
 # 11 and 12 once Safari is updated. On Catalina the face would not lay out, so the plugin does not claim to run there.
-# iOS (branch ios-auv3-try, an experiment): the same page needs Safari 16's WebKit, so iOS 16.
+# iPad and iPhone (branch ios-auv3-try): the same page needs Safari 16's WebKit, so iOS 16.
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   set(CMAKE_OSX_DEPLOYMENT_TARGET "16.0" CACHE STRING "Oldest iOS the plugin runs on")
+  # what nothing calls is not in the app: JUCE's Bluetooth dialogue, for one, which Apple would ask a reason for
+  set(CMAKE_XCODE_ATTRIBUTE_DEAD_CODE_STRIPPING YES)
 else()
   set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS the plugin runs on")
 endif()
@@ -66,6 +68,8 @@ add_subdirectory(libs/JUCE EXCLUDE_FROM_ALL)
 # channels, and one that takes every other controller and does nothing. (JUCE's switch for all this would take the
 # pitch wheel, the modulation wheel and the pedal away.) They keep the ids JUCE gave them on channel 1.
 # JUCE itself stays as it is: the one file with that code is copied into the build, changed there, and built instead.
+# (There is no VST3 on an iPad, and JUCE has no target for one there.)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
 set(vst3_client "${CMAKE_CURRENT_SOURCE_DIR}/libs/JUCE/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3")
 set(vst3_ours "${CMAKE_CURRENT_BINARY_DIR}/vst3-client/juce_audio_plugin_client_VST3")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vst3_client}.cpp")
@@ -136,6 +140,7 @@ if(swapped STREQUAL sources)
   message(FATAL_ERROR "JUCE no longer builds its VST3 wrapper from ${vst3_client}.cpp: CMakeLists.txt has to find where its source is now.")
 endif()
 set_target_properties(juce_audio_plugin_client_VST3 PROPERTIES INTERFACE_SOURCES "${swapped}")
+endif()
 
 set(FORMATS VST3)
 if(APPLE)
@@ -144,11 +149,33 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND FORMATS Standalone) # for the checks; not shipped
 endif()
-# iOS: an AUv3 extension inside an app (JUCE's Standalone, which embeds the extension). Needs the Xcode generator.
+# iPad and iPhone: an AUv3 extension inside an app (JUCE's Standalone, which embeds the extension). Needs the Xcode
+# generator. What is only for them lies in plugin/ios/.
+#
+# JUCE's licence: on a desktop it is used under the AGPL-3.0 (THIRD_PARTY_NOTICES.md), on iOS under the JUCE 8 End User
+# Licence Agreement, free of charge (Starter tier). The App Store's rules don't go with the GPL and the AGPL, so the app
+# is not passed on under either: it carries its own licence text (plugin/ios/Licences.txt.in) and neither LICENSE nor
+# THIRD_PARTY_NOTICES.md. JUCE 8 has no build flag for this; its splash screen is gone.
 set(IOS_ARGS "")
+set(COPYRIGHT "Copyright (C) 2026 Daniel Breyer. GPL-3.0-or-later, with JUCE under AGPL-3.0")
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set(COPYRIGHT "Copyright (C) 2026 Daniel Breyer")
+  set(RIEMANN_IOS_BUILD "1" CACHE STRING "The build number: every upload to Apple needs a higher one than the last")
+  set(RIEMANN_PUSH_ENV "sandbox" CACHE STRING "Whose device tokens these are: production (TestFlight, App Store) or sandbox")
+  set(ios_dir "${CMAKE_CURRENT_SOURCE_DIR}/plugin/ios")
   set(FORMATS Standalone AUv3)
-  list(APPEND IOS_ARGS TARGETED_DEVICE_FAMILY "1,2") # iPhone and iPad
+  list(APPEND IOS_ARGS
+    TARGETED_DEVICE_FAMILY "1,2" # iPhone and iPad
+    BUILD_VERSION "${RIEMANN_IOS_BUILD}"
+    CUSTOM_XCASSETS_FOLDER "${ios_dir}/Images.xcassets" # the icon (scripts/ios-icon.mjs)
+    LAUNCH_STORYBOARD_FILE "${ios_dir}/LaunchScreen.storyboard"
+    STATUS_BAR_HIDDEN TRUE
+    IPHONE_SCREEN_ORIENTATIONS UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+    # an iPad app that shares the screen with others must turn all four ways, or Apple refuses it
+    IPAD_SCREEN_ORIENTATIONS UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+    # No encryption that Apple needs papers for: the app does ordinary HTTPS with the system's own code (the
+    # device's token for notifications, to brumm.club) and nothing else.
+    PLIST_TO_MERGE "<plist version=\"1.0\"><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>")
 endif()
 
 # the face is a web page: WKWebView on a Mac, WebView2 on Windows
@@ -169,7 +196,7 @@ juce_add_plugin(RiemannSynth
   PRODUCT_NAME "Riemann Synth"
   COMPANY_NAME "Daniel Breyer"
   COMPANY_WEBSITE "https://brumm.club"
-  COMPANY_COPYRIGHT "Copyright (C) 2026 Daniel Breyer. GPL-3.0-or-later, with JUCE under AGPL-3.0"
+  COMPANY_COPYRIGHT "${COPYRIGHT}"
   BUNDLE_ID "club.brumm.riemann-synth"
   PLUGIN_MANUFACTURER_CODE Brsl
   PLUGIN_CODE Rsyn
@@ -227,7 +254,7 @@ target_link_libraries(RiemannSynth
 # The licences travel inside the plugin: ours, and the notices of everything built into it (THIRD_PARTY_NOTICES.md).
 # Copied into each bundle's Resources as it is built, so before anything signs it.
 foreach(fmt ${FORMATS})
-  if(TARGET RiemannSynth_${fmt} AND NOT fmt STREQUAL "Standalone" AND NOT fmt STREQUAL "AUv3") # iOS: not yet
+  if(TARGET RiemannSynth_${fmt} AND NOT fmt STREQUAL "Standalone" AND NOT fmt STREQUAL "AUv3") # iPad and iPhone: below
     if(fmt STREQUAL "AU")
       set(ext component)
     else()
@@ -242,8 +269,30 @@ foreach(fmt ${FORMATS})
   endif()
 endforeach()
 
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS") # the experiment builds only the app and its extension
-  return()
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  target_sources(RiemannSynth PRIVATE "${ios_dir}/Licences.mm")
+  # The app of its own: the synth full screen, and news by notification (App.mm). Only the app may have those, so only it
+  # has the entitlement; its `development` becomes `production` when Xcode exports it for the App Store.
+  target_sources(RiemannSynth_Standalone PRIVATE "${ios_dir}/App.mm")
+  target_compile_definitions(RiemannSynth_Standalone PRIVATE
+    JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1
+    RIEMANN_PUSH_ENV="${RIEMANN_PUSH_ENV}")
+  target_link_libraries(RiemannSynth_Standalone PRIVATE "-framework UserNotifications")
+  set_target_properties(RiemannSynth_Standalone PROPERTIES XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${ios_dir}/App.entitlements")
+
+  # In both: the licences of what they are built from, and what Apple wants declared about data and system calls
+  file(READ licenses/OFL-1.1-BricolageGrotesque.txt BRICOLAGE)
+  file(READ licenses/OFL-1.1-Figtree.txt FIGTREE)
+  file(READ licenses/HarfBuzz-COPYING.txt HARFBUZZ)
+  file(READ licenses/Apache-2.0.txt APACHE)
+  configure_file("${ios_dir}/Licences.txt.in" Licences.txt @ONLY)
+  foreach(fmt Standalone AUv3)
+    add_custom_command(TARGET RiemannSynth_${fmt} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_BINARY_DIR}/Licences.txt" "$<TARGET_BUNDLE_CONTENT_DIR:RiemannSynth_${fmt}>/Licences.txt"
+      COMMAND ${CMAKE_COMMAND} -E copy "${ios_dir}/${fmt}.xcprivacy" "$<TARGET_BUNDLE_CONTENT_DIR:RiemannSynth_${fmt}>/PrivacyInfo.xcprivacy"
+      VERBATIM)
+  endforeach()
+  return() # no tests: those run on a desktop
 endif()
 
 # the plugin's own code driven without a host: programs, state, MIDI, and a preset against the plain renderer

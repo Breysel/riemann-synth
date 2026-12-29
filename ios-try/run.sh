@@ -1,6 +1,6 @@
 #!/bin/bash
-# The iOS experiment's runs (branch ios-auv3-try), on a GitHub macOS runner: the app and the plugin inside it, in an
-# iPad and an iPhone simulator. Pictures, timings, memory and the system's complaints go to OUT.
+# The app and the plugin inside it in an iPad and an iPhone simulator, on a throwaway GitHub Mac (club.sh changes its
+# network). Pictures, timings, memory and the system's complaints go to OUT; exits 1 if a test failed.
 #
 #   ios-try/run.sh <Riemann Synth.app> <RiemannHost.app> <RiemannHost.xcodeproj> <host derived data> <out>
 set -uo pipefail
@@ -10,6 +10,9 @@ OUT=$(cd "$OUT" && pwd)
 HERE=$(cd "$(dirname "$0")" && pwd)
 SYNTH_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
 HOST_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$HOST/Info.plist")
+FAILED=()
+# before anything here opens the synth: brumm.club is our stand-in, or nothing runs
+ROOT_CERT=$("$HERE/club.sh" "$OUT") || exit 1
 
 say() { echo "== $(date +%H:%M:%S) $*"; }
 limit() { perl -e 'alarm shift; exec @ARGV' "$@"; } # seconds, command: no step may hang the run
@@ -30,6 +33,27 @@ mem() {
     grep -E "Footprint:" "$OUT/.footprint" | sed 's/ *(16384 bytes per page)//'
   } >>"$OUT/$NAME-memory.txt"
 }
+ui_test() { # name of the log, test
+  say "$NAME: $2"
+  TEST_RUNNER_RIEMANN_OUT="$OUT" limit 1500 xcodebuild test-without-building \
+    -project "$PROJ" -scheme RiemannHost -destination "id=$UDID" -derivedDataPath "$DD" -only-testing:"RiemannHostUITests/$2" \
+    -resultBundlePath "$OUT/../$NAME-$1.xcresult" >"$OUT/$NAME-$1.log" 2>&1 || FAILED+=("$NAME $2")
+  grep -E "Test Case.*(passed|failed|skipped)|error:" "$OUT/$NAME-$1.log" | head -20
+}
+fresh() { # the app on a device that never saw it
+  limit 60 xcrun simctl terminate "$UDID" "$SYNTH_ID" >/dev/null 2>&1
+  limit 60 xcrun simctl uninstall "$UDID" "$SYNTH_ID"
+  limit 120 xcrun simctl install "$UDID" "$APP" || FAILED+=("$NAME: the app did not install")
+  sleep 3
+}
+notifier() { # sends the notification a test wrote down (AppTests, notify.json)
+  while sleep 0.5; do
+    [ -f "$OUT/notify.json" ] || continue
+    sleep 0.2
+    limit 30 xcrun simctl push "$UDID" "$SYNTH_ID" "$OUT/notify.json" >>"$OUT/$NAME-notified.txt" 2>&1
+    rm -f "$OUT/notify.json"
+  done
+}
 host() { # picture name, then the host's arguments
   local pic=$1
   shift
@@ -43,6 +67,7 @@ host() { # picture name, then the host's arguments
     sleep 10
   else
     say "$pic: no view after a minute"
+    FAILED+=("$pic: the plugin's window never came up")
   fi
   mem "$pic: with its view on screen"
   shot "$pic"
@@ -55,6 +80,7 @@ run_device() { # ipad|iphone, udid
   say "$NAME: $(xcrun simctl list devices | grep "$UDID" | sed 's/^ *//')"
   limit 120 xcrun simctl boot "$UDID"
   limit 300 xcrun simctl bootstatus "$UDID" -b >/dev/null || say "$NAME did not finish booting"
+  limit 60 xcrun simctl keychain "$UDID" add-root-cert "$ROOT_CERT" || say "$NAME does not take the stand-in's certificate"
   # the system log, as it happens: the two programs' own marks, and the plugin's and the web view's errors
   xcrun simctl spawn "$UDID" log stream --style compact --level default \
     --predicate 'eventMessage CONTAINS "RIEMANN"' >"$OUT/$NAME-trace.txt" 2>&1 &
@@ -63,9 +89,11 @@ run_device() { # ipad|iphone, udid
     '(process == "Riemann Synth" OR process BEGINSWITH "com.apple.WebKit") AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "sandbox" OR eventMessage CONTAINS[c] "entitle") AND NOT (eventMessage CONTAINS "IOSurfaceQueryTransactionList")' \
     >"$OUT/$NAME-problems.txt" 2>&1 &
   local problems=$!
+  notifier &
+  local notify=$!
   sleep 2
-  limit 120 xcrun simctl install "$UDID" "$APP" || say "the app did not install"
-  limit 120 xcrun simctl install "$UDID" "$HOST" || say "the host did not install"
+  fresh
+  limit 120 xcrun simctl install "$UDID" "$HOST" || FAILED+=("$NAME: the host did not install")
   sleep 3
 
   # the app on its own: a web view in an app
@@ -81,16 +109,17 @@ run_device() { # ipad|iphone, udid
   host "$NAME-full-portrait-again" -layout full -viewDelay 6
   [[ $NAME == iphone ]] && host "$NAME-strip-portrait" -layout strip -viewDelay 2
 
-  # a finger on Play, and the iPad turned sideways, through Apple's UI testing
-  say "$NAME: UI test"
-  TEST_RUNNER_RIEMANN_OUT="$OUT" limit 900 xcodebuild test-without-building \
-    -project "$PROJ" -scheme RiemannHost -destination "id=$UDID" -derivedDataPath "$DD" \
-    -resultBundlePath "$OUT/../$NAME-uitest.xcresult" >"$OUT/$NAME-uitest.log" 2>&1
-  say "$NAME: UI test exit $?"
-  grep -E "Test Case|error:|skipped" "$OUT/$NAME-uitest.log" | head -20
+  # a finger on Play, and the iPad turned sideways, in the host; then the app of its own (AppTests), each on a device
+  # that never saw it
+  ui_test uitest PlayTests
   cat "$OUT/$NAME-play.txt" 2>/dev/null
+  for test in testSynth testYes testBlocked; do
+    fresh
+    ui_test "$test" "AppTests/$test"
+  done
+  grep -q "RIEMANN-AUV3 state app false push off" "$OUT/$NAME-trace.txt" || FAILED+=("$NAME: the window in the host does not know that it is in one")
 
-  kill $trace $problems 2>/dev/null
+  kill $trace $problems $notify 2>/dev/null
   python3 -I "$HERE/timing.py" "$OUT/$NAME-trace.txt" >"$OUT/$NAME-timing.txt" 2>&1
   cat "$OUT/$NAME-timing.txt" "$OUT/$NAME-memory.txt"
   say "$NAME: $(wc -l <"$OUT/$NAME-problems.txt") lines of errors and sandbox messages from the plugin and its web view"
@@ -108,7 +137,7 @@ def pick(names, kind):
             if x["name"] == n: return x["udid"]
     for x in devs:
         if x["name"].startswith(kind): return x["udid"]
-print(pick(["iPad Air 11-inch (M3)", "iPad Air 11-inch (M2)", "iPad Pro 11-inch (M4)", "iPad (A16)"], "iPad"),
+print(pick(["iPad Air 11-inch (M4)", "iPad Air 11-inch (M3)", "iPad Air 11-inch (M2)", "iPad Pro 11-inch (M4)", "iPad (A16)"], "iPad"),
       pick(["iPhone 17", "iPhone 16", "iPhone 16e", "iPhone 15"], "iPhone"))
 EOF
 )
@@ -117,3 +146,7 @@ run_device iphone "$IPHONE"
 run_device ipad "$IPAD"
 rm -f "$OUT/.footprint"
 ls -la "$OUT"
+grep -q riemann-synth.json "$OUT/club.txt" && FAILED+=("brumm.club was asked for news")
+[ ${#FAILED[@]} -eq 0 ] && say "all tests passed" && exit 0
+printf 'FAILED: %s\n' "${FAILED[@]}" | tee "$OUT/failed.txt"
+exit 1

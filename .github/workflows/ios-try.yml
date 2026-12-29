@@ -1,10 +1,10 @@
-# The iOS experiment (branch ios-auv3-try): does the plugin's web window work inside an iPad and iPhone plugin (AUv3)?
-#
-# Runs on pushes to that branch only, or by hand. It builds for the iOS simulator only: signed ad hoc, no Apple
-# secrets, nothing goes to Apple, nothing is released. build.yml and stress.yml run on main and tags, not here.
+# The iPad and iPhone version (branch ios-auv3-try), built and tried. No Apple secrets, nothing goes to Apple, nothing
+# is released: that is ios-release.yml. build.yml and stress.yml run on main and tags, not here.
 #
 #   ios        the app with the plugin inside it, for the simulator; a small test host (ios-try/host); both run in an
-#              iPad and an iPhone simulator (ios-try/run.sh): pictures, timings, memory, a note rendered, Play tapped
+#              iPad and an iPhone simulator (ios-try/run.sh): pictures, timings, memory, a note rendered, Play tapped,
+#              the app turned and left, the question about notifications and what a stand-in for brumm.club hears of it
+#   device     the same app for real devices, unsigned (ios-try/archive.sh), looked over for what Apple refuses
 #   desktop-*  the same branch still builds the desktop plugin on Linux, Mac and Windows, and its tests pass (by hand,
 #              or when the commit message says [desktop])
 name: ios-try
@@ -18,12 +18,46 @@ permissions:
   contents: read
 
 jobs:
+  # macos-26 has Xcode 26: since 28 April 2026 Apple takes nothing built with an older one
+  device:
+    runs-on: macos-26
+    concurrency:
+      group: ios-try-device
+      cancel-in-progress: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Archive for devices, unsigned, and look it over as Apple would
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          ios-try/archive.sh "$GITHUB_RUN_NUMBER" "$PWD/RiemannSynth.xcarchive" 2>&1 | tee device.txt
+      - name: Summary
+        if: always()
+        run: |
+          { echo '```'; grep -E "^(ok|WRONG)|wrong$|nothing Apple" device.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+          # the icon as the app has it
+          cp "RiemannSynth.xcarchive/Products/Applications/Riemann Synth.app/"AppIcon*.png . || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-device
+          path: |
+            device.txt
+            build-device.log
+            AppIcon*.png
+          if-no-files-found: warn
+
   ios:
-    runs-on: macos-15
+    runs-on: macos-26
     concurrency:
       group: ios-try-ios
       cancel-in-progress: true
-    timeout-minutes: 100
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,6 +88,7 @@ jobs:
           ls -la "$APP" "$APP/PlugIns"
           plutil -p "$APP/Info.plist"
           plutil -p "$APP/PlugIns/Riemann Synth.appex/Info.plist"
+          codesign -dv --entitlements - "$APP" 2>&1 | head -20
           codesign -dv --entitlements - "$APP/PlugIns/Riemann Synth.appex" 2>&1 | head -20
           du -sh "$APP" "$APP/PlugIns/Riemann Synth.appex" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -72,7 +107,8 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          for f in out/*-timing.txt out/*-play.txt out/*-memory.txt; do [ -f "$f" ] && { echo "### $f"; echo '```'; cat "$f"; echo '```'; }; done >> "$GITHUB_STEP_SUMMARY" || true
+          for f in out/failed.txt out/*-timing.txt out/*-play.txt out/*-memory.txt; do [ -f "$f" ] && { echo "### $f"; echo '```'; cat "$f"; echo '```'; }; done >> "$GITHUB_STEP_SUMMARY" || true
+          grep -hE "Test Case.*(passed|failed|skipped)" out/*.log >> "$GITHUB_STEP_SUMMARY" || true
           grep -h "render \|view-\|not-found\|failed" out/*.txt 2>/dev/null | head -40 >> "$GITHUB_STEP_SUMMARY" || true
 
       - uses: actions/upload-artifact@v4
