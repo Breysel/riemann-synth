@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- The app's icon on an iPhone and an iPad, drawn from the synth's own face: the lime cabinet, the dark deck, the coral
+     band, Mika's hat. Three drawings; the app has "mika" (scripts/ios-icon.mjs renders them). 1024 by 1024, no
+     transparency, no text; iOS rounds the corners off, so nothing sits near them. -->
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; background: #d8f697 }
+  svg { display: none; width: 1024px; height: 1024px }
+  svg:target { display: block }
+</style>
+
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute">
+  <defs>
+    <!-- Mika's hat, as on the face (web/riemann-synth.js): the crown behind his head, the band and the brim in front -->
+    <g id="crown"><path d="M26,92 L40,22 Q100,8 160,22 L174,92 Z" fill="#d8f697" stroke="#0b0e0c" stroke-width="8" stroke-linejoin="round"/></g>
+    <g id="brim">
+      <path d="M30,74 Q100,62 170,74 L174,92 L26,92 Z" fill="#ff8b6a" stroke="#0b0e0c" stroke-width="8" stroke-linejoin="round"/>
+      <path d="M4,94 Q100,76 196,94 Q100,112 4,94 Z" fill="#d8f697" stroke="#0b0e0c" stroke-width="8" stroke-linejoin="round"/>
+    </g>
+  </defs>
+</svg>
+
+<!-- the Height knob wearing Mika's hat -->
+<svg id="knob" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1024" height="1024" fill="#d8f697"/>
+  <circle cx="536" cy="612" r="318" fill="#000"/>
+  <circle cx="512" cy="588" r="318" fill="#141a16" stroke="#0b0e0c" stroke-width="20"/>
+  <g transform="translate(512 588)" fill="none" stroke-linecap="round" stroke-width="58">
+    <path d="M-169.7,169.7 A240,240 0 1 1 169.7,169.7" stroke="#2a332c"/>
+    <path d="M-169.7,169.7 A240,240 0 1 1 196.6,-137.7" stroke="#d8f697"/>
+  </g>
+  <circle cx="512" cy="588" r="158" fill="#d8f697" stroke="#0b0e0c" stroke-width="16"/>
+  <line x1="522" y1="581" x2="606" y2="522" stroke="#0b0e0c" stroke-width="40" stroke-linecap="round"/>
+  <g transform="translate(512 588) rotate(-7) translate(-300 -520) scale(3)"><use href="#crown"/><use href="#brim"/></g>
+</svg>
+
+<!-- Mika as he sits on the face -->
+<svg id="mika" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1024" height="1024" fill="#d8f697"/>
+  <circle cx="540" cy="626" r="306" fill="#000"/>
+  <circle cx="512" cy="598" r="300" fill="#2b2018"/>
+  <clipPath id="round"><circle cx="512" cy="598" r="300"/></clipPath>
+  <image href="../../web/mika.webp" x="212" y="288" width="600" height="642" preserveAspectRatio="xMidYMid slice" clip-path="url(#round)" style="filter:brightness(1.22) contrast(1.05) saturate(1.05)"/>
+  <circle cx="512" cy="598" r="300" fill="none" stroke="#0b0e0c" stroke-width="26"/>
+  <g transform="translate(192 96) scale(3.2)"><use href="#crown"/><use href="#brim"/></g>
+</svg>
+
+<!-- the screen: a note's zeros, the middle above, the sides below -->
+<svg id="zeros" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1024" height="1024" fill="#d8f697"/>
+  <rect x="148" y="168" width="752" height="712" rx="112" fill="#000"/>
+  <rect x="128" y="148" width="752" height="712" rx="112" fill="#0b0e0c"/>
+  <g id="bars"></g>
+  <line x1="180" y1="504" x2="828" y2="504" stroke="#3a463d" stroke-width="10" stroke-linecap="round"/>
+  <line x1="504" y1="246" x2="504" y2="762" stroke="#f3f5ea" stroke-width="22" stroke-linecap="round"/>
+</svg>
+<script>
+  // heights and gaps as on the screen: closest together at the edges, open around the note, the envelope a lens
+  const at = [-300, -262, -226, -178, -128, -62, 62, 128, 178, 226, 262, 300];
+  document.getElementById("bars").innerHTML = at.map((x, i) => {
+    const h = 208 * Math.sqrt(1 - (x / 330) ** 2) + 12, up = i % 2 === 0;
+    return `<rect x="${504 + x - 12}" y="${up ? 504 - h : 504}" width="24" height="${h}" rx="12" fill="${up ? "#d8f697" : "#9cc4ff"}"/>`;
+  }).join("");
+</script>
