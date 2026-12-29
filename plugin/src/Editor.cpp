@@ -279,7 +279,11 @@ class Face : public juce::AudioProcessorEditor, private juce::Timer
         else if (t == "open")
         {
             if (const juce::String url = m["url"].toString(); Settings::mayOpen(url))
+#if JUCE_IOS
+                openInBrowser(*this, url);
+#else
                 juce::URL(url).launchInDefaultBrowser();
+#endif
         }
 #if JUCE_IOS
         else if (t == "push")

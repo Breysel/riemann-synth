@@ -46,6 +46,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: club.brumm.riemann-host.uitests
         TEST_TARGET_NAME: RiemannHost
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_OBJC_BRIDGING_HEADER: UITests/TwoFingers.h
 schemes:
   RiemannHost:
     build:

@@ -20,9 +20,7 @@
 #import <UIKit/UIKit.h>
 #import <UserNotifications/UserNotifications.h>
 
-// In a simulator only: what the test reads in the system log, and what it hands in through the environment (ios-try/).
 #if TARGET_OS_SIMULATOR
- #import <WebKit/WebKit.h>
  #include <os/log.h>
 #endif
 
@@ -31,9 +29,8 @@ namespace
 juce::String text(NSString *s) { return juce::String::fromUTF8(s.UTF8String); }
 NSString *ns(const juce::String &s) { return [NSString stringWithUTF8String:s.toRawUTF8()]; }
 
-#if TARGET_OS_SIMULATOR
+#if TARGET_OS_SIMULATOR // what the test reads in the system log (ios-try/)
 void trace(const juce::String &what) { os_log(OS_LOG_DEFAULT, "RIEMANN-APP %{public}s", what.toRawUTF8()); }
-juce::String fromTest(NSString *name) { return text(NSProcessInfo.processInfo.environment[name]); }
 #else
 void trace(const juce::String &) {}
 #endif
@@ -87,29 +84,9 @@ class Screen : public juce::Component, private juce::Timer
         auto *d = synth.deviceManager.getCurrentAudioDevice();
         trace("level " + juce::String(juce::Decibels::gainToDecibels(level->getCurrentLevel(), -120.0), 1) + " dB, " +
               (d == nullptr ? juce::String("no sound device") : juce::String(d->isPlaying() ? "running" : "stopped") + " at " + juce::String(d->getCurrentSampleRate(), 0) + " Hz, " + juce::String(d->getCurrentBufferSizeSamples())));
-        // a script the test wants in the window's page, once that is there
-        if (const auto script = fromTest(@"RIEMANN_TEST_PAGE"); script.isNotEmpty() && !scripted)
-            if (auto *page = webView(static_cast<UIView *>(getPeer()->getNativeHandle())); page != nil && !page.loading && ++loaded > 3)
-            {
-                scripted = true;
-                [page evaluateJavaScript:ns(script) completionHandler:^(id, NSError *e) { trace(e == nil ? juce::String("test page: in") : "test page: " + text(e.description)); }];
-            }
 #endif
-    }
-#if TARGET_OS_SIMULATOR
-    static WKWebView *webView(UIView *in)
-    {
-        if ([in isKindOfClass:WKWebView.class])
-            return static_cast<WKWebView *>(in);
-        for (UIView *v in in.subviews)
-            if (auto *found = webView(v))
-                return found;
-        return nil;
     }
     juce::AudioDeviceManager::LevelMeter::Ptr level;
-    bool scripted = false;
-    int loaded = 0;
-#endif
 
     juce::StandalonePluginHolder synth; // no settings file: the app opens as the plugin does, with the first preset
     std::unique_ptr<juce::AudioProcessorEditor> editor;
@@ -203,7 +180,7 @@ class News : public Push
         if (now() == "on")
         {
 #if TARGET_OS_SIMULATOR // Apple gives a cloud Mac's simulator no token, so the test does
-            if (const auto pretend = fromTest(@"RIEMANN_PUSH_TOKEN"); pretend.isNotEmpty())
+            if (const auto pretend = text(NSProcessInfo.processInfo.environment[@"RIEMANN_PUSH_TOKEN"]); pretend.isNotEmpty())
                 token = pretend;
             else
 #endif

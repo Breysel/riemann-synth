@@ -21,5 +21,7 @@ struct Push
 // In Ios.mm:
 /** the licences of what the app is built from (Licences.txt.in), on a sheet over the window */
 void showLicences(const juce::Component &window);
+/** one of our addresses, in the browser. iOS lets a plugin inside a host open nothing: there it shows the address, to copy */
+void openInBrowser(const juce::Component &window, const juce::String &address);
 /** the face's dark ground under a web view, for the moment before its page is painted: by itself iOS shows white */
 void darken(const juce::WebBrowserComponent &web);
