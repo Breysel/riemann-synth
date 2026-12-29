@@ -28,9 +28,12 @@
 
 namespace
 {
+juce::String text(NSString *s) { return juce::String::fromUTF8(s.UTF8String); }
+NSString *ns(const juce::String &s) { return [NSString stringWithUTF8String:s.toRawUTF8()]; }
+
 #if TARGET_OS_SIMULATOR
 void trace(const juce::String &what) { os_log(OS_LOG_DEFAULT, "RIEMANN-APP %{public}s", what.toRawUTF8()); }
-juce::String fromTest(NSString *name) { return juce::nsStringToJuce(NSProcessInfo.processInfo.environment[name]); }
+juce::String fromTest(NSString *name) { return text(NSProcessInfo.processInfo.environment[name]); }
 #else
 void trace(const juce::String &) {}
 #endif
@@ -89,7 +92,7 @@ class Screen : public juce::Component, private juce::Timer
             if (auto *page = webView(static_cast<UIView *>(getPeer()->getNativeHandle())); page != nil && !page.loading && ++loaded > 3)
             {
                 scripted = true;
-                [page evaluateJavaScript:juce::juceStringToNS(script) completionHandler:^(id, NSError *e) { trace(e == nil ? juce::String("test page: in") : "test page: " + juce::nsStringToJuce(e.description)); }];
+                [page evaluateJavaScript:ns(script) completionHandler:^(id, NSError *e) { trace(e == nil ? juce::String("test page: in") : "test page: " + text(e.description)); }];
             }
 #endif
     }
@@ -119,13 +122,13 @@ class Screen : public juce::Component, private juce::Timer
             answer can get lost on its way back, and a no must take the token back then too
       KEPT  yes, once brumm.club answered that it has that token */
 NSString *const SAID = @"news", *const TOLD = @"token told", *const KEPT = @"token kept";
-juce::String get(NSString *key) { return juce::nsStringToJuce([NSUserDefaults.standardUserDefaults stringForKey:key]); }
+juce::String get(NSString *key) { return text([NSUserDefaults.standardUserDefaults stringForKey:key]); }
 void put(NSString *key, const juce::String &value)
 {
     if (value.isEmpty())
         [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
     else
-        [NSUserDefaults.standardUserDefaults setObject:juce::juceStringToNS(value) forKey:key];
+        [NSUserDefaults.standardUserDefaults setObject:ns(value) forKey:key];
 }
 
 class News : public Push
@@ -242,7 +245,7 @@ class News : public Push
                                             timeoutInterval:20];
         request.HTTPMethod = method;
         request.HTTPShouldHandleCookies = NO;
-        request.HTTPBody = [juce::juceStringToNS("{\"app\":\"riemann-synth\",\"token\":\"" + hex + "\",\"env\":\"" + env + "\"}") dataUsingEncoding:NSUTF8StringEncoding];
+        request.HTTPBody = [ns("{\"app\":\"riemann-synth\",\"token\":\"" + hex + "\",\"env\":\"" + env + "\"}") dataUsingEncoding:NSUTF8StringEncoding];
         [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
         [request setValue:@"Riemann Synth" forHTTPHeaderField:@"User-Agent"]; // else: its version, the system's
         [request setValue:@"*" forHTTPHeaderField:@"Accept-Language"];        // else: the player's languages
@@ -335,7 +338,7 @@ class App : public juce::JUCEApplication
 {
     id url = tap.notification.request.content.userInfo[@"url"];
     if ([tap.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier] && [url isKindOfClass:NSString.class] &&
-        Settings::mayOpen(juce::nsStringToJuce(url)))
+        Settings::mayOpen(text(url)))
     {
         trace("a notification's page opened");
         [UIApplication.sharedApplication openURL:[NSURL URLWithString:url] options:@{} completionHandler:nil];
